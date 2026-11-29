@@ -1,0 +1,125 @@
+.pane-sidebar {
+    background-color: alpha(@window_fg_color, 0.035);
+    border-right: 1px solid alpha(@window_fg_color, 0.09);
+    padding: 8px;
+}
+
+.pane-brand {
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 0.3px;
+    opacity: 0.72;
+    padding-left: 6px;
+}
+
+.pane-tab-row {
+    border-radius: 7px;
+    padding: 2px 4px;
+    transition: background-color 120ms ease;
+}
+
+.pane-tab-row:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+.pane-tab-row.active {
+    background-color: alpha(@window_fg_color, 0.11);
+}
+
+.pane-tab-select {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 5px 6px;
+    min-height: 26px;
+}
+
+.pane-tab-select:hover {
+    background: transparent;
+}
+
+.pane-tab-title {
+    font-size: 13px;
+}
+
+.pane-tab-row.lazy .pane-tab-title {
+    opacity: 0.65;
+}
+
+.pane-tab-dot {
+    font-size: 9px;
+    opacity: 0.55;
+    margin-right: 6px;
+}
+
+.pane-tab-row.active .pane-tab-dot {
+    opacity: 0.95;
+}
+
+.pane-tab-close {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 2px 6px;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 5px;
+    opacity: 0.45;
+}
+
+.pane-tab-close:hover {
+    background-color: alpha(@window_fg_color, 0.12);
+    opacity: 1.0;
+}
+
+.pane-topbar {
+    padding: 6px 10px;
+    border-bottom: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+.pane-nav-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 2px 6px;
+}
+
+.pane-nav-btn:hover {
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+.pane-address {
+    border-radius: 8px;
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 13px;
+}
+
+.pane-shield-paused {
+    opacity: 0.55;
+}
+
+.pane-progress {
+    min-height: 2px;
+}
+
+.pane-progress trough,
+.pane-progress progress {
+    min-height: 2px;
+    border-radius: 0;
+}
+
+.pane-blank-title {
+    font-size: 28px;
+    font-weight: 600;
+    opacity: 0.22;
+    margin-bottom: 8px;
+}
+
+.pane-blank-hints {
+    font-size: 12px;
+    opacity: 0.48;
+}

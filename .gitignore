@@ -1,0 +1,6 @@
+/target
+Cargo.lock
+graphify-out/
+*.swp
+*.swo
+.DS_Store
