@@ -71,6 +71,7 @@ impl ShieldManager {
         };
 
         let identifier = compiled_source.identifier;
+        let identifier_for_save = identifier.clone();
         let json = compiled_source.json;
         let this = self.clone();
         let store_for_save = store.clone();
@@ -84,7 +85,7 @@ impl ShieldManager {
                     let bytes = glib::Bytes::from(json.as_bytes());
                     let this_save = this.clone();
                     store_for_save.save(
-                        &identifier,
+                        &identifier_for_save,
                         &bytes,
                         None::<&gio::Cancellable>,
                         move |save_result| match save_result {
