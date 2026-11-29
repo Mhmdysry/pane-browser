@@ -55,7 +55,7 @@ pub fn build_and_present(app: &Application) {
     );
     let network_session = build_persistent_session();
     let tab_list = TabList::from_restored(
-        restored_session.into_lazy_tabs(),
+        restored_session.to_lazy_tabs(),
         restored_session.active_tab_id,
     );
 

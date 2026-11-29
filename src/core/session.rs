@@ -48,7 +48,7 @@ impl Default for SessionData {
 
 impl SessionData {
     /// Converts persisted tab records into lazy (`is_built = false`) `TabEntry` items.
-    pub fn into_lazy_tabs(&self) -> Vec<TabEntry> {
+    pub fn to_lazy_tabs(&self) -> Vec<TabEntry> {
         self.tabs
             .iter()
             .map(|saved| TabEntry {
@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(loaded.shield_paused_hosts, vec!["docs.google.com"]);
         assert!(!loaded.sidebar_visible);
 
-        let restored = loaded.into_lazy_tabs();
+        let restored = loaded.to_lazy_tabs();
         assert_eq!(restored.len(), 1);
         assert!(!restored[0].is_built, "restored tabs must stay lazy");
 
