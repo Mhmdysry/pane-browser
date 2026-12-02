@@ -8,13 +8,13 @@ use gtk4::{
     Widget,
 };
 use uuid::Uuid;
-use webkit6::WebView;
+use webkit6::WebView as WebKitWebView;
 
 use crate::core::splits::{SplitAxis, TabSplit};
 use crate::ui::icons::icon_button;
 
 pub enum PaneContent {
-    WebView(WebView),
+    WebView(WebKitWebView),
     NewTab(GtkBox),
 }
 
@@ -32,7 +32,7 @@ pub struct SplitStage {
 struct SplitStageInner {
     stage_box: GtkBox,
     parked_stack: Stack,
-    mounted: Vec<(Uuid, GtkBox, Option<WebView>)>,
+    mounted: Vec<(Uuid, GtkBox, Option<WebKitWebView>)>,
     cards_by_tab: std::collections::HashMap<Uuid, GtkBox>,
     current_split_id: Option<Uuid>,
     current_split_axis: Option<SplitAxis>,
@@ -92,7 +92,7 @@ impl SplitStage {
         }
     }
 
-    pub fn register_webview(&self, tab_id: Uuid, webview: &WebView) {
+    pub fn register_webview(&self, tab_id: Uuid, webview: &WebKitWebView) {
         if webview.parent().is_some() {
             return;
         }
@@ -100,7 +100,7 @@ impl SplitStage {
         parked_stack.add_named(webview, Some(&tab_id.to_string()));
     }
 
-    pub fn remove_webview(&self, tab_id: Uuid, webview: &WebView) {
+    pub fn remove_webview(&self, tab_id: Uuid, webview: &WebKitWebView) {
         let mounted = self
             .inner
             .borrow()
