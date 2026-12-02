@@ -1,4 +1,3 @@
-use gtk4::prelude::*;
 use gtk4::{gdk, CssProvider};
 
 use crate::core::spaces::SpaceAccent;

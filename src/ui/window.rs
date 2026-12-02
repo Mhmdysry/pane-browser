@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 use std::rc::Rc;
 
 use gtk4::gdk;
@@ -1005,9 +1005,7 @@ impl BrowserController {
         }
 
         let has_webview = self.inner.borrow().webviews.contains_key(&id);
-        if has_webview {
-            self.stack.set_visible_child_name(&id.to_string());
-        } else if self.inner.borrow().new_tab_views.contains_key(&id) {
+        if has_webview || self.inner.borrow().new_tab_views.contains_key(&id) {
             self.stack.set_visible_child_name(&id.to_string());
         } else {
             self.stack.set_visible_child_name(BLANK_PAGE_NAME);
@@ -1048,11 +1046,12 @@ impl BrowserController {
         let page_name = tab_id.to_string();
         let inserted = {
             let mut inner = self.inner.borrow_mut();
-            if inner.new_tab_views.contains_key(&tab_id) {
-                false
-            } else {
-                inner.new_tab_views.insert(tab_id, page.clone());
-                true
+            match inner.new_tab_views.entry(tab_id) {
+                Entry::Occupied(_) => false,
+                Entry::Vacant(entry) => {
+                    entry.insert(page.clone());
+                    true
+                }
             }
         };
         if inserted {
