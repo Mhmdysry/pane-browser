@@ -50,6 +50,7 @@ impl SplitStage {
         stage_box.add_css_class("pane-stage");
         stage_box.set_hexpand(true);
         stage_box.set_vexpand(true);
+        stage_box.set_overflow(gtk4::Overflow::Hidden);
 
         let parked_stack = Stack::new();
         parked_stack.set_size_request(0, 0);
@@ -197,7 +198,7 @@ impl SplitStage {
         for pane in panes {
             let card = GtkBox::new(Orientation::Vertical, 0);
             card.add_css_class("pane-card");
-            card.set_size_request(140, 100);
+            card.set_size_request(120, 100);
             card.set_hexpand(true);
             card.set_vexpand(true);
             card.set_overflow(gtk4::Overflow::Hidden);
@@ -236,7 +237,8 @@ impl SplitStage {
             actions.set_margin_top(6);
             actions.set_margin_end(6);
             actions.add_css_class("pane-mini-actions");
-            let unsplit = icon_button("pane-unsplit-symbolic", "Unsplit pane");
+            let unsplit = icon_button("pane-unsplit-symbolic", "Pop out pane (Ctrl+Shift+U)");
+            unsplit.add_css_class("flat");
             unsplit.add_css_class("pane-mini-action");
             {
                 let on_unsplit = on_unsplit.clone();
@@ -244,6 +246,7 @@ impl SplitStage {
                 unsplit.connect_clicked(move |_| on_unsplit(tab_id));
             }
             let close = icon_button("pane-close-symbolic", "Close pane tab");
+            close.add_css_class("flat");
             close.add_css_class("pane-mini-action");
             {
                 let on_close = on_close.clone();
@@ -309,22 +312,17 @@ impl SplitStage {
         let paneds_for_init = paneds.clone();
         let initializing_for_init = initializing.clone();
         glib::idle_add_local_once(move || {
-            for (index, paned) in paneds_for_init.iter().enumerate() {
-                let extent = axis_extent(paned, axis);
-                if extent <= 0 {
-                    continue;
+            let total_extent = paneds_for_init
+                .first()
+                .map_or(0, |paned| axis_extent(paned, axis));
+            if total_extent > 0 {
+                let sep_total = 6 * paneds_for_init.len() as i32;
+                let available = (total_extent - sep_total).max(1) as f64;
+                let fallback = 1.0 / (paneds_for_init.len() + 1) as f64;
+                for (index, paned) in paneds_for_init.iter().enumerate() {
+                    let share = split_sizes.get(index).copied().unwrap_or(fallback);
+                    paned.set_position((available * share.clamp(0.0, 1.0)).round() as i32);
                 }
-                let remaining: f64 = split_sizes.iter().skip(index).sum();
-                let fraction = if remaining > 0.0 {
-                    split_sizes
-                        .get(index)
-                        .copied()
-                        .unwrap_or(1.0 / split_sizes.len() as f64)
-                        / remaining
-                } else {
-                    0.5
-                };
-                paned.set_position((extent as f64 * fraction.clamp(0.0, 1.0)) as i32);
             }
             initializing_for_init.set(false);
         });
@@ -418,19 +416,21 @@ fn build_paned_tree(cards: &[GtkBox], orientation: Orientation, paneds: &mut Vec
 }
 
 fn sizes_from_paneds(paneds: &[Paned], axis: SplitAxis) -> Option<Vec<f64>> {
-    let mut remaining = 1.0;
-    let mut sizes = Vec::with_capacity(paneds.len() + 1);
-    for paned in paneds {
-        let extent = axis_extent(paned, axis);
-        if extent <= 0 {
-            return None;
-        }
-        let fraction = (paned.position() as f64 / extent as f64).clamp(0.0, 1.0);
-        sizes.push(remaining * fraction);
-        remaining *= 1.0 - fraction;
+    let total_extent = paneds.first().map_or(0, |paned| axis_extent(paned, axis));
+    if total_extent <= 0 {
+        return None;
     }
-    sizes.push(remaining);
-    Some(sizes)
+    let sep_total = 6 * paneds.len() as i32;
+    let available = (total_extent - sep_total).max(1) as f64;
+    let mut sizes = Vec::with_capacity(paneds.len() + 1);
+    let mut sum = 0.0;
+    for paned in paneds {
+        let share = (paned.position().max(0) as f64 / available).clamp(0.05, 0.9);
+        sizes.push(share);
+        sum += share;
+    }
+    sizes.push((1.0 - sum).max(0.05));
+    Some(TabSplit::clamp_sizes(&sizes))
 }
 
 fn axis_extent(paned: &Paned, axis: SplitAxis) -> i32 {

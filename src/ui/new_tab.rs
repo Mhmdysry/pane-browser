@@ -21,36 +21,52 @@ pub fn build_new_tab_view(
 ) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 0);
     root.add_css_class("pane-newtab");
+    if config.compact {
+        root.add_css_class("compact");
+    }
     root.set_hexpand(true);
     root.set_vexpand(true);
-    root.set_halign(Align::Center);
-    root.set_valign(Align::Center);
+    root.set_overflow(gtk4::Overflow::Hidden);
 
     let content = GtkBox::new(Orientation::Vertical, 16);
     content.add_css_class("pane-newtab-content");
     content.set_halign(Align::Center);
+    content.set_valign(Align::Center);
+    content.set_hexpand(true);
+    content.set_vexpand(true);
+    if !config.compact {
+        content.set_size_request(440, -1);
+    }
 
     let identity = GtkBox::new(Orientation::Horizontal, 10);
     identity.set_halign(Align::Center);
     identity.append(&icon_image(
         "app.pane.Browser",
-        if config.compact { 28 } else { 40 },
+        if config.compact { 26 } else { 40 },
     ));
     let title = Label::new(Some("Pane"));
     title.add_css_class("pane-newtab-title");
     identity.append(&title);
 
-    let space_badge = GtkBox::new(Orientation::Horizontal, 4);
-    space_badge.add_css_class("pane-space-badge");
-    space_badge.append(&icon_image(&config.space_icon, 12));
-    space_badge.append(&Label::new(Some(&config.space_name)));
-    identity.append(&space_badge);
+    if !config.compact {
+        let space_badge = GtkBox::new(Orientation::Horizontal, 4);
+        space_badge.add_css_class("pane-space-badge");
+        space_badge.append(&icon_image(&config.space_icon, 12));
+        space_badge.append(&Label::new(Some(&config.space_name)));
+        identity.append(&space_badge);
+    }
     content.append(&identity);
 
     let search = Entry::new();
     search.add_css_class("pane-newtab-search");
     search.set_hexpand(true);
-    search.set_width_chars(if config.compact { 26 } else { 46 });
+    if config.compact {
+        search.set_width_chars(8);
+        search.set_max_width_chars(28);
+    } else {
+        search.set_width_chars(28);
+        search.set_max_width_chars(48);
+    }
     search.set_placeholder_text(Some(&format!(
         "Search {} or enter website",
         config.engine_name
@@ -64,14 +80,16 @@ pub fn build_new_tab_view(
     if !config.top_sites.is_empty() {
         let sites = FlowBox::new();
         sites.add_css_class("pane-topsite-grid");
+        sites.set_halign(Align::Center);
         sites.set_max_children_per_line(if config.compact { 2 } else { 4 });
-        sites.set_min_children_per_line(2);
+        sites.set_min_children_per_line(if config.compact { 1 } else { 2 });
         sites.set_selection_mode(SelectionMode::None);
         sites.set_homogeneous(true);
         sites.set_row_spacing(10);
         sites.set_column_spacing(10);
         for site in &config.top_sites {
             let tile = Button::new();
+            tile.add_css_class("flat");
             tile.add_css_class("pane-topsite-card");
             tile.set_tooltip_text(Some(&site.url));
             let tile_content = GtkBox::new(Orientation::Horizontal, 8);

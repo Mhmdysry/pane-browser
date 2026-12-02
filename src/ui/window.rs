@@ -81,6 +81,7 @@ struct BrowserController {
     find_bar: FindBar,
     downloads: DownloadManager,
     space_theme: SpaceThemeProvider,
+    settings_shield_btn: Button,
     split_new_btn: Button,
     split_axis_btn: Button,
     split_unsplit_btn: Button,
@@ -191,13 +192,16 @@ pub fn build_and_present(app: &Application) {
 
     let inspector_btn = icon_button("pane-inspector-symbolic", "Web Inspector (F12)");
 
-    let settings_content = GtkBox::new(Orientation::Vertical, 8);
-    settings_content.set_margin_top(12);
-    settings_content.set_margin_bottom(12);
-    settings_content.set_margin_start(12);
-    settings_content.set_margin_end(12);
-    settings_content.set_size_request(280, -1);
-    let engine_label = Label::new(Some("Search engine"));
+    let settings_content = GtkBox::new(Orientation::Vertical, 6);
+    settings_content.add_css_class("pane-settings-popover");
+    settings_content.set_margin_top(10);
+    settings_content.set_margin_bottom(10);
+    settings_content.set_margin_start(10);
+    settings_content.set_margin_end(10);
+    settings_content.set_size_request(264, -1);
+
+    let engine_label = Label::new(Some("Search Engine"));
+    engine_label.add_css_class("pane-section-label");
     engine_label.set_halign(Align::Start);
     let preset_names = SearchEngine::all_presets().map(|engine| engine.display_name());
     let search_engine_dropdown = DropDown::from_strings(&[
@@ -207,26 +211,43 @@ pub fn build_and_present(app: &Application) {
         preset_names[3],
         "Custom",
     ]);
+    search_engine_dropdown.add_css_class("pane-settings-dropdown");
     let custom_search_entry = Entry::new();
     custom_search_entry.set_placeholder_text(Some("https://example.com/?q=%s"));
     custom_search_entry.set_text(&settings.custom_search_template);
     custom_search_entry.set_visible(matches!(&settings.search_engine, SearchEngine::Custom(_)));
-    let zoom_row = GtkBox::new(Orientation::Horizontal, 6);
-    let zoom_out_btn = icon_button("pane-down-symbolic", "Zoom out");
+
+    let zoom_title = Label::new(Some("Page Zoom"));
+    zoom_title.add_css_class("pane-section-label");
+    zoom_title.set_halign(Align::Start);
+    let zoom_row = GtkBox::new(Orientation::Horizontal, 4);
+    zoom_row.add_css_class("pane-zoom-group");
+    let zoom_out_btn = icon_button("pane-minus-symbolic", "Zoom out (Ctrl+-)");
     let zoom_label = Label::new(Some("100%"));
     zoom_label.set_hexpand(true);
     let zoom_reset_btn = Button::with_label("Reset");
-    let zoom_in_btn = icon_button("pane-plus-symbolic", "Zoom in");
+    zoom_reset_btn.add_css_class("flat");
+    zoom_reset_btn.add_css_class("pane-nav-btn");
+    let zoom_in_btn = icon_button("pane-plus-symbolic", "Zoom in (Ctrl++)");
     zoom_row.append(&zoom_out_btn);
     zoom_row.append(&zoom_label);
     zoom_row.append(&zoom_reset_btn);
     zoom_row.append(&zoom_in_btn);
-    let settings_shield_btn = Button::with_label("Toggle Shield");
-    let clear_history_btn = Button::with_label("Clear History");
+
+    let settings_divider = GtkBox::new(Orientation::Horizontal, 0);
+    settings_divider.add_css_class("pane-section-divider");
+
+    let settings_shield_btn = left_aligned_flat_button("Shield: On", "pane-settings-action");
+    let clear_history_btn =
+        left_aligned_flat_button("Clear Browsing History", "pane-settings-action");
+    clear_history_btn.add_css_class("pane-settings-danger");
+
     settings_content.append(&engine_label);
     settings_content.append(&search_engine_dropdown);
     settings_content.append(&custom_search_entry);
+    settings_content.append(&zoom_title);
     settings_content.append(&zoom_row);
+    settings_content.append(&settings_divider);
     settings_content.append(&settings_shield_btn);
     settings_content.append(&clear_history_btn);
 
@@ -235,15 +256,15 @@ pub fn build_and_present(app: &Application) {
     let settings_btn = MenuButton::new();
     settings_btn.set_child(Some(&icon_image("pane-settings-symbolic", 16)));
     settings_btn.set_tooltip_text(Some("Settings"));
+    settings_btn.add_css_class("flat");
     settings_btn.add_css_class("pane-nav-btn");
     settings_btn.set_popover(Some(&settings_popover));
 
-    let split_new_btn = Button::with_label("Split Active Tab");
-    split_new_btn.add_css_class("pane-split-menu-action");
-    let split_axis_btn = Button::with_label("Change Split Direction");
-    split_axis_btn.add_css_class("pane-split-menu-action");
-    let split_unsplit_btn = Button::with_label("Unsplit Active Pane");
-    split_unsplit_btn.add_css_class("pane-split-menu-action");
+    let split_new_btn = left_aligned_flat_button("Split Active Tab", "pane-split-menu-action");
+    let split_axis_btn =
+        left_aligned_flat_button("Change Split Direction", "pane-split-menu-action");
+    let split_unsplit_btn =
+        left_aligned_flat_button("Unsplit Active Pane", "pane-split-menu-action");
     let split_menu = GtkBox::new(Orientation::Vertical, 2);
     split_menu.add_css_class("pane-split-menu");
     split_menu.append(&split_new_btn);
@@ -254,6 +275,7 @@ pub fn build_and_present(app: &Application) {
     let split_btn = MenuButton::new();
     split_btn.set_child(Some(&icon_image("pane-split-h-symbolic", 16)));
     split_btn.set_tooltip_text(Some("Split View (Ctrl+Shift+D)"));
+    split_btn.add_css_class("flat");
     split_btn.add_css_class("pane-nav-btn");
     split_btn.set_popover(Some(&split_popover));
 
@@ -334,6 +356,7 @@ pub fn build_and_present(app: &Application) {
         find_bar,
         downloads,
         space_theme,
+        settings_shield_btn: settings_shield_btn.clone(),
         split_new_btn,
         split_axis_btn,
         split_unsplit_btn,
@@ -2388,12 +2411,15 @@ impl BrowserController {
         self.split_axis_btn.set_sensitive(active_split.is_some());
         self.split_unsplit_btn.set_sensitive(active_split.is_some());
         if let Some((axis, _)) = active_split {
-            self.split_axis_btn.set_label(match axis {
-                SplitAxis::Horizontal => "Flip to Vertical",
-                SplitAxis::Vertical => "Flip to Horizontal",
-            });
+            set_left_button_text(
+                &self.split_axis_btn,
+                match axis {
+                    SplitAxis::Horizontal => "Flip to Vertical",
+                    SplitAxis::Vertical => "Flip to Horizontal",
+                },
+            );
         } else {
-            self.split_axis_btn.set_label("Change Split Direction");
+            set_left_button_text(&self.split_axis_btn, "Change Split Direction");
         }
 
         if let Some(tab) = active_tab.as_ref() {
@@ -2437,6 +2463,14 @@ impl BrowserController {
 
         let host = active_tab.as_ref().and_then(|t| normalized_host(&t.url));
         let global_on = self.shield.is_enabled();
+        set_left_button_text(
+            &self.settings_shield_btn,
+            if global_on {
+                "Shield: On"
+            } else {
+                "Shield: Off"
+            },
+        );
         match host {
             Some(ref h) => {
                 self.site_shield_btn.set_sensitive(global_on);
@@ -2501,6 +2535,26 @@ impl BrowserController {
         if let Err(err) = save_session(&session_path(), &data) {
             eprintln!("pane: failed to save session: {err}");
         }
+    }
+}
+
+fn left_aligned_flat_button(text: &str, css_class: &str) -> Button {
+    let label = Label::new(Some(text));
+    label.set_halign(Align::Start);
+    label.set_hexpand(true);
+    let button = Button::new();
+    button.set_child(Some(&label));
+    button.add_css_class("flat");
+    button.add_css_class(css_class);
+    button
+}
+
+fn set_left_button_text(button: &Button, text: &str) {
+    if let Some(label) = button
+        .child()
+        .and_then(|child| child.downcast::<Label>().ok())
+    {
+        label.set_text(text);
     }
 }
 

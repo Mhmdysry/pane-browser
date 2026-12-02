@@ -6,7 +6,7 @@ use gtk4::{Button, Image};
 
 use crate::core::session::cache_dir;
 
-const ICON_CACHE_VERSION: &str = "m2b-v2";
+const ICON_CACHE_VERSION: &str = "m2b-v3";
 
 const SYMBOLS: &[(&str, &str)] = &[
     (
@@ -27,6 +27,7 @@ const SYMBOLS: &[(&str, &str)] = &[
     ),
     ("stop", r#"<path d="M4 4h8v8H4z"/>"#),
     ("plus", r#"<path d="M8 3v10M3 8h10"/>"#),
+    ("minus", r#"<path d="M3 8h10"/>"#),
     ("close", r#"<path d="m4 4 8 8M12 4l-8 8"/>"#),
     (
         "shield-on",
@@ -83,7 +84,7 @@ const SYMBOLS: &[(&str, &str)] = &[
     ),
     (
         "unsplit",
-        r#"<rect x="2" y="2" width="12" height="12" rx="2"/><path d="m5 8 2 2 4-4"/>"#,
+        r#"<path d="M9 2h5v5"/><path d="M14 2 8.5 7.5"/><path d="M13 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3.5"/>"#,
     ),
     (
         "space-home",
@@ -201,6 +202,7 @@ pub fn icon_image(icon_name: &str, pixel_size: i32) -> Image {
 
 pub fn icon_button(icon_name: &str, tooltip: &str) -> Button {
     let button = Button::new();
+    button.add_css_class("flat");
     button.add_css_class("pane-nav-btn");
     set_button_icon(&button, icon_name, 16);
     button.set_tooltip_text(Some(tooltip));

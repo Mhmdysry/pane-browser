@@ -77,6 +77,7 @@ impl SidebarView {
         root.add_css_class("pane-sidebar");
 
         let header_space_btn = Button::new();
+        header_space_btn.add_css_class("flat");
         header_space_btn.add_css_class("pane-space-header");
         root.append(&header_space_btn);
 
@@ -312,6 +313,7 @@ impl SidebarView {
 
     fn favorite_tile(&self, pin: &PinEntry, snapshot: &SidebarSnapshot) -> Button {
         let button = Button::new();
+        button.add_css_class("flat");
         button.add_css_class("pane-fav-tile");
         if snapshot.pin_tabs.get(&pin.id).map(|tab| tab.id) == snapshot.active_tab_id {
             button.add_css_class("active");
@@ -373,6 +375,7 @@ impl SidebarView {
         }
         let button = Button::new();
         button.set_hexpand(true);
+        button.add_css_class("flat");
         button.add_css_class("pane-tab-select");
         let content = GtkBox::new(Orientation::Horizontal, 7);
         content.append(&icon_image("pane-pin-symbolic", 14));
@@ -416,6 +419,7 @@ impl SidebarView {
     fn folder_section(&self, folder: &PinFolder, snapshot: &SidebarSnapshot) -> GtkBox {
         let section = GtkBox::new(Orientation::Vertical, 2);
         let header = Button::new();
+        header.add_css_class("flat");
         header.add_css_class("pane-folder-header");
         let content = GtkBox::new(Orientation::Horizontal, 6);
         content.append(&icon_image(
@@ -471,6 +475,7 @@ impl SidebarView {
             row.add_css_class("active");
         }
         let button = Button::new();
+        button.add_css_class("flat");
         button.add_css_class("pane-tab-select");
         button.set_hexpand(true);
         let content = GtkBox::new(Orientation::Horizontal, 6);
@@ -577,6 +582,7 @@ impl SidebarView {
         let mut accent_buttons = Vec::new();
         for accent in SpaceAccent::ALL {
             let button = Button::new();
+            button.add_css_class("flat");
             button.add_css_class("pane-accent-swatch");
             button.add_css_class(&format!("accent-{}", accent.label().to_ascii_lowercase()));
             button.set_tooltip_text(Some(accent.label()));
@@ -602,10 +608,17 @@ impl SidebarView {
                 }
             });
         }
-        let icon_picker = GtkBox::new(Orientation::Horizontal, 3);
+        let icon_picker = FlowBox::new();
+        icon_picker.set_min_children_per_line(5);
+        icon_picker.set_max_children_per_line(5);
+        icon_picker.set_homogeneous(true);
+        icon_picker.set_row_spacing(4);
+        icon_picker.set_column_spacing(4);
+        icon_picker.set_selection_mode(SelectionMode::None);
         let mut icon_buttons = Vec::new();
         for icon in SPACE_ICONS {
             let button = Button::new();
+            button.add_css_class("flat");
             button.add_css_class("pane-space-icon-choice");
             button.set_child(Some(&icon_image(
                 &format!("pane-space-{icon}-symbolic"),
@@ -616,7 +629,7 @@ impl SidebarView {
                 button.add_css_class("selected");
             }
             icon_buttons.push((*icon, button.clone()));
-            icon_picker.append(&button);
+            icon_picker.insert(&button, -1);
         }
         for (icon, button) in &icon_buttons {
             let selected_icon = selected_icon.clone();
@@ -643,23 +656,27 @@ impl SidebarView {
             name.set_text(&space.name);
         }
         content.append(&name);
-        content.append(&Label::new(Some("Accent")));
+        content.append(&section_label("Accent"));
         content.append(&swatches);
-        content.append(&Label::new(Some("Icon")));
+        content.append(&section_label("Icon"));
         content.append(&icon_picker);
         content.append(&share);
 
-        let actions = GtkBox::new(Orientation::Horizontal, 5);
+        let actions = GtkBox::new(Orientation::Horizontal, 6);
         let save = Button::with_label("Save");
         save.add_css_class("suggested-action");
         let delete = current
             .as_ref()
             .filter(|space| !space.is_personal())
             .map(|_| Button::with_label("Delete Space"));
-        actions.append(&save);
         if let Some(delete) = &delete {
+            delete.add_css_class("flat");
             actions.append(delete);
         }
+        let spacer = GtkBox::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        actions.append(&spacer);
+        actions.append(&save);
         content.append(&actions);
 
         {
@@ -748,7 +765,12 @@ impl SidebarHandles {
         let menu = GtkBox::new(Orientation::Vertical, 2);
         menu.add_css_class("pane-context-menu");
         for (label, action) in actions {
-            let button = Button::with_label(&label);
+            let text = Label::new(Some(&label));
+            text.set_halign(Align::Start);
+            text.set_hexpand(true);
+            let button = Button::new();
+            button.set_child(Some(&text));
+            button.add_css_class("flat");
             button.add_css_class("pane-context-action");
             let popover = self.context_popover.clone();
             button.connect_clicked(move |_| {
@@ -952,6 +974,7 @@ fn section_label(text: &str) -> Label {
     let label = Label::new(Some(text));
     label.add_css_class("pane-section-label");
     label.set_halign(Align::Start);
+    label.set_hexpand(true);
     label
 }
 
