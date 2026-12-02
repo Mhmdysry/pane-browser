@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, Label, MenuButton, Orientation, Popover, ProgressBar};
-use webkit6::prelude::*;
 use webkit6::{Download, NetworkSession};
 
 use crate::core::downloads::{
@@ -179,7 +178,7 @@ impl DownloadManager {
     }
 
     fn refresh(&self) {
-        let mut inner = self.inner.borrow_mut();
+        let inner = self.inner.borrow_mut();
         while let Some(child) = inner.list.first_child() {
             inner.list.remove(&child);
         }

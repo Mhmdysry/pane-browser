@@ -44,7 +44,7 @@ impl FindBar {
         let revealer = Revealer::new();
         revealer.set_reveal_child(false);
         revealer.set_child(Some(&content));
-        let controller = Rc::new(RefCell::new(None));
+        let controller: Rc<RefCell<Option<FindController>>> = Rc::new(RefCell::new(None));
         let generation = Rc::new(Cell::new(0));
 
         {
