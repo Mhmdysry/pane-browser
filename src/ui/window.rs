@@ -1791,7 +1791,7 @@ impl BrowserController {
                     inner.tabs.select(next_id);
                 }
             } else {
-                inner.tabs.close(id);
+                inner.tabs.close_in_space(id);
             }
             let next = inner.tabs.active_id();
             (wv, new_tab, next, was_active, visible_split_changed)
@@ -1818,11 +1818,7 @@ impl BrowserController {
         let next = {
             let mut inner = self.inner.borrow_mut();
             let space_id = inner.active_space_id;
-            if space_id == PERSONAL_SPACE_ID {
-                inner.tabs.select_relative(delta)
-            } else {
-                inner.tabs.select_relative_in_space(space_id, delta)
-            }
+            inner.tabs.select_relative_in_space(space_id, delta)
         };
         if let Some(id) = next {
             self.activate_tab(id, true);
@@ -1833,11 +1829,7 @@ impl BrowserController {
         let next = {
             let mut inner = self.inner.borrow_mut();
             let space_id = inner.active_space_id;
-            if space_id == PERSONAL_SPACE_ID {
-                inner.tabs.select_index(index)
-            } else {
-                inner.tabs.select_index_in_space(space_id, index)
-            }
+            inner.tabs.select_index_in_space(space_id, index)
         };
         if let Some(id) = next {
             self.activate_tab(id, true);
@@ -1913,7 +1905,11 @@ impl BrowserController {
                     });
                 }
             }
-            if self.stage.matches_split(&split) {
+            let pane_is_webview = panes
+                .iter()
+                .map(|pane| matches!(&pane.content, PaneContent::WebView(_)))
+                .collect::<Vec<_>>();
+            if self.stage.matches_split(&split, &pane_is_webview) {
                 self.stage.update_focus_ring(id);
             } else {
                 let weak = self.self_weak.clone();
@@ -2491,29 +2487,16 @@ impl BrowserController {
         let data = {
             let inner = self.inner.borrow();
             let paused_hosts = self.shield.paused_hosts();
-            if inner.active_space_id == PERSONAL_SPACE_ID
-                && inner.spaces.spaces().len() == 1
-                && inner.splits.all().is_empty()
-            {
-                SessionData::from_runtime(
-                    inner.tabs.tabs(),
-                    inner.tabs.active_id(),
-                    self.shield.is_enabled(),
-                    paused_hosts,
-                    inner.sidebar_visible,
-                )
-            } else {
-                SessionData::from_runtime_snapshot(SessionSnapshot {
-                    tabs: inner.tabs.tabs(),
-                    active_tab_id: inner.tabs.active_id(),
-                    active_space_id: inner.active_space_id,
-                    active_tab_by_space: inner.tabs.active_by_space(),
-                    splits: inner.splits.all(),
-                    shield_enabled: self.shield.is_enabled(),
-                    shield_paused_hosts: &paused_hosts,
-                    sidebar_visible: inner.sidebar_visible,
-                })
-            }
+            SessionData::from_runtime_snapshot(SessionSnapshot {
+                tabs: inner.tabs.tabs(),
+                active_tab_id: inner.tabs.active_id(),
+                active_space_id: inner.active_space_id,
+                active_tab_by_space: inner.tabs.active_by_space(),
+                splits: inner.splits.all(),
+                shield_enabled: self.shield.is_enabled(),
+                shield_paused_hosts: &paused_hosts,
+                sidebar_visible: inner.sidebar_visible,
+            })
         };
         if let Err(err) = save_session(&session_path(), &data) {
             eprintln!("pane: failed to save session: {err}");

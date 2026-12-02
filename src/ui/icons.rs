@@ -6,7 +6,7 @@ use gtk4::{Button, Image};
 
 use crate::core::session::cache_dir;
 
-const ICON_CACHE_VERSION: &str = "m2b-v1";
+const ICON_CACHE_VERSION: &str = "m2b-v2";
 
 const SYMBOLS: &[(&str, &str)] = &[
     (
@@ -60,7 +60,7 @@ const SYMBOLS: &[(&str, &str)] = &[
     ),
     (
         "pin-filled",
-        r##"<path d="m5 2 6 1-1 3 2 2-1 1-2-2-3 1-1-6z" fill="#bebebe"/><path d="m7 8-4 5"/>"##,
+        r##"<path d="m5 2 6 1-1 3 2 2-1 1-2-2-3 1-1-6z"/><path d="m7 8-4 5"/>"##,
     ),
     ("folder", r#"<path d="M1.8 4h4l1.4 1.5h7v7.7H1.8z"/>"#),
     (
@@ -136,7 +136,7 @@ pub fn register_icon_theme() -> io::Result<()> {
     if current_version.as_deref() != Some(ICON_CACHE_VERSION) {
         for (name, body) in SYMBOLS {
             let filename = icons_dir.join(format!("pane-{name}-symbolic.svg"));
-            fs::write(&filename, symbolic_svg(body))?;
+            fs::write(&filename, symbolic_svg(name, body))?;
         }
         fs::write(
             icons_dir.join("app.pane.Browser.svg"),
@@ -155,9 +155,41 @@ pub fn register_icon_theme() -> io::Result<()> {
     Ok(())
 }
 
-fn symbolic_svg(body: &str) -> String {
+fn symbolic_svg(name: &str, body: &str) -> String {
+    let mut svg_body = String::with_capacity(body.len() + 256);
+    let mut remaining = body;
+    let mut pin_path_index = 0;
+    while let Some((shape_start, shape_name)) = ["<path", "<rect", "<circle"]
+        .iter()
+        .filter_map(|shape| remaining.find(shape).map(|index| (index, *shape)))
+        .min_by_key(|(index, _)| *index)
+    {
+        svg_body.push_str(&remaining[..shape_start]);
+        let shape_end = remaining[shape_start..]
+            .find("/>")
+            .map(|index| shape_start + index + 2)
+            .unwrap_or(remaining.len());
+        let shape = &remaining[shape_start..shape_end];
+        if name == "pin-filled" && shape_name == "<path" && pin_path_index == 0 {
+            svg_body.push_str(&shape[..shape.len() - 2]);
+            svg_body.push_str(
+                r##" class="foreground-fill" gpa:fill="foreground" fill="#bebebe" stroke="none"/>"##,
+            );
+        } else {
+            svg_body.push_str(&shape[..shape.len() - 2]);
+            svg_body.push_str(
+                r##" class="transparent-fill foreground-stroke" gpa:stroke="foreground" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>"##,
+            );
+        }
+        if shape_name == "<path" {
+            pin_path_index += 1;
+        }
+        remaining = &remaining[shape_end..];
+    }
+    svg_body.push_str(remaining);
+
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#bebebe" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:gpa="https://www.gtk.org/grappa" gpa:state="0" gpa:version="1" width="16" height="16" viewBox="0 0 16 16">{svg_body}</svg>"##
     )
 }
 
@@ -177,4 +209,34 @@ pub fn icon_button(icon_name: &str, tooltip: &str) -> Button {
 
 pub fn set_button_icon(button: &Button, icon_name: &str, pixel_size: i32) {
     button.set_child(Some(&icon_image(icon_name, pixel_size)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_symbolic_icons_have_explicit_gtk_shape_attributes() {
+        for (name, body) in SYMBOLS {
+            let svg = symbolic_svg(name, body);
+            assert!(svg.contains("xmlns:gpa="), "{name} lacks the GPA namespace");
+
+            if *name == "pin-filled" {
+                assert!(svg.contains(r##"class="foreground-fill" gpa:fill="foreground" fill="#bebebe" stroke="none""##));
+                assert!(svg.contains(r#"class="transparent-fill foreground-stroke" gpa:stroke="foreground" fill="none""#));
+            } else {
+                assert!(svg.contains(r#"class="transparent-fill foreground-stroke" gpa:stroke="foreground" fill="none""#), "{name} lacks explicit symbolic stroke attributes");
+            }
+
+            for shape_name in ["<path", "<rect", "<circle"] {
+                for shape in svg.split(shape_name).skip(1) {
+                    let attributes = shape.split("/>").next().unwrap_or(shape);
+                    assert!(
+                        attributes.contains("fill="),
+                        "{name} has a {shape_name} without an explicit fill attribute"
+                    );
+                }
+            }
+        }
+    }
 }

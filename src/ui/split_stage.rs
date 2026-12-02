@@ -52,7 +52,7 @@ impl SplitStage {
         stage_box.set_vexpand(true);
 
         let parked_stack = Stack::new();
-        parked_stack.set_size_request(1, 1);
+        parked_stack.set_size_request(0, 0);
         parked_stack.set_halign(Align::Start);
         parked_stack.set_valign(Align::Start);
         parked_stack.set_opacity(0.0);
@@ -70,17 +70,19 @@ impl SplitStage {
         }
     }
 
-    pub fn widget(&self) -> GtkBox {
-        let outer = GtkBox::new(Orientation::Vertical, 0);
-        outer.set_hexpand(true);
-        outer.set_vexpand(true);
+    pub fn widget(&self) -> Overlay {
+        let overlay = Overlay::new();
+        overlay.set_hexpand(true);
+        overlay.set_vexpand(true);
         let (stage_box, parked_stack) = {
             let inner = self.inner.borrow();
             (inner.stage_box.clone(), inner.parked_stack.clone())
         };
-        outer.append(&stage_box);
-        outer.append(&parked_stack);
-        outer
+        overlay.set_child(Some(&stage_box));
+        overlay.add_overlay(&parked_stack);
+        overlay.set_measure_overlay(&parked_stack, false);
+        overlay.set_clip_overlay(&parked_stack, true);
+        overlay
     }
 
     pub fn set_sidebar_visible(&self, visible: bool) {
@@ -349,7 +351,7 @@ impl SplitStage {
         self.inner.borrow().current_split_id == Some(split_id)
     }
 
-    pub fn matches_split(&self, split: &TabSplit) -> bool {
+    pub fn matches_split(&self, split: &TabSplit, pane_is_webview: &[bool]) -> bool {
         let inner = self.inner.borrow();
         inner.current_split_id == Some(split.id)
             && inner.current_split_axis == Some(split.axis)
@@ -358,6 +360,12 @@ impl SplitStage {
                 .iter()
                 .map(|(tab_id, _, _)| *tab_id)
                 .eq(split.tabs.iter().copied())
+            && inner.mounted.len() == pane_is_webview.len()
+            && inner
+                .mounted
+                .iter()
+                .zip(pane_is_webview)
+                .all(|((_, _, webview), expected)| webview.is_some() == *expected)
     }
 
     fn unmount_all(&self) {
