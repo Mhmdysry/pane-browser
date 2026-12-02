@@ -133,6 +133,7 @@ impl SidebarView {
         {
             let view = view.clone_handles();
             let header_space_btn = view.header_space_btn.clone();
+            let header_space_anchor = header_space_btn.clone();
             header_space_btn.connect_clicked(move |_| {
                 let space = {
                     view.latest_spaces
@@ -142,7 +143,7 @@ impl SidebarView {
                         .cloned()
                 };
                 if let Some(space) = space {
-                    point_popover_to_widget(&view.space_popover, &header_space_btn, &view.root);
+                    point_popover_to_widget(&view.space_popover, &header_space_anchor, &view.root);
                     view.show_space_editor(Some(space));
                 }
             });
@@ -150,8 +151,9 @@ impl SidebarView {
         {
             let view = view.clone_handles();
             let new_space_btn = view.new_space_btn.clone();
+            let new_space_anchor = new_space_btn.clone();
             new_space_btn.connect_clicked(move |_| {
-                point_popover_to_widget(&view.space_popover, &new_space_btn, &view.root);
+                point_popover_to_widget(&view.space_popover, &new_space_anchor, &view.root);
                 view.show_space_editor(None);
             });
         }
