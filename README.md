@@ -2,7 +2,7 @@
 
 A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and **WebKitGTK 6.0**, porting core ideas and Shield ad-blocking rules from [driceroland/Search](https://github.com/driceroland/Search) to **CachyOS / Arch Linux**.
 
-> **Status: Milestone 2A** — daily-driver essentials for the Linux prototype; Windows (`WebView2`) and multi-platform features remain planned.
+> **Status: Milestone 2B implemented** — Spaces, Pins, and 2–4 pane Split View are ready for manual CachyOS GUI verification; Windows (`WebView2`) and multi-platform features remain planned.
 
 ## Prototype Features
 
@@ -15,6 +15,9 @@ A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and 
 - **Configurable search engines** (Google, DuckDuckGo, Kagi, Brave, or a custom template) and `!g`, `!ddg`, `!yt`, `!kagi`, and `!brave` bangs.
 - **History autocomplete** backed by capped atomic JSON history, conflict-safe downloads, and find-in-page.
 - **Per-host page zoom** and tab favicons.
+- **Spaces** with independent tabs and optional isolated cookies, plus per-Space Favorites, pinned tabs, and folders.
+- **Native New Tab** page with search and frequently visited Top Sites.
+- **Resizable 2–4 pane Split View** with persisted layout and keyboard focus controls.
 
 ## Keyboard Shortcuts
 
@@ -32,6 +35,13 @@ A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and 
 | `Alt+Left` / `Alt+Right` | Back / forward |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+1`–`Ctrl+9` | Jump to tab 1–9 |
+| `Alt+1`–`Alt+9` | Switch Space 1–9 |
+| `Ctrl+Alt+Left` / `Ctrl+Alt+Right` | Previous / next Space |
+| `Ctrl+D` | Pin or unpin active tab |
+| `Ctrl+Shift+D` | Split active tab with a new pane (up to 4) |
+| `Ctrl+Shift+E` | Flip Split View axis |
+| `Ctrl+Shift+U` | Unsplit active pane |
+| `Alt+[` / `Alt+]` | Focus previous / next pane |
 | `F12` / `Ctrl+Shift+I` | Open WebKit Web Inspector |
 
 ## Running on CachyOS / Arch Linux

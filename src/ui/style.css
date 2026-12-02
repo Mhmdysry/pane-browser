@@ -259,6 +259,8 @@
 }
 
 .pane-card {
+    min-width: 140px;
+    min-height: 100px;
     border-radius: 10px;
     border: 1px solid alpha(@window_fg_color, 0.11);
     background-color: @window_bg_color;
@@ -385,8 +387,33 @@
     transition: opacity 120ms ease;
 }
 
+.pane-mini-action {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px;
+    border-radius: 6px;
+    background-color: alpha(@window_bg_color, 0.88);
+}
+
 .pane-card:hover .pane-mini-actions {
     opacity: 1;
+}
+
+.pane-split-menu {
+    min-width: 190px;
+    padding: 4px;
+}
+
+.pane-split-menu-action {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    text-align: left;
+    padding: 7px 9px;
+}
+
+.pane-split-menu-action:hover {
+    background-color: alpha(@window_fg_color, 0.08);
 }
 
 .pane-autocomplete {

@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{hash_map::Entry as HashEntry, HashMap, HashSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gtk4::gdk;
 use gtk4::glib;
@@ -8,7 +8,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry,
     EventControllerKey, HeaderBar, Label, MenuButton, Orientation, Popover, ProgressBar,
-    PropagationPhase, Stack,
+    PropagationPhase,
 };
 use uuid::Uuid;
 use webkit6::prelude::*;
@@ -32,17 +32,17 @@ use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_
 use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
 use crate::ui::shield::ShieldManager;
 use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
+use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
 use crate::ui::theme::{is_dark_theme, SpaceThemeProvider};
 use crate::ui::webview::{
     build_persistent_session, build_session_for_space, build_webview, WebViewCallbacks,
 };
 
-const BLANK_PAGE_NAME: &str = "__pane_blank__";
-
 struct WindowInner {
     tabs: TabList,
     webviews: HashMap<Uuid, WebView>,
     new_tab_views: HashMap<Uuid, GtkBox>,
+    new_tab_compact: HashMap<Uuid, bool>,
     favicons: HashMap<Uuid, gdk::Texture>,
     history: HistoryStore,
     settings: Settings,
@@ -58,12 +58,13 @@ struct WindowInner {
 
 #[derive(Clone)]
 struct BrowserController {
+    self_weak: Weak<BrowserController>,
     inner: Rc<RefCell<WindowInner>>,
     shield: ShieldManager,
     window: ApplicationWindow,
     sidebar: GtkBox,
     sidebar_view: Rc<RefCell<Option<SidebarView>>>,
-    stack: Stack,
+    stage: SplitStage,
     address_entry: Entry,
     back_btn: Button,
     forward_btn: Button,
@@ -79,6 +80,9 @@ struct BrowserController {
     find_bar: FindBar,
     downloads: DownloadManager,
     space_theme: SpaceThemeProvider,
+    split_new_btn: Button,
+    split_axis_btn: Button,
+    split_unsplit_btn: Button,
 }
 
 pub fn build_and_present(app: &Application) {
@@ -123,7 +127,14 @@ pub fn build_and_present(app: &Application) {
     let restored_splits = restored_session
         .splits
         .iter()
-        .filter(|split| spaces.get(split.space_id).is_some())
+        .filter(|split| {
+            spaces.get(split.space_id).is_some()
+                && split.tabs.iter().all(|tab_id| {
+                    tab_list
+                        .get(*tab_id)
+                        .is_some_and(|tab| tab.space_id == split.space_id)
+                })
+        })
         .cloned()
         .collect();
     let splits = SplitStore::from_restored(restored_splits, &valid_tabs);
@@ -221,6 +232,25 @@ pub fn build_and_present(app: &Application) {
     settings_btn.add_css_class("pane-nav-btn");
     settings_btn.set_popover(Some(&settings_popover));
 
+    let split_new_btn = Button::with_label("Split Active Tab");
+    split_new_btn.add_css_class("pane-split-menu-action");
+    let split_axis_btn = Button::with_label("Change Split Direction");
+    split_axis_btn.add_css_class("pane-split-menu-action");
+    let split_unsplit_btn = Button::with_label("Unsplit Active Pane");
+    split_unsplit_btn.add_css_class("pane-split-menu-action");
+    let split_menu = GtkBox::new(Orientation::Vertical, 2);
+    split_menu.add_css_class("pane-split-menu");
+    split_menu.append(&split_new_btn);
+    split_menu.append(&split_axis_btn);
+    split_menu.append(&split_unsplit_btn);
+    let split_popover = Popover::new();
+    split_popover.set_child(Some(&split_menu));
+    let split_btn = MenuButton::new();
+    split_btn.set_child(Some(&icon_image("pane-split-h-symbolic", 16)));
+    split_btn.set_tooltip_text(Some("Split View (Ctrl+Shift+D)"));
+    split_btn.add_css_class("pane-nav-btn");
+    split_btn.set_popover(Some(&split_popover));
+
     let downloads = DownloadManager::new(&network_session);
 
     header_bar.pack_start(&toggle_sidebar_btn);
@@ -231,25 +261,20 @@ pub fn build_and_present(app: &Application) {
     header_bar.pack_end(&site_shield_btn);
     header_bar.pack_end(&downloads.button());
     header_bar.pack_end(&inspector_btn);
+    header_bar.pack_end(&split_btn);
     header_bar.pack_end(&settings_btn);
 
     let progress_bar = ProgressBar::new();
     progress_bar.add_css_class("pane-progress");
     progress_bar.set_visible(false);
 
-    let stack = Stack::new();
-    stack.add_css_class("pane-stage");
-    stack.set_hexpand(true);
-    stack.set_vexpand(true);
-    if !restored_session.sidebar_visible {
-        stack.add_css_class("sidebar-hidden");
-    }
-    stack.add_named(&build_blank_placeholder(), Some(BLANK_PAGE_NAME));
+    let stage = SplitStage::new();
+    stage.set_sidebar_visible(restored_session.sidebar_visible);
 
     let find_bar = FindBar::new();
     main_col.append(&progress_bar);
     main_col.append(&find_bar.widget());
-    main_col.append(&stack);
+    main_col.append(&stage.widget());
 
     let autocomplete_box = GtkBox::new(Orientation::Vertical, 2);
     autocomplete_box.add_css_class("pane-autocomplete");
@@ -264,11 +289,13 @@ pub fn build_and_present(app: &Application) {
     window.set_child(Some(&root));
     window.set_titlebar(Some(&header_bar));
 
-    let controller = Rc::new(BrowserController {
+    let controller = Rc::new_cyclic(|weak| BrowserController {
+        self_weak: weak.clone(),
         inner: Rc::new(RefCell::new(WindowInner {
             tabs: tab_list,
             webviews: HashMap::new(),
             new_tab_views: HashMap::new(),
+            new_tab_compact: HashMap::new(),
             favicons: HashMap::new(),
             history,
             settings,
@@ -285,7 +312,7 @@ pub fn build_and_present(app: &Application) {
         window: window.clone(),
         sidebar,
         sidebar_view: Rc::new(RefCell::new(None)),
-        stack,
+        stage,
         address_entry,
         back_btn,
         forward_btn,
@@ -301,6 +328,9 @@ pub fn build_and_present(app: &Application) {
         find_bar,
         downloads,
         space_theme,
+        split_new_btn,
+        split_axis_btn,
+        split_unsplit_btn,
     });
 
     let sidebar_view = SidebarView::new(make_sidebar_callbacks(&controller));
@@ -686,6 +716,34 @@ impl BrowserController {
                 ctrl.open_inspector();
             });
         }
+
+        {
+            let weak = self.self_weak.clone();
+            self.split_new_btn.connect_clicked(move |_| {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.split_active_with_blank();
+                }
+            });
+        }
+        {
+            let weak = self.self_weak.clone();
+            self.split_axis_btn.connect_clicked(move |_| {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.toggle_split_axis();
+                }
+            });
+        }
+        {
+            let weak = self.self_weak.clone();
+            self.split_unsplit_btn.connect_clicked(move |_| {
+                if let Some(ctrl) = weak.upgrade() {
+                    let active_id = { ctrl.inner.borrow().tabs.active_id() };
+                    if let Some(tab_id) = active_id {
+                        ctrl.unsplit_tab(tab_id);
+                    }
+                }
+            });
+        }
     }
 
     fn toggle_global_shield(&self) {
@@ -715,6 +773,21 @@ impl BrowserController {
                     }
                     gdk::Key::t | gdk::Key::T => {
                         ctrl.open_blank_tab();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::d | gdk::Key::D if has_shift => {
+                        ctrl.split_active_with_blank();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::e | gdk::Key::E if has_shift => {
+                        ctrl.toggle_split_axis();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::u | gdk::Key::U if has_shift => {
+                        let active_id = { ctrl.inner.borrow().tabs.active_id() };
+                        if let Some(tab_id) = active_id {
+                            ctrl.unsplit_tab(tab_id);
+                        }
                         return glib::Propagation::Stop;
                     }
                     gdk::Key::w | gdk::Key::W => {
@@ -815,6 +888,17 @@ impl BrowserController {
             }
 
             if has_alt && !has_ctrl {
+                match key.to_unicode() {
+                    Some('[') => {
+                        ctrl.focus_split_pane(-1);
+                        return glib::Propagation::Stop;
+                    }
+                    Some(']') => {
+                        ctrl.focus_split_pane(1);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
                 match key {
                     gdk::Key::_1
                     | gdk::Key::_2
@@ -1082,11 +1166,7 @@ impl BrowserController {
             inner.sidebar_visible
         };
         self.sidebar.set_visible(visible);
-        if visible {
-            self.stack.remove_css_class("sidebar-hidden");
-        } else {
-            self.stack.add_css_class("sidebar-hidden");
-        }
+        self.stage.set_sidebar_visible(visible);
         self.persist_session();
     }
 
@@ -1174,13 +1254,14 @@ impl BrowserController {
             save_spaces(&inner.spaces);
             (updated, session_changed, removed_webviews)
         };
-        for (_, view) in removed_webviews {
-            self.stack.remove(&view);
+        for (tab_id, view) in removed_webviews {
+            self.stage.remove_webview(tab_id, &view);
         }
         if updated && self.inner.borrow().active_space_id == space_id {
             self.space_theme.apply(accent, is_dark_theme());
             if session_changed {
-                if let Some(active_id) = self.inner.borrow().tabs.active_id() {
+                let active_id = { self.inner.borrow().tabs.active_id() };
+                if let Some(active_id) = active_id {
                     self.activate_tab(active_id, true);
                     return;
                 }
@@ -1206,7 +1287,10 @@ impl BrowserController {
                 .collect::<Vec<_>>();
             let removed_pages = removed_tabs
                 .iter()
-                .filter_map(|id| inner.new_tab_views.remove(id).map(|view| (*id, view)))
+                .filter_map(|id| {
+                    inner.new_tab_compact.remove(id);
+                    inner.new_tab_views.remove(id).map(|view| (*id, view))
+                })
                 .collect::<Vec<_>>();
             for id in &removed_tabs {
                 inner.favicons.remove(id);
@@ -1222,11 +1306,11 @@ impl BrowserController {
             save_pins(&inner.pins);
             (removed_webviews, removed_pages, was_active)
         };
-        for (_, view) in removed_webviews {
-            self.stack.remove(&view);
+        for (tab_id, view) in removed_webviews {
+            self.stage.remove_webview(tab_id, &view);
         }
-        for (_, view) in removed_pages {
-            self.stack.remove(&view);
+        for (tab_id, view) in removed_pages {
+            self.stage.remove_new_tab(tab_id, &view);
         }
         if switched {
             let tab_id = self
@@ -1243,11 +1327,15 @@ impl BrowserController {
     }
 
     fn move_tab_to_space(&self, tab_id: Uuid, target_space_id: Uuid) {
-        let (removed_webview, removed_page, active_replacement) = {
+        let (removed_webview, removed_page, active_replacement, visible_split_changed) = {
             let mut inner = self.inner.borrow_mut();
             if inner.spaces.get(target_space_id).is_none() {
                 return;
             }
+            let visible_split_changed = inner
+                .splits
+                .split_for_tab(tab_id)
+                .is_some_and(|split| self.stage.is_showing_split(split.id));
             let was_global_active = inner.tabs.active_id() == Some(tab_id);
             let Some(tab) = inner.tabs.get_mut(tab_id) else {
                 return;
@@ -1257,21 +1345,32 @@ impl BrowserController {
             inner.favicons.remove(&tab_id);
             let removed_webview = inner.webviews.remove(&tab_id);
             let removed_page = inner.new_tab_views.remove(&tab_id);
+            inner.new_tab_compact.remove(&tab_id);
             inner.splits.remove_tab(tab_id);
             let active_replacement = inner
                 .tabs
                 .move_to_space(tab_id, target_space_id)
                 .filter(|_| was_global_active);
-            (removed_webview, removed_page, active_replacement)
+            (
+                removed_webview,
+                removed_page,
+                active_replacement,
+                visible_split_changed,
+            )
         };
         if let Some(view) = removed_webview {
-            self.stack.remove(&view);
+            self.stage.remove_webview(tab_id, &view);
         }
         if let Some(view) = removed_page {
-            self.stack.remove(&view);
+            self.stage.remove_new_tab(tab_id, &view);
         }
         if let Some(active_id) = active_replacement {
             self.activate_tab(active_id, true);
+        } else if visible_split_changed {
+            let active_id = { self.inner.borrow().tabs.active_id() };
+            if let Some(active_id) = active_id {
+                self.activate_tab(active_id, true);
+            }
         } else {
             self.persist_session();
             self.refresh_ui();
@@ -1437,27 +1536,114 @@ impl BrowserController {
         }
     }
 
+    fn split_active_with_blank(&self) {
+        let new_tab_id = {
+            let mut inner = self.inner.borrow_mut();
+            let Some(anchor) = inner.tabs.active_id() else {
+                return;
+            };
+            if inner
+                .splits
+                .split_for_tab(anchor)
+                .is_some_and(|split| split.is_full())
+            {
+                return;
+            }
+            let space_id = inner.active_space_id;
+            let new_tab_id = inner
+                .tabs
+                .add(TabEntry::new_blank_in_space(space_id), false);
+            if inner
+                .splits
+                .add_or_split(space_id, anchor, new_tab_id, SplitAxis::Horizontal)
+                .is_none()
+            {
+                inner.tabs.close_in_space(new_tab_id);
+                return;
+            }
+            new_tab_id
+        };
+        self.activate_tab(new_tab_id, true);
+        self.focus_address_bar();
+    }
+
     fn split_with_tab(&self, tab_id: Uuid) {
-        let mut inner = self.inner.borrow_mut();
-        let Some(anchor) = inner.tabs.active_id() else {
+        let split_result = {
+            let mut inner = self.inner.borrow_mut();
+            let Some(anchor) = inner.tabs.active_id() else {
+                return;
+            };
+            if anchor == tab_id
+                || !inner
+                    .tabs
+                    .get(tab_id)
+                    .is_some_and(|tab| tab.space_id == inner.active_space_id)
+            {
+                return;
+            }
+            if inner
+                .splits
+                .split_for_tab(anchor)
+                .is_some_and(|split| split.is_full() || split.contains(tab_id))
+            {
+                return;
+            }
+            let space_id = inner.active_space_id;
+            inner
+                .splits
+                .add_or_split(space_id, anchor, tab_id, SplitAxis::Horizontal)
+        };
+        if split_result.is_some() {
+            self.activate_tab(tab_id, true);
+        }
+    }
+
+    fn toggle_split_axis(&self) {
+        let active_id = self.inner.borrow().tabs.active_id();
+        let Some(active_id) = active_id else {
             return;
         };
-        if anchor == tab_id {
-            return;
+        let updated = {
+            let mut inner = self.inner.borrow_mut();
+            inner
+                .splits
+                .split_for_tab_mut(active_id)
+                .map(|split| split.toggle_axis())
+                .is_some()
+        };
+        if updated {
+            self.activate_tab(active_id, true);
         }
-        let space_id = inner.active_space_id;
-        inner
-            .splits
-            .add_or_split(space_id, anchor, tab_id, SplitAxis::Horizontal);
-        drop(inner);
-        self.persist_session();
-        self.refresh_ui();
+    }
+
+    fn focus_split_pane(&self, delta: isize) {
+        let active_id = self.inner.borrow().tabs.active_id();
+        let Some(active_id) = active_id else {
+            return;
+        };
+        let focused = {
+            let mut inner = self.inner.borrow_mut();
+            inner
+                .splits
+                .split_for_tab_mut(active_id)
+                .and_then(|split| split.cycle_focus(delta))
+        };
+        if let Some(tab_id) = focused {
+            self.activate_tab(tab_id, true);
+        }
     }
 
     fn unsplit_tab(&self, tab_id: Uuid) {
-        self.inner.borrow_mut().splits.remove_tab(tab_id);
-        self.persist_session();
-        self.refresh_ui();
+        let active_id = self.inner.borrow().tabs.active_id();
+        let removed = self.inner.borrow_mut().splits.remove_tab(tab_id).is_some();
+        if removed {
+            if let Some(active_id) = active_id {
+                self.activate_tab(active_id, true);
+            } else {
+                self.persist_session();
+                self.refresh_ui();
+            }
+        }
     }
 
     fn open_inspector(&self) {
@@ -1498,15 +1684,20 @@ impl BrowserController {
     }
 
     fn close_tab(&self, id: Uuid) {
-        let (removed_wv, removed_new_tab, next_active, was_active) = {
+        let (removed_wv, removed_new_tab, next_active, was_active, visible_split_changed) = {
             let mut inner = self.inner.borrow_mut();
             let Some(tab) = inner.tabs.get(id).cloned() else {
                 return;
             };
             let was_active = inner.tabs.active_id() == Some(id);
+            let visible_split_changed = inner
+                .splits
+                .split_for_tab(id)
+                .is_some_and(|split| self.stage.is_showing_split(split.id));
             inner.favicons.remove(&id);
             let wv = inner.webviews.remove(&id);
             let new_tab = inner.new_tab_views.remove(&id);
+            inner.new_tab_compact.remove(&id);
             inner.splits.remove_tab(id);
             if tab.pin_id.is_some() {
                 if let Some(tab) = inner.tabs.get_mut(id) {
@@ -1539,17 +1730,17 @@ impl BrowserController {
                 inner.tabs.close_in_space(id);
             }
             let next = inner.tabs.active_id();
-            (wv, new_tab, next, was_active)
+            (wv, new_tab, next, was_active, visible_split_changed)
         };
 
         if let Some(wv) = removed_wv {
-            self.stack.remove(&wv);
+            self.stage.remove_webview(id, &wv);
         }
         if let Some(new_tab) = removed_new_tab {
-            self.stack.remove(&new_tab);
+            self.stage.remove_new_tab(id, &new_tab);
         }
 
-        if was_active {
+        if was_active || visible_split_changed {
             if let Some(next_id) = next_active {
                 self.activate_tab(next_id, true);
             }
@@ -1584,7 +1775,7 @@ impl BrowserController {
     /// Activates `id`, lazily constructing its `webkit6::WebView` only if it has a URL
     /// and has not been instantiated yet.
     fn activate_tab(&self, id: Uuid, save: bool) {
-        let (url_to_build, space_id) = {
+        let (url_to_build, space_id, split) = {
             let mut inner = self.inner.borrow_mut();
             if !inner.tabs.select(id) {
                 return;
@@ -1593,6 +1784,10 @@ impl BrowserController {
                 return;
             };
             inner.active_space_id = space_id;
+            let split = inner.splits.split_for_tab_mut(id).map(|split| {
+                split.focused = Some(id);
+                split.clone()
+            });
             let already_built = inner.webviews.contains_key(&id);
             let url = inner
                 .tabs
@@ -1604,7 +1799,7 @@ impl BrowserController {
             } else {
                 None
             };
-            (build_url, space_id)
+            (build_url, space_id, split)
         };
 
         let accent = self
@@ -1615,17 +1810,102 @@ impl BrowserController {
             .map_or(SpaceAccent::None, |space| space.accent);
         self.space_theme.apply(accent, is_dark_theme());
 
-        if let Some(url) = url_to_build {
-            self.ensure_webview(id, &url);
+        if let Some(split) = split {
+            let tabs = {
+                let inner = self.inner.borrow();
+                split
+                    .tabs
+                    .iter()
+                    .filter_map(|tab_id| inner.tabs.get(*tab_id).cloned())
+                    .collect::<Vec<_>>()
+            };
+            let mut panes = Vec::with_capacity(tabs.len());
+            for tab in tabs {
+                let content = if tab.url.is_empty() {
+                    self.ensure_new_tab_view_with_compact(tab.id, true);
+                    self.inner
+                        .borrow()
+                        .new_tab_views
+                        .get(&tab.id)
+                        .cloned()
+                        .map(PaneContent::NewTab)
+                } else {
+                    let webview = self.ensure_webview(tab.id, &tab.url);
+                    Some(PaneContent::WebView(webview))
+                };
+                if let Some(content) = content {
+                    panes.push(SplitPaneSlot {
+                        tab_id: tab.id,
+                        content,
+                        is_focused: split.focused == Some(tab.id),
+                    });
+                }
+            }
+            if self.stage.matches_split(&split) {
+                self.stage.update_focus_ring(id);
+            } else {
+                let weak = self.self_weak.clone();
+                let on_focus = Rc::new(move |tab_id| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.activate_tab(tab_id, true);
+                    }
+                });
+                let weak = self.self_weak.clone();
+                let on_unsplit = Rc::new(move |tab_id| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.unsplit_tab(tab_id);
+                    }
+                });
+                let weak = self.self_weak.clone();
+                let on_close = Rc::new(move |tab_id| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.close_tab(tab_id);
+                    }
+                });
+                let weak = self.self_weak.clone();
+                let on_resize = Rc::new(move |split_id, sizes| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        let updated = {
+                            let mut inner = ctrl.inner.borrow_mut();
+                            if let Some(split) = inner.splits.split_by_id_mut(split_id) {
+                                split.set_sizes(&sizes);
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if updated {
+                            ctrl.persist_session();
+                        }
+                    }
+                });
+                self.stage
+                    .show_split(&split, panes, on_focus, on_unsplit, on_close, on_resize);
+            }
         } else {
-            self.ensure_new_tab_view(id);
-        }
-
-        let has_webview = self.inner.borrow().webviews.contains_key(&id);
-        if has_webview || self.inner.borrow().new_tab_views.contains_key(&id) {
-            self.stack.set_visible_child_name(&id.to_string());
-        } else {
-            self.stack.set_visible_child_name(BLANK_PAGE_NAME);
+            if let Some(url) = url_to_build {
+                self.ensure_webview(id, &url);
+            } else if !self.inner.borrow().webviews.contains_key(&id) {
+                self.ensure_new_tab_view_with_compact(id, false);
+            }
+            let content = {
+                let inner = self.inner.borrow();
+                inner
+                    .webviews
+                    .get(&id)
+                    .cloned()
+                    .map(PaneContent::WebView)
+                    .or_else(|| {
+                        inner
+                            .new_tab_views
+                            .get(&id)
+                            .cloned()
+                            .map(PaneContent::NewTab)
+                    })
+            };
+            if let Some(content) = content {
+                self.stage.show_single(id, content);
+            }
         }
         let find_controller = self
             .inner
@@ -1634,6 +1914,10 @@ impl BrowserController {
             .get(&id)
             .and_then(|webview| webview.find_controller());
         self.find_bar.set_controller(find_controller);
+        let active_webview = { self.inner.borrow().webviews.get(&id).cloned() };
+        if let Some(webview) = active_webview {
+            webview.grab_focus();
+        }
 
         if save {
             self.persist_session();
@@ -1641,15 +1925,34 @@ impl BrowserController {
         self.refresh_ui();
     }
 
-    fn ensure_new_tab_view(&self, tab_id: Uuid) {
-        if self.inner.borrow().new_tab_views.contains_key(&tab_id) {
+    fn ensure_new_tab_view_with_compact(&self, tab_id: Uuid, compact: bool) {
+        let (existing_page, existing_compact) = {
+            let inner = self.inner.borrow();
+            (
+                inner.new_tab_views.get(&tab_id).cloned(),
+                inner.new_tab_compact.get(&tab_id).copied(),
+            )
+        };
+        if existing_page.is_some() && existing_compact == Some(compact) {
             return;
+        }
+        if let Some(page) = existing_page {
+            {
+                let mut inner = self.inner.borrow_mut();
+                inner.new_tab_views.remove(&tab_id);
+                inner.new_tab_compact.remove(&tab_id);
+            }
+            self.stage.remove_new_tab(tab_id, &page);
         }
         let config = {
             let inner = self.inner.borrow();
+            let space_id = inner
+                .tabs
+                .get(tab_id)
+                .map_or(inner.active_space_id, |tab| tab.space_id);
             let space = inner
                 .spaces
-                .get(inner.active_space_id)
+                .get(space_id)
                 .cloned()
                 .unwrap_or_else(Space::personal);
             let space_icon = space.icon_name();
@@ -1658,7 +1961,7 @@ impl BrowserController {
                 space_icon,
                 engine_name: inner.settings.search_engine.display_name().to_string(),
                 top_sites: inner.history.top_sites(8),
-                compact: false,
+                compact,
             }
         };
         let ctrl = self.clone();
@@ -1666,19 +1969,10 @@ impl BrowserController {
         let ctrl = self.clone();
         let on_open_url = Rc::new(move |url: String| ctrl.navigate_active(&url));
         let page = build_new_tab_view(&config, on_submit, on_open_url);
-        let page_name = tab_id.to_string();
-        let inserted = {
+        {
             let mut inner = self.inner.borrow_mut();
-            match inner.new_tab_views.entry(tab_id) {
-                HashEntry::Occupied(_) => false,
-                HashEntry::Vacant(entry) => {
-                    entry.insert(page.clone());
-                    true
-                }
-            }
-        };
-        if inserted {
-            self.stack.add_named(&page, Some(&page_name));
+            inner.new_tab_views.insert(tab_id, page);
+            inner.new_tab_compact.insert(tab_id, compact);
         }
     }
 
@@ -1701,7 +1995,8 @@ impl BrowserController {
     }
 
     fn navigate_active(&self, url: &str) {
-        let Some(active_id) = self.inner.borrow().tabs.active_id() else {
+        let active_id = { self.inner.borrow().tabs.active_id() };
+        let Some(active_id) = active_id else {
             return;
         };
 
@@ -1718,9 +2013,11 @@ impl BrowserController {
             wv.load_uri(url);
             wv.grab_focus();
         } else {
-            let wv = self.ensure_webview(active_id, url);
-            self.stack.set_visible_child_name(&active_id.to_string());
-            wv.grab_focus();
+            self.ensure_webview(active_id, url);
+            self.activate_tab(active_id, false);
+            if let Some(webview) = self.active_webview() {
+                webview.grab_focus();
+            }
         }
 
         self.persist_session();
@@ -1873,11 +2170,14 @@ impl BrowserController {
             &self.shield,
             callbacks,
         );
-        let new_tab_view = { self.inner.borrow_mut().new_tab_views.remove(&tab_id) };
+        let new_tab_view = {
+            let mut inner = self.inner.borrow_mut();
+            inner.new_tab_compact.remove(&tab_id);
+            inner.new_tab_views.remove(&tab_id)
+        };
         if let Some(new_tab_view) = new_tab_view {
-            self.stack.remove(&new_tab_view);
+            self.stage.remove_new_tab(tab_id, &new_tab_view);
         }
-        self.stack.add_named(&wv, Some(&tab_id.to_string()));
 
         {
             let mut inner = self.inner.borrow_mut();
@@ -1886,6 +2186,7 @@ impl BrowserController {
                 tab.is_built = true;
             }
         }
+        self.stage.register_webview(tab_id, &wv);
 
         wv
     }
@@ -2001,14 +2302,31 @@ impl BrowserController {
     }
 
     fn refresh_chrome(&self) {
-        let (active_tab, active_wv) = {
+        let (active_tab, active_wv, active_split) = {
             let inner = self.inner.borrow();
             let active = inner.tabs.active().cloned();
             let wv = active
                 .as_ref()
                 .and_then(|t| inner.webviews.get(&t.id).cloned());
-            (active, wv)
+            let split = active
+                .as_ref()
+                .and_then(|tab| inner.splits.split_for_tab(tab.id))
+                .map(|split| (split.axis, split.is_full()));
+            (active, wv, split)
         };
+        let has_active = active_tab.is_some();
+        self.split_new_btn
+            .set_sensitive(has_active && !active_split.is_some_and(|(_, full)| full));
+        self.split_axis_btn.set_sensitive(active_split.is_some());
+        self.split_unsplit_btn.set_sensitive(active_split.is_some());
+        if let Some((axis, _)) = active_split {
+            self.split_axis_btn.set_label(match axis {
+                SplitAxis::Horizontal => "Flip to Vertical",
+                SplitAxis::Vertical => "Flip to Horizontal",
+            });
+        } else {
+            self.split_axis_btn.set_label("Change Split Direction");
+        }
 
         if let Some(tab) = active_tab.as_ref() {
             let title = if tab.url.is_empty() {
@@ -2128,26 +2446,6 @@ fn save_pins(pins: &PinStore) {
     if let Err(error) = pins.save(&PinStore::pins_path()) {
         eprintln!("pane: failed to save Pins: {error}");
     }
-}
-
-fn build_blank_placeholder() -> GtkBox {
-    let container = GtkBox::new(Orientation::Vertical, 6);
-    container.set_valign(Align::Center);
-    container.set_halign(Align::Center);
-    container.set_hexpand(true);
-    container.set_vexpand(true);
-
-    let title = Label::new(Some("Pane"));
-    title.add_css_class("pane-blank-title");
-
-    let hints = Label::new(Some(
-        "Ctrl+L address  ·  Ctrl+T new tab  ·  Ctrl+S sidebar  ·  F12 inspector",
-    ));
-    hints.add_css_class("pane-blank-hints");
-
-    container.append(&title);
-    container.append(&hints);
-    container
 }
 
 fn preset_search_engine(index: u32) -> Option<SearchEngine> {
