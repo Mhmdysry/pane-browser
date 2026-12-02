@@ -18,6 +18,8 @@ pub fn unique_destination_path_avoiding(
     reserved: &[PathBuf],
 ) -> PathBuf {
     let sanitized = suggested_filename
+        .replace("../", "_")
+        .replace("..\\", "_")
         .replace('/', "_")
         .replace('\\', "_")
         .replace("..", "_");
