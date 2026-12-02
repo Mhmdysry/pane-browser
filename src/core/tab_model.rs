@@ -297,9 +297,9 @@ impl TabList {
         let was_globally_active = self.active_id == Some(tab_id);
         self.tabs[index].space_id = target_space_id;
         self.tabs[index].pin_id = None;
-        if !self.active_by_space.contains_key(&target_space_id) {
-            self.active_by_space.insert(target_space_id, tab_id);
-        }
+        self.active_by_space
+            .entry(target_space_id)
+            .or_insert(tab_id);
         if !was_active {
             return None;
         }
