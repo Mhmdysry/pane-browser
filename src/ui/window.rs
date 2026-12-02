@@ -1652,9 +1652,10 @@ impl BrowserController {
                 .get(inner.active_space_id)
                 .cloned()
                 .unwrap_or_else(Space::personal);
+            let space_icon = space.icon_name();
             NewTabConfig {
                 space_name: space.name,
-                space_icon: space.icon_name(),
+                space_icon,
                 engine_name: inner.settings.search_engine.display_name().to_string(),
                 top_sites: inner.history.top_sites(8),
                 compact: false,

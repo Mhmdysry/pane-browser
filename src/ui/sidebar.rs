@@ -115,7 +115,8 @@ impl SidebarView {
         };
         {
             let view = view.clone_handles();
-            view.header_space_btn.connect_clicked(move |_| {
+            let header_space_btn = view.header_space_btn.clone();
+            header_space_btn.connect_clicked(move |_| {
                 if let Some(space) = view
                     .latest_spaces
                     .borrow()
