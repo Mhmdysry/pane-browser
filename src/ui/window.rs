@@ -1863,7 +1863,7 @@ impl BrowserController {
                     }
                 });
                 let weak = self.self_weak.clone();
-                let on_resize = Rc::new(move |split_id, sizes| {
+                let on_resize = Rc::new(move |split_id: Uuid, sizes: Vec<f64>| {
                     if let Some(ctrl) = weak.upgrade() {
                         let updated = {
                             let mut inner = ctrl.inner.borrow_mut();
