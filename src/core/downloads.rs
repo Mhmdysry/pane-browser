@@ -8,10 +8,6 @@ pub fn default_download_dir() -> PathBuf {
     })
 }
 
-pub fn unique_destination_path(dir: &Path, suggested_filename: &str) -> PathBuf {
-    unique_destination_path_avoiding(dir, suggested_filename, &[])
-}
-
 pub fn unique_destination_path_avoiding(
     dir: &Path,
     suggested_filename: &str,
@@ -20,8 +16,7 @@ pub fn unique_destination_path_avoiding(
     let sanitized = suggested_filename
         .replace("../", "_")
         .replace("..\\", "_")
-        .replace('/', "_")
-        .replace('\\', "_")
+        .replace(['/', '\\'], "_")
         .replace("..", "_");
     let filename = if sanitized.trim().is_empty() {
         "download"
@@ -73,10 +68,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pane-download-name-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(
-            unique_destination_path(&dir, "../bad/name.txt"),
+            unique_destination_path_avoiding(&dir, "../bad/name.txt", &[]),
             dir.join("_bad_name.txt")
         );
-        assert_eq!(unique_destination_path(&dir, ""), dir.join("download"));
+        assert_eq!(
+            unique_destination_path_avoiding(&dir, "", &[]),
+            dir.join("download")
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -88,7 +86,7 @@ mod tests {
         std::fs::write(dir.join("file.tar (1).gz"), b"").unwrap();
 
         assert_eq!(
-            unique_destination_path(&dir, "file.tar.gz"),
+            unique_destination_path_avoiding(&dir, "file.tar.gz", &[]),
             dir.join("file.tar (2).gz")
         );
         let _ = std::fs::remove_dir_all(dir);

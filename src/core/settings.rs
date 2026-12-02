@@ -127,8 +127,10 @@ mod tests {
     fn settings_round_trip_atomically() {
         let dir = std::env::temp_dir().join(format!("pane-settings-{}", uuid::Uuid::new_v4()));
         let path = dir.join("settings.json");
-        let mut settings = Settings::default();
-        settings.search_engine = SearchEngine::Kagi;
+        let mut settings = Settings {
+            search_engine: SearchEngine::Kagi,
+            ..Settings::default()
+        };
         settings.set_zoom_for_host("example.com", 1.2);
 
         save_settings(&path, &settings).expect("settings should save");
