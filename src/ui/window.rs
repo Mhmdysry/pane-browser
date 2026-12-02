@@ -6,7 +6,7 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DropDown, Entry,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry,
     EventControllerKey, HeaderBar, Label, MenuButton, Orientation, Popover, ProgressBar,
     PropagationPhase, ScrolledWindow, Stack,
 };
@@ -20,10 +20,14 @@ use crate::core::address::{
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::session::{data_dir, load_session, save_session, session_path, SessionData};
 use crate::core::settings::{load_settings, save_settings, settings_path, SearchEngine, Settings};
+use crate::core::spaces::SpaceAccent;
 use crate::core::tab_model::{TabEntry, TabList};
 use crate::ui::downloads::DownloadManager;
 use crate::ui::find_bar::FindBar;
+use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_icon};
+use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
 use crate::ui::shield::ShieldManager;
+use crate::ui::theme::{is_dark_theme, SpaceThemeProvider};
 use crate::ui::webview::{build_persistent_session, build_webview, WebViewCallbacks};
 
 const BLANK_PAGE_NAME: &str = "__pane_blank__";
@@ -31,6 +35,7 @@ const BLANK_PAGE_NAME: &str = "__pane_blank__";
 struct WindowInner {
     tabs: TabList,
     webviews: HashMap<Uuid, WebView>,
+    new_tab_views: HashMap<Uuid, GtkBox>,
     favicons: HashMap<Uuid, gdk::Texture>,
     history: HistoryStore,
     settings: Settings,
@@ -63,10 +68,15 @@ struct BrowserController {
     autocomplete_box: GtkBox,
     find_bar: FindBar,
     downloads: DownloadManager,
+    space_theme: SpaceThemeProvider,
 }
 
 pub fn build_and_present(app: &Application) {
-    load_css();
+    if let Err(error) = register_icon_theme() {
+        eprintln!("pane: failed to register bundled icons: {error}");
+    }
+    let space_theme = SpaceThemeProvider::new();
+    space_theme.apply(SpaceAccent::None, is_dark_theme());
 
     let restored_session = load_session(&session_path());
     let settings = load_settings(&settings_path());
@@ -88,8 +98,10 @@ pub fn build_and_present(app: &Application) {
         .default_width(1280)
         .default_height(820)
         .build();
+    window.set_icon_name(Some("app.pane.Browser"));
 
     let root = GtkBox::new(Orientation::Horizontal, 0);
+    root.add_css_class("pane-window");
 
     // --- Left vertical sidebar ---
     let sidebar = GtkBox::new(Orientation::Vertical, 6);
@@ -103,9 +115,7 @@ pub fn build_and_present(app: &Application) {
     brand.set_halign(Align::Start);
     brand.set_hexpand(true);
 
-    let new_tab_btn = Button::with_label("+");
-    new_tab_btn.add_css_class("pane-nav-btn");
-    new_tab_btn.set_tooltip_text(Some("New Tab (Ctrl+T)"));
+    let new_tab_btn = icon_button("pane-plus-symbolic", "New Tab (Ctrl+T)");
     sidebar_header.append(&brand);
     sidebar_header.append(&new_tab_btn);
 
@@ -119,9 +129,10 @@ pub fn build_and_present(app: &Application) {
         .child(&tab_list_box)
         .build();
 
-    let global_shield_btn = Button::new();
-    global_shield_btn.add_css_class("pane-nav-btn");
-    global_shield_btn.set_tooltip_text(Some("Toggle Shield ad blocker globally"));
+    let global_shield_btn = icon_button(
+        "pane-shield-on-symbolic",
+        "Toggle Shield ad blocker globally",
+    );
 
     sidebar.append(&sidebar_header);
     sidebar.append(&tab_scroll);
@@ -134,22 +145,15 @@ pub fn build_and_present(app: &Application) {
 
     let header_bar = HeaderBar::new();
     header_bar.set_show_title_buttons(true);
+    header_bar.add_css_class("pane-headerbar");
 
-    let toggle_sidebar_btn = Button::with_label("◧");
-    toggle_sidebar_btn.add_css_class("pane-nav-btn");
-    toggle_sidebar_btn.set_tooltip_text(Some("Toggle Sidebar (Ctrl+S)"));
+    let toggle_sidebar_btn = icon_button("pane-sidebar-symbolic", "Toggle Sidebar (Ctrl+S)");
 
-    let back_btn = Button::with_label("←");
-    back_btn.add_css_class("pane-nav-btn");
-    back_btn.set_tooltip_text(Some("Back (Alt+Left)"));
+    let back_btn = icon_button("pane-back-symbolic", "Back (Alt+Left)");
 
-    let forward_btn = Button::with_label("→");
-    forward_btn.add_css_class("pane-nav-btn");
-    forward_btn.set_tooltip_text(Some("Forward (Alt+Right)"));
+    let forward_btn = icon_button("pane-forward-symbolic", "Forward (Alt+Right)");
 
-    let reload_btn = Button::with_label("↻");
-    reload_btn.add_css_class("pane-nav-btn");
-    reload_btn.set_tooltip_text(Some("Reload (Ctrl+R)"));
+    let reload_btn = icon_button("pane-reload-symbolic", "Reload (Ctrl+R)");
 
     let address_entry = Entry::new();
     address_entry.add_css_class("pane-address");
@@ -157,13 +161,12 @@ pub fn build_and_present(app: &Application) {
     address_entry.set_placeholder_text(Some("Search or enter website"));
     address_entry.set_max_width_chars(72);
 
-    let site_shield_btn = Button::with_label("Shield");
-    site_shield_btn.add_css_class("pane-nav-btn");
-    site_shield_btn.set_tooltip_text(Some("Pause or resume Shield on this site"));
+    let site_shield_btn = icon_button(
+        "pane-shield-on-symbolic",
+        "Pause or resume Shield on this site",
+    );
 
-    let inspector_btn = Button::with_label("{ }");
-    inspector_btn.add_css_class("pane-nav-btn");
-    inspector_btn.set_tooltip_text(Some("Web Inspector (F12)"));
+    let inspector_btn = icon_button("pane-inspector-symbolic", "Web Inspector (F12)");
 
     let settings_content = GtkBox::new(Orientation::Vertical, 8);
     settings_content.set_margin_top(12);
@@ -186,11 +189,11 @@ pub fn build_and_present(app: &Application) {
     custom_search_entry.set_text(&settings.custom_search_template);
     custom_search_entry.set_visible(matches!(&settings.search_engine, SearchEngine::Custom(_)));
     let zoom_row = GtkBox::new(Orientation::Horizontal, 6);
-    let zoom_out_btn = Button::with_label("−");
+    let zoom_out_btn = icon_button("pane-down-symbolic", "Zoom out");
     let zoom_label = Label::new(Some("100%"));
     zoom_label.set_hexpand(true);
     let zoom_reset_btn = Button::with_label("Reset");
-    let zoom_in_btn = Button::with_label("+");
+    let zoom_in_btn = icon_button("pane-plus-symbolic", "Zoom in");
     zoom_row.append(&zoom_out_btn);
     zoom_row.append(&zoom_label);
     zoom_row.append(&zoom_reset_btn);
@@ -207,7 +210,7 @@ pub fn build_and_present(app: &Application) {
     let settings_popover = Popover::new();
     settings_popover.set_child(Some(&settings_content));
     let settings_btn = MenuButton::new();
-    settings_btn.set_label("⚙");
+    settings_btn.set_child(Some(&icon_image("pane-settings-symbolic", 16)));
     settings_btn.set_tooltip_text(Some("Settings"));
     settings_btn.add_css_class("pane-nav-btn");
     settings_btn.set_popover(Some(&settings_popover));
@@ -229,8 +232,12 @@ pub fn build_and_present(app: &Application) {
     progress_bar.set_visible(false);
 
     let stack = Stack::new();
+    stack.add_css_class("pane-stage");
     stack.set_hexpand(true);
     stack.set_vexpand(true);
+    if !restored_session.sidebar_visible {
+        stack.add_css_class("sidebar-hidden");
+    }
     stack.add_named(&build_blank_placeholder(), Some(BLANK_PAGE_NAME));
 
     let find_bar = FindBar::new();
@@ -255,6 +262,7 @@ pub fn build_and_present(app: &Application) {
         inner: Rc::new(RefCell::new(WindowInner {
             tabs: tab_list,
             webviews: HashMap::new(),
+            new_tab_views: HashMap::new(),
             favicons: HashMap::new(),
             history,
             settings,
@@ -283,6 +291,7 @@ pub fn build_and_present(app: &Application) {
         autocomplete_box,
         find_bar,
         downloads,
+        space_theme,
     };
 
     let settings_controls = [
@@ -886,6 +895,11 @@ impl BrowserController {
             inner.sidebar_visible
         };
         self.sidebar.set_visible(visible);
+        if visible {
+            self.stack.remove_css_class("sidebar-hidden");
+        } else {
+            self.stack.add_css_class("sidebar-hidden");
+        }
         self.persist_session();
     }
 
@@ -924,17 +938,21 @@ impl BrowserController {
     }
 
     fn close_tab(&self, id: Uuid) {
-        let (removed_wv, next_active) = {
+        let (removed_wv, removed_new_tab, next_active) = {
             let mut inner = self.inner.borrow_mut();
             inner.tabs.close(id);
             inner.favicons.remove(&id);
             let wv = inner.webviews.remove(&id);
+            let new_tab = inner.new_tab_views.remove(&id);
             let next = inner.tabs.active_id();
-            (wv, next)
+            (wv, new_tab, next)
         };
 
         if let Some(wv) = removed_wv {
             self.stack.remove(&wv);
+        }
+        if let Some(new_tab) = removed_new_tab {
+            self.stack.remove(&new_tab);
         }
 
         if let Some(next_id) = next_active {
@@ -982,10 +1000,14 @@ impl BrowserController {
 
         if let Some(url) = url_to_build {
             self.ensure_webview(id, &url);
+        } else {
+            self.ensure_new_tab_view(id);
         }
 
         let has_webview = self.inner.borrow().webviews.contains_key(&id);
         if has_webview {
+            self.stack.set_visible_child_name(&id.to_string());
+        } else if self.inner.borrow().new_tab_views.contains_key(&id) {
             self.stack.set_visible_child_name(&id.to_string());
         } else {
             self.stack.set_visible_child_name(BLANK_PAGE_NAME);
@@ -1002,6 +1024,58 @@ impl BrowserController {
             self.persist_session();
         }
         self.refresh_ui();
+    }
+
+    fn ensure_new_tab_view(&self, tab_id: Uuid) {
+        if self.inner.borrow().new_tab_views.contains_key(&tab_id) {
+            return;
+        }
+        let config = {
+            let inner = self.inner.borrow();
+            NewTabConfig {
+                space_name: "Personal".to_string(),
+                space_icon: "pane-space-home-symbolic".to_string(),
+                engine_name: inner.settings.search_engine.display_name().to_string(),
+                top_sites: inner.history.top_sites(8),
+                compact: false,
+            }
+        };
+        let ctrl = self.clone();
+        let on_submit = Rc::new(move |input: String| ctrl.submit_new_tab_input(input));
+        let ctrl = self.clone();
+        let on_open_url = Rc::new(move |url: String| ctrl.navigate_active(&url));
+        let page = build_new_tab_view(&config, on_submit, on_open_url);
+        let page_name = tab_id.to_string();
+        let inserted = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.new_tab_views.contains_key(&tab_id) {
+                false
+            } else {
+                inner.new_tab_views.insert(tab_id, page.clone());
+                true
+            }
+        };
+        if inserted {
+            self.stack.add_named(&page, Some(&page_name));
+        }
+    }
+
+    fn submit_new_tab_input(&self, raw: String) {
+        let engine = self.inner.borrow().settings.search_engine.clone();
+        let resolved = if engine == SearchEngine::Google {
+            resolve_input(&raw)
+        } else {
+            resolve_input_with_engine(&raw, &engine)
+        };
+        if let Some(url) = resolved {
+            self.address_entry.remove_css_class("error");
+            self.address_entry.set_tooltip_text(None);
+            self.navigate_active(&url);
+        } else if !raw.trim().is_empty() {
+            self.address_entry.add_css_class("error");
+            self.address_entry
+                .set_tooltip_text(Some("Custom search URL must include %s"));
+        }
     }
 
     fn navigate_active(&self, url: &str) {
@@ -1136,6 +1210,10 @@ impl BrowserController {
             &self.shield,
             callbacks,
         );
+        let new_tab_view = { self.inner.borrow_mut().new_tab_views.remove(&tab_id) };
+        if let Some(new_tab_view) = new_tab_view {
+            self.stack.remove(&new_tab_view);
+        }
         self.stack.add_named(&wv, Some(&tab_id.to_string()));
 
         {
@@ -1201,14 +1279,6 @@ impl BrowserController {
                 row.add_css_class("lazy");
             }
 
-            let dot_glyph = if tab.is_loading {
-                "◌"
-            } else if is_lazy {
-                "○"
-            } else {
-                "●"
-            };
-
             let label_box = GtkBox::new(Orientation::Horizontal, 0);
             let favicon = self.inner.borrow().favicons.get(&tab.id).cloned();
             if let Some(favicon) = favicon {
@@ -1216,10 +1286,15 @@ impl BrowserController {
                 image.set_pixel_size(16);
                 image.add_css_class("pane-tab-favicon");
                 label_box.append(&image);
+            } else if tab.is_loading {
+                let spinner = gtk4::Spinner::new();
+                spinner.set_spinning(true);
+                label_box.append(&spinner);
             } else {
-                let dot = Label::new(Some(dot_glyph));
-                dot.add_css_class("pane-tab-dot");
-                label_box.append(&dot);
+                let status = GtkBox::new(Orientation::Horizontal, 0);
+                status.set_size_request(12, 12);
+                status.add_css_class("pane-tab-status");
+                label_box.append(&status);
             }
 
             let title = Label::new(Some(tab.display_title()));
@@ -1245,9 +1320,8 @@ impl BrowserController {
                 });
             }
 
-            let close_btn = Button::with_label("×");
+            let close_btn = icon_button("pane-close-symbolic", "Close Tab (Ctrl+W)");
             close_btn.add_css_class("pane-tab-close");
-            close_btn.set_tooltip_text(Some("Close Tab (Ctrl+W)"));
             {
                 let ctrl = self.clone();
                 let tab_id = tab.id;
@@ -1293,31 +1367,54 @@ impl BrowserController {
             self.back_btn.set_sensitive(wv.can_go_back());
             self.forward_btn.set_sensitive(wv.can_go_forward());
             self.reload_btn.set_sensitive(true);
-            self.reload_btn
-                .set_label(if wv.is_loading() { "×" } else { "↻" });
+            set_button_icon(
+                &self.reload_btn,
+                if wv.is_loading() {
+                    "pane-stop-symbolic"
+                } else {
+                    "pane-reload-symbolic"
+                },
+                16,
+            );
             self.update_progress(wv.estimated_load_progress());
         } else {
             self.back_btn.set_sensitive(false);
             self.forward_btn.set_sensitive(false);
             self.reload_btn.set_sensitive(false);
-            self.reload_btn.set_label("↻");
+            set_button_icon(&self.reload_btn, "pane-reload-symbolic", 16);
             self.progress_bar.set_visible(false);
         }
 
         let host = active_tab.as_ref().and_then(|t| normalized_host(&t.url));
         let global_on = self.shield.is_enabled();
-        self.global_shield_btn.set_label(if global_on {
-            "Shield: On"
+        set_button_icon(
+            &self.global_shield_btn,
+            if global_on {
+                "pane-shield-on-symbolic"
+            } else {
+                "pane-shield-off-symbolic"
+            },
+            16,
+        );
+        self.global_shield_btn.set_tooltip_text(Some(if global_on {
+            "Disable global Shield"
         } else {
-            "Shield: Off"
-        });
+            "Enable global Shield"
+        }));
 
         match host {
             Some(ref h) => {
                 self.site_shield_btn.set_sensitive(global_on);
                 let active = self.shield.is_active_for(Some(h));
-                self.site_shield_btn
-                    .set_label(if active { "Shield On" } else { "Shield Paused" });
+                set_button_icon(
+                    &self.site_shield_btn,
+                    if active {
+                        "pane-shield-on-symbolic"
+                    } else {
+                        "pane-shield-off-symbolic"
+                    },
+                    16,
+                );
                 if active {
                     self.site_shield_btn.remove_css_class("pane-shield-paused");
                 } else {
@@ -1334,7 +1431,7 @@ impl BrowserController {
             }
             None => {
                 self.site_shield_btn.set_sensitive(false);
-                self.site_shield_btn.set_label("Shield");
+                set_button_icon(&self.site_shield_btn, "pane-shield-on-symbolic", 16);
                 self.site_shield_btn.remove_css_class("pane-shield-paused");
                 self.site_shield_btn
                     .set_tooltip_text(Some("Shield applies to web pages"));
@@ -1396,16 +1493,4 @@ fn current_unix_time() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
-}
-
-fn load_css() {
-    let provider = CssProvider::new();
-    provider.load_from_string(include_str!("style.css"));
-    if let Some(display) = gdk::Display::default() {
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
-    }
 }

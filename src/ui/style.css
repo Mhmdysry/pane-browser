@@ -1,5 +1,18 @@
+.pane-window {
+    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+}
+
+.pane-headerbar {
+    min-height: 40px;
+    padding: 2px 6px;
+    box-shadow: none;
+    border-bottom: none;
+    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+}
+
 .pane-sidebar {
     background-color: alpha(@window_fg_color, 0.035);
+    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     border-right: 1px solid alpha(@window_fg_color, 0.09);
     padding: 8px;
 }
@@ -26,6 +39,16 @@
     background-color: alpha(@window_fg_color, 0.11);
 }
 
+.pane-tab-row .pane-tab-close {
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.pane-tab-row:hover .pane-tab-close,
+.pane-tab-row.active .pane-tab-close {
+    opacity: 0.72;
+}
+
 .pane-tab-select {
     background: transparent;
     border: none;
@@ -46,14 +69,14 @@
     opacity: 0.65;
 }
 
-.pane-tab-dot {
-    font-size: 9px;
-    opacity: 0.55;
+.pane-tab-status {
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.35);
     margin-right: 6px;
 }
 
-.pane-tab-row.active .pane-tab-dot {
-    opacity: 0.95;
+.pane-tab-row.active .pane-tab-status {
+    background-color: @pane_space_ring;
 }
 
 .pane-tab-favicon {
@@ -127,6 +150,146 @@
     padding: 6px 10px;
     background-color: alpha(@window_fg_color, 0.035);
     border-bottom: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+.pane-stage {
+    padding: 0 8px 8px 0;
+    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+}
+
+.pane-stage.sidebar-hidden {
+    padding-left: 8px;
+}
+
+.pane-card {
+    border-radius: 10px;
+    border: 1px solid alpha(@window_fg_color, 0.11);
+    background-color: @window_bg_color;
+}
+
+.pane-card.focused {
+    border: 2px solid @pane_space_ring;
+}
+
+.pane-fav-tile {
+    min-width: 56px;
+    min-height: 48px;
+    border-radius: 10px;
+    background-color: alpha(@window_fg_color, 0.05);
+}
+
+.pane-fav-tile.active {
+    background-color: alpha(@window_fg_color, 0.14);
+    border: 1px solid @pane_space_ring;
+}
+
+.pane-section-divider {
+    min-height: 1px;
+    background-color: alpha(@window_fg_color, 0.09);
+    margin: 6px 4px;
+}
+
+.pane-folder-header {
+    padding: 4px 6px;
+    border-radius: 7px;
+}
+
+.pane-folder-header:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+.pane-split-group {
+    border-radius: 9px;
+    background-color: alpha(@window_fg_color, 0.04);
+    border: 1px solid alpha(@window_fg_color, 0.08);
+    padding: 2px;
+    margin: 2px 0;
+}
+
+.pane-space-dock {
+    padding-top: 6px;
+    border-top: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+.pane-space-btn.active {
+    background-color: alpha(@window_fg_color, 0.12);
+}
+
+.pane-space-badge {
+    padding: 4px 8px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.07);
+    font-size: 11px;
+}
+
+.pane-newtab {
+    padding: 24px;
+    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+}
+
+.pane-newtab-content {
+    min-width: 300px;
+}
+
+.pane-newtab-title {
+    font-size: 30px;
+    font-weight: 650;
+}
+
+.pane-newtab-search {
+    border-radius: 999px;
+    min-height: 40px;
+    padding: 0 16px;
+    font-size: 14px;
+}
+
+.pane-topsite-grid {
+    margin-top: 6px;
+}
+
+.pane-topsite-card {
+    border-radius: 10px;
+    padding: 10px 8px;
+    background-color: alpha(@window_fg_color, 0.045);
+    border: 1px solid alpha(@window_fg_color, 0.07);
+}
+
+.pane-topsite-card:hover {
+    background-color: alpha(@window_fg_color, 0.09);
+}
+
+.pane-topsite-initial {
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.1);
+    font-weight: 700;
+}
+
+.pane-topsite-title {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.pane-topsite-host,
+.pane-newtab-hints {
+    font-size: 11px;
+    opacity: 0.55;
+}
+
+.pane-paned > separator {
+    min-width: 6px;
+    min-height: 6px;
+    background: transparent;
+}
+
+.pane-mini-actions {
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.pane-card:hover .pane-mini-actions {
+    opacity: 1;
 }
 
 .pane-autocomplete {

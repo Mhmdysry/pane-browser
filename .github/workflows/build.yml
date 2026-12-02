@@ -54,6 +54,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/release/pane dist/pane
+          cp assets/app.pane.Browser.svg dist/app.pane.Browser.svg
           cp LICENSE THIRD-PARTY-NOTICES.md README.md dist/
 
       - name: Upload Arch/CachyOS release artifact

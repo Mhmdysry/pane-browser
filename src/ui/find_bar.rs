@@ -2,8 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, Entry, Label, Orientation, Revealer};
+use gtk4::{Box as GtkBox, Entry, Label, Orientation, Revealer};
 use webkit6::{FindController, FindOptions};
+
+use crate::ui::icons::icon_button;
 
 #[derive(Clone)]
 pub struct FindBar {
@@ -29,12 +31,9 @@ impl FindBar {
         entry.set_width_chars(28);
         let count = Label::new(None);
         count.add_css_class("dim-label");
-        let previous = Button::with_label("↑");
-        previous.set_tooltip_text(Some("Previous match (Shift+Enter)"));
-        let next = Button::with_label("↓");
-        next.set_tooltip_text(Some("Next match (Enter)"));
-        let close = Button::with_label("×");
-        close.set_tooltip_text(Some("Close find bar (Escape)"));
+        let previous = icon_button("pane-up-symbolic", "Previous match (Shift+Enter)");
+        let next = icon_button("pane-down-symbolic", "Next match (Enter)");
+        let close = icon_button("pane-close-symbolic", "Close find bar (Escape)");
         content.append(&entry);
         content.append(&count);
         content.append(&previous);

@@ -10,6 +10,7 @@ use webkit6::{Download, NetworkSession};
 use crate::core::downloads::{
     default_download_dir, unique_destination_path_avoiding, DownloadState,
 };
+use crate::ui::icons::icon_image;
 
 struct DownloadRecord {
     download: Download,
@@ -22,6 +23,7 @@ struct DownloadsInner {
     records: Vec<DownloadRecord>,
     list: GtkBox,
     button: MenuButton,
+    count: Label,
 }
 
 #[derive(Clone)]
@@ -40,8 +42,13 @@ impl DownloadManager {
 
         let popover = Popover::new();
         popover.set_child(Some(&list));
+        let button_content = GtkBox::new(Orientation::Horizontal, 4);
+        button_content.append(&icon_image("pane-download-symbolic", 16));
+        let count = Label::new(None);
+        count.set_visible(false);
+        button_content.append(&count);
         let button = MenuButton::new();
-        button.set_label("↓");
+        button.set_child(Some(&button_content));
         button.set_tooltip_text(Some("Downloads (Ctrl+J)"));
         button.add_css_class("pane-nav-btn");
         button.set_popover(Some(&popover));
@@ -51,13 +58,18 @@ impl DownloadManager {
                 records: Vec::new(),
                 list,
                 button,
+                count,
             })),
         };
-        let this = manager.clone();
+        manager.attach_session(session);
+        manager
+    }
+
+    pub fn attach_session(&self, session: &NetworkSession) {
+        let this = self.clone();
         session.connect_download_started(move |_, download| {
             this.track(download);
         });
-        manager
     }
 
     pub fn button(&self) -> MenuButton {
@@ -188,12 +200,8 @@ impl DownloadManager {
             .iter()
             .filter(|record| matches!(&record.state, DownloadState::InProgress { .. }))
             .count();
-        let label = if active_count == 0 {
-            "↓".to_string()
-        } else {
-            format!("↓ {active_count}")
-        };
-        inner.button.set_label(&label);
+        inner.count.set_text(&active_count.to_string());
+        inner.count.set_visible(active_count > 0);
 
         if inner.records.is_empty() {
             let empty = Label::new(Some("No downloads yet"));
