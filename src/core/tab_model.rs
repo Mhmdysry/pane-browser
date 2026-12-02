@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use uuid::Uuid;
 
 use crate::core::address::fallback_title;
+use crate::core::ids::PERSONAL_SPACE_ID;
 
 /// Metadata for one tab.
 ///
@@ -13,20 +16,38 @@ pub struct TabEntry {
     pub title: String,
     pub is_built: bool,
     pub is_loading: bool,
+    pub space_id: Uuid,
+    pub pin_id: Option<Uuid>,
 }
 
 impl TabEntry {
     pub fn new_blank() -> Self {
+        Self::new_blank_in_space(PERSONAL_SPACE_ID)
+    }
+
+    pub fn new_blank_in_space(space_id: Uuid) -> Self {
         Self {
             id: Uuid::new_v4(),
             url: String::new(),
             title: "New Tab".to_string(),
             is_built: false,
             is_loading: false,
+            space_id,
+            pin_id: None,
         }
     }
 
     pub fn new_with_url(url: String, title: Option<String>, is_built: bool) -> Self {
+        Self::new_with_url_in_space(url, title, is_built, PERSONAL_SPACE_ID, None)
+    }
+
+    pub fn new_with_url_in_space(
+        space_id: Uuid,
+        url: String,
+        title: Option<String>,
+        is_built: bool,
+        pin_id: Option<Uuid>,
+    ) -> Self {
         let resolved_title = title
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| fallback_title(&url));
@@ -36,6 +57,8 @@ impl TabEntry {
             title: resolved_title,
             is_built,
             is_loading: false,
+            space_id,
+            pin_id,
         }
     }
 
@@ -48,33 +71,74 @@ impl TabEntry {
     }
 }
 
-/// Ordered list of tabs for the prototype's single window.
+/// Ordered tabs with a separately remembered active tab for each Space.
 #[derive(Debug, Default)]
 pub struct TabList {
     tabs: Vec<TabEntry>,
     active_id: Option<Uuid>,
+    active_by_space: HashMap<Uuid, Uuid>,
 }
 
 impl TabList {
     pub fn from_restored(tabs: Vec<TabEntry>, active_id: Option<Uuid>) -> Self {
+        Self::from_restored_with_spaces(tabs, PERSONAL_SPACE_ID, active_id, HashMap::new())
+    }
+
+    pub fn from_restored_with_spaces(
+        tabs: Vec<TabEntry>,
+        active_space_id: Uuid,
+        active_tab_id: Option<Uuid>,
+        active_by_space: HashMap<Uuid, Uuid>,
+    ) -> Self {
         let mut list = Self {
             tabs,
             active_id: None,
+            active_by_space,
         };
-        if list.tabs.is_empty() {
-            let blank = TabEntry::new_blank();
-            let id = blank.id;
-            list.tabs.push(blank);
-            list.active_id = Some(id);
-            return list;
-        }
-        if let Some(id) = active_id {
-            if list.tabs.iter().any(|t| t.id == id) {
-                list.active_id = Some(id);
-                return list;
+
+        list.active_by_space.retain(|space_id, tab_id| {
+            list.tabs
+                .iter()
+                .any(|tab| tab.id == *tab_id && tab.space_id == *space_id)
+        });
+
+        let mut spaces: Vec<Uuid> = list.tabs.iter().map(|tab| tab.space_id).collect();
+        spaces.sort_unstable();
+        spaces.dedup();
+        for space_id in spaces {
+            if !list.active_by_space.contains_key(&space_id) {
+                if let Some(tab_id) = list
+                    .tabs
+                    .iter()
+                    .find(|tab| tab.space_id == space_id)
+                    .map(|tab| tab.id)
+                {
+                    list.active_by_space.insert(space_id, tab_id);
+                }
             }
         }
-        list.active_id = list.tabs.first().map(|t| t.id);
+
+        let saved_active = active_tab_id.filter(|id| {
+            list.tabs
+                .iter()
+                .any(|tab| tab.id == *id && tab.space_id == active_space_id)
+        });
+        let active_id = saved_active
+            .or_else(|| list.active_by_space.get(&active_space_id).copied())
+            .or_else(|| {
+                list.tabs
+                    .iter()
+                    .find(|tab| tab.space_id == active_space_id)
+                    .map(|tab| tab.id)
+            });
+        let active_id = active_id.unwrap_or_else(|| {
+            let blank = TabEntry::new_blank_in_space(active_space_id);
+            let id = blank.id;
+            list.tabs.push(blank);
+            id
+        });
+        list.active_id = Some(active_id);
+        list.active_by_space.insert(active_space_id, active_id);
         list
     }
 
@@ -84,6 +148,28 @@ impl TabList {
 
     pub fn active_id(&self) -> Option<Uuid> {
         self.active_id
+    }
+
+    pub fn active_by_space(&self) -> &HashMap<Uuid, Uuid> {
+        &self.active_by_space
+    }
+
+    pub fn tabs_in_space(&self, space_id: Uuid) -> Vec<&TabEntry> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id)
+            .collect()
+    }
+
+    pub fn regular_tabs_in_space(&self, space_id: Uuid) -> Vec<&TabEntry> {
+        self.tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id && tab.pin_id.is_none())
+            .collect()
+    }
+
+    pub fn find_by_pin(&self, pin_id: Uuid) -> Option<&TabEntry> {
+        self.tabs.iter().find(|tab| tab.pin_id == Some(pin_id))
     }
 
     pub fn active(&self) -> Option<&TabEntry> {
@@ -101,16 +187,22 @@ impl TabList {
 
     pub fn add(&mut self, tab: TabEntry, select: bool) -> Uuid {
         let id = tab.id;
+        let space_id = tab.space_id;
         self.tabs.push(tab);
         if select || self.active_id.is_none() {
             self.active_id = Some(id);
+        }
+        if select || !self.active_by_space.contains_key(&space_id) {
+            self.active_by_space.insert(space_id, id);
         }
         id
     }
 
     pub fn select(&mut self, id: Uuid) -> bool {
-        if self.tabs.iter().any(|t| t.id == id) {
+        if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) {
+            let space_id = tab.space_id;
             self.active_id = Some(id);
+            self.active_by_space.insert(space_id, id);
             true
         } else {
             false
@@ -119,7 +211,7 @@ impl TabList {
 
     pub fn select_index(&mut self, index: usize) -> Option<Uuid> {
         let id = self.tabs.get(index)?.id;
-        self.active_id = Some(id);
+        self.select(id);
         Some(id)
     }
 
@@ -136,23 +228,157 @@ impl TabList {
         self.select_index(next)
     }
 
+    pub fn ensure_active_in_space(&mut self, space_id: Uuid) -> Uuid {
+        let saved = self.active_by_space.get(&space_id).copied().filter(|id| {
+            self.tabs
+                .iter()
+                .any(|tab| tab.id == *id && tab.space_id == space_id)
+        });
+        let id = saved
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .find(|tab| tab.space_id == space_id)
+                    .map(|tab| tab.id)
+            })
+            .unwrap_or_else(|| {
+                let blank = TabEntry::new_blank_in_space(space_id);
+                let id = blank.id;
+                self.tabs.push(blank);
+                id
+            });
+        self.active_id = Some(id);
+        self.active_by_space.insert(space_id, id);
+        id
+    }
+
+    pub fn select_relative_in_space(&mut self, space_id: Uuid, delta: isize) -> Option<Uuid> {
+        let ids: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id)
+            .map(|tab| tab.id)
+            .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        let current_id = self.active_by_space.get(&space_id).copied();
+        let current = current_id
+            .and_then(|id| ids.iter().position(|tab_id| *tab_id == id))
+            .unwrap_or(0);
+        let len = ids.len() as isize;
+        let id = ids[(current as isize + delta).rem_euclid(len) as usize];
+        self.select(id);
+        Some(id)
+    }
+
+    pub fn select_index_in_space(&mut self, space_id: Uuid, index: usize) -> Option<Uuid> {
+        let id = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id)
+            .nth(index)?
+            .id;
+        self.select(id);
+        Some(id)
+    }
+
+    pub fn move_to_space(&mut self, tab_id: Uuid, target_space_id: Uuid) -> Option<Uuid> {
+        let index = self.tabs.iter().position(|tab| tab.id == tab_id)?;
+        let old_space_id = self.tabs[index].space_id;
+        if old_space_id == target_space_id {
+            return self.active_by_space.get(&old_space_id).copied();
+        }
+        let was_active = self.active_by_space.get(&old_space_id) == Some(&tab_id);
+        self.tabs[index].space_id = target_space_id;
+        self.tabs[index].pin_id = None;
+        if !self.active_by_space.contains_key(&target_space_id) {
+            self.active_by_space.insert(target_space_id, tab_id);
+        }
+        if !was_active {
+            return None;
+        }
+
+        self.active_by_space.remove(&old_space_id);
+        let replacement = self
+            .tabs
+            .iter()
+            .find(|tab| tab.space_id == old_space_id)
+            .map(|tab| tab.id)
+            .unwrap_or_else(|| {
+                let blank = TabEntry::new_blank_in_space(old_space_id);
+                let id = blank.id;
+                self.tabs.push(blank);
+                id
+            });
+        self.active_id = Some(replacement);
+        self.active_by_space.insert(old_space_id, replacement);
+        Some(replacement)
+    }
+
+    pub fn close_in_space(&mut self, id: Uuid) -> Option<TabEntry> {
+        let idx = self.tabs.iter().position(|tab| tab.id == id)?;
+        let space_id = self.tabs[idx].space_id;
+        let was_active = self.active_by_space.get(&space_id) == Some(&id);
+        let removed = self.tabs.remove(idx);
+        if !was_active {
+            return Some(removed);
+        }
+
+        self.active_by_space.remove(&space_id);
+        let replacement = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id)
+            .nth(
+                idx.min(
+                    self.tabs
+                        .iter()
+                        .filter(|tab| tab.space_id == space_id)
+                        .count()
+                        .saturating_sub(1),
+                ),
+            )
+            .map(|tab| tab.id)
+            .unwrap_or_else(|| {
+                let blank = TabEntry::new_blank_in_space(space_id);
+                let blank_id = blank.id;
+                self.tabs.push(blank);
+                blank_id
+            });
+        self.active_id = Some(replacement);
+        self.active_by_space.insert(space_id, replacement);
+        Some(removed)
+    }
+
+    pub fn remove_space_tabs(&mut self, space_id: Uuid) -> Vec<Uuid> {
+        let removed: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id)
+            .map(|tab| tab.id)
+            .collect();
+        self.tabs.retain(|tab| tab.space_id != space_id);
+        self.active_by_space.remove(&space_id);
+        if self.active_id.is_some_and(|id| removed.contains(&id)) {
+            if let Some(tab) = self.tabs.first() {
+                self.active_id = Some(tab.id);
+                self.active_by_space.insert(tab.space_id, tab.id);
+            } else {
+                let blank = TabEntry::new_blank_in_space(PERSONAL_SPACE_ID);
+                let id = blank.id;
+                self.tabs.push(blank);
+                self.active_id = Some(id);
+                self.active_by_space.insert(PERSONAL_SPACE_ID, id);
+            }
+        }
+        removed
+    }
+
     /// Removes `id` and picks a sensible neighbor if the active tab was closed.
     /// Always guarantees at least one tab remains (creates a blank tab if the last one closed).
     pub fn close(&mut self, id: Uuid) -> Option<TabEntry> {
-        let idx = self.tabs.iter().position(|t| t.id == id)?;
-        let removed = self.tabs.remove(idx);
-
-        if self.tabs.is_empty() {
-            let fresh = TabEntry::new_blank();
-            let fresh_id = fresh.id;
-            self.tabs.push(fresh);
-            self.active_id = Some(fresh_id);
-        } else if self.active_id == Some(id) {
-            let next_idx = idx.min(self.tabs.len() - 1);
-            self.active_id = Some(self.tabs[next_idx].id);
-        }
-
-        Some(removed)
+        self.close_in_space(id)
     }
 }
 
@@ -162,8 +388,10 @@ mod tests {
 
     #[test]
     fn restored_tabs_remain_unbuilt_and_pick_saved_active() {
-        let t1 = TabEntry::new_with_url("https://example.com".into(), Some("Example".into()), false);
-        let t2 = TabEntry::new_with_url("https://youtube.com".into(), Some("YouTube".into()), false);
+        let t1 =
+            TabEntry::new_with_url("https://example.com".into(), Some("Example".into()), false);
+        let t2 =
+            TabEntry::new_with_url("https://youtube.com".into(), Some("YouTube".into()), false);
         let t2_id = t2.id;
 
         let list = TabList::from_restored(vec![t1, t2], Some(t2_id));

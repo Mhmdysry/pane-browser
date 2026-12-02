@@ -1,7 +1,11 @@
 pub mod address;
 pub mod downloads;
 pub mod history;
+pub mod ids;
+pub mod pins;
 pub mod session;
 pub mod settings;
 pub mod shield_rules;
+pub mod spaces;
+pub mod splits;
 pub mod tab_model;

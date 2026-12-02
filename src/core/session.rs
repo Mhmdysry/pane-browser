@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -5,28 +6,55 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::core::ids::PERSONAL_SPACE_ID;
+use crate::core::splits::TabSplit;
 use crate::core::tab_model::TabEntry;
 
-pub const SESSION_VERSION: u32 = 1;
+pub const SESSION_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavedTab {
     pub id: Uuid,
     pub url: String,
     pub title: String,
+    #[serde(default = "default_personal_space_id")]
+    pub space_id: Uuid,
+    #[serde(default)]
+    pub pin_id: Option<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionData {
     pub version: u32,
     pub active_tab_id: Option<Uuid>,
+    #[serde(default = "default_personal_space_id")]
+    pub active_space_id: Uuid,
+    #[serde(default)]
+    pub active_tab_by_space: HashMap<Uuid, Uuid>,
     pub tabs: Vec<SavedTab>,
+    #[serde(default)]
+    pub splits: Vec<TabSplit>,
     #[serde(default = "default_true")]
     pub shield_enabled: bool,
     #[serde(default)]
     pub shield_paused_hosts: Vec<String>,
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
+}
+
+pub struct SessionSnapshot<'a> {
+    pub tabs: &'a [TabEntry],
+    pub active_tab_id: Option<Uuid>,
+    pub active_space_id: Uuid,
+    pub active_tab_by_space: &'a HashMap<Uuid, Uuid>,
+    pub splits: &'a [TabSplit],
+    pub shield_enabled: bool,
+    pub shield_paused_hosts: &'a [String],
+    pub sidebar_visible: bool,
+}
+
+fn default_personal_space_id() -> Uuid {
+    PERSONAL_SPACE_ID
 }
 
 fn default_true() -> bool {
@@ -38,7 +66,10 @@ impl Default for SessionData {
         Self {
             version: SESSION_VERSION,
             active_tab_id: None,
+            active_space_id: PERSONAL_SPACE_ID,
+            active_tab_by_space: HashMap::new(),
             tabs: Vec::new(),
+            splits: Vec::new(),
             shield_enabled: true,
             shield_paused_hosts: Vec::new(),
             sidebar_visible: true,
@@ -57,6 +88,8 @@ impl SessionData {
                 title: saved.title.clone(),
                 is_built: false,
                 is_loading: false,
+                space_id: saved.space_id,
+                pin_id: saved.pin_id,
             })
             .collect()
     }
@@ -65,26 +98,50 @@ impl SessionData {
         tabs: &[TabEntry],
         active_tab_id: Option<Uuid>,
         shield_enabled: bool,
-        mut shield_paused_hosts: Vec<String>,
+        shield_paused_hosts: Vec<String>,
         sidebar_visible: bool,
     ) -> Self {
+        let mut active_tab_by_space = HashMap::new();
+        if let Some(active_tab_id) = active_tab_id {
+            active_tab_by_space.insert(PERSONAL_SPACE_ID, active_tab_id);
+        }
+        Self::from_runtime_snapshot(SessionSnapshot {
+            tabs,
+            active_tab_id,
+            active_space_id: PERSONAL_SPACE_ID,
+            active_tab_by_space: &active_tab_by_space,
+            splits: &[],
+            shield_enabled,
+            shield_paused_hosts: &shield_paused_hosts,
+            sidebar_visible,
+        })
+    }
+
+    pub fn from_runtime_snapshot(snapshot: SessionSnapshot<'_>) -> Self {
+        let mut shield_paused_hosts = snapshot.shield_paused_hosts.to_vec();
         shield_paused_hosts.sort();
         shield_paused_hosts.dedup();
-        let saved_tabs = tabs
+        let saved_tabs = snapshot
+            .tabs
             .iter()
             .map(|t| SavedTab {
                 id: t.id,
                 url: t.url.clone(),
                 title: t.title.clone(),
+                space_id: t.space_id,
+                pin_id: t.pin_id,
             })
             .collect();
         Self {
             version: SESSION_VERSION,
-            active_tab_id,
+            active_tab_id: snapshot.active_tab_id,
+            active_space_id: snapshot.active_space_id,
+            active_tab_by_space: snapshot.active_tab_by_space.clone(),
             tabs: saved_tabs,
-            shield_enabled,
+            splits: snapshot.splits.to_vec(),
+            shield_enabled: snapshot.shield_enabled,
             shield_paused_hosts,
-            sidebar_visible,
+            sidebar_visible: snapshot.sidebar_visible,
         }
     }
 }
@@ -177,5 +234,31 @@ mod tests {
         assert!(loaded.shield_enabled);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn v1_session_json_migrates_cleanly_to_personal_space() {
+        let payload = r#"{
+            "version": 1,
+            "active_tab_id": "00000000-0000-0000-0000-000000000002",
+            "tabs": [{
+                "id": "00000000-0000-0000-0000-000000000002",
+                "url": "https://example.com/",
+                "title": "Example"
+            }],
+            "shield_enabled": true,
+            "shield_paused_hosts": [],
+            "sidebar_visible": true
+        }"#;
+        let session: SessionData =
+            serde_json::from_str(payload).expect("v1 session should deserialize");
+
+        assert_eq!(session.version, 1);
+        assert_eq!(session.active_space_id, PERSONAL_SPACE_ID);
+        assert!(session.active_tab_by_space.is_empty());
+        assert!(session.splits.is_empty());
+        assert_eq!(session.tabs[0].space_id, PERSONAL_SPACE_ID);
+        assert_eq!(session.tabs[0].pin_id, None);
+        assert_eq!(session.to_lazy_tabs()[0].space_id, PERSONAL_SPACE_ID);
     }
 }

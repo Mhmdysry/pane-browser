@@ -1,9 +1,12 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::{cmp::Ordering, collections::HashMap};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::core::address::normalized_host;
 
 pub const HISTORY_LIMIT: usize = 10_000;
 
@@ -20,6 +23,14 @@ pub struct OpenTab {
     pub id: Uuid,
     pub url: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopSite {
+    pub url: String,
+    pub title: String,
+    pub host: String,
+    pub visit_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +158,66 @@ impl HistoryStore {
             .collect()
     }
 
+    pub fn top_sites(&self, limit: usize) -> Vec<TopSite> {
+        #[derive(Clone)]
+        struct SiteAggregate {
+            total_visits: u32,
+            representative: HistoryEntry,
+        }
+
+        let mut by_host: HashMap<String, SiteAggregate> = HashMap::new();
+        for entry in &self.entries {
+            let Some(host) = normalized_host(&entry.url) else {
+                continue;
+            };
+            let aggregate = by_host.entry(host).or_insert_with(|| SiteAggregate {
+                total_visits: 0,
+                representative: entry.clone(),
+            });
+            aggregate.total_visits = aggregate.total_visits.saturating_add(entry.visit_count);
+            let representative = &aggregate.representative;
+            let order = entry
+                .visit_count
+                .cmp(&representative.visit_count)
+                .then_with(|| entry.last_visited.cmp(&representative.last_visited))
+                .then_with(|| representative.url.len().cmp(&entry.url.len()));
+            if order == Ordering::Greater {
+                aggregate.representative = entry.clone();
+            }
+        }
+
+        let mut sites: Vec<_> = by_host
+            .into_iter()
+            .map(|(host, aggregate)| TopSite {
+                url: aggregate.representative.url,
+                title: aggregate.representative.title,
+                host,
+                visit_count: aggregate.total_visits,
+            })
+            .collect();
+        sites.sort_by(|left, right| {
+            right
+                .visit_count
+                .cmp(&left.visit_count)
+                .then_with(|| {
+                    let left_last = self
+                        .entries
+                        .iter()
+                        .find(|entry| entry.url == left.url)
+                        .map_or(0, |entry| entry.last_visited);
+                    let right_last = self
+                        .entries
+                        .iter()
+                        .find(|entry| entry.url == right.url)
+                        .map_or(0, |entry| entry.last_visited);
+                    right_last.cmp(&left_last)
+                })
+                .then_with(|| right.host.cmp(&left.host))
+        });
+        sites.truncate(limit);
+        sites
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -235,5 +306,46 @@ mod tests {
             .entries
             .iter()
             .any(|entry| entry.url == "https://example0.com"));
+    }
+
+    #[test]
+    fn top_sites_deduplicates_by_host_and_ranks_by_visits() {
+        let mut history = HistoryStore {
+            entries: vec![
+                HistoryEntry {
+                    url: "https://www.example.com/".into(),
+                    title: "Example Root".into(),
+                    visit_count: 3,
+                    last_visited: 30,
+                },
+                HistoryEntry {
+                    url: "https://example.com/a/long/path".into(),
+                    title: "Example Deep".into(),
+                    visit_count: 3,
+                    last_visited: 30,
+                },
+                HistoryEntry {
+                    url: "https://youtube.com/watch?v=abc".into(),
+                    title: "Video".into(),
+                    visit_count: 8,
+                    last_visited: 20,
+                },
+                HistoryEntry {
+                    url: "file:///tmp/page".into(),
+                    title: "Local".into(),
+                    visit_count: 100,
+                    last_visited: 100,
+                },
+            ],
+        };
+        let sites = history.top_sites(10);
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0].host, "youtube.com");
+        assert_eq!(sites[0].visit_count, 8);
+        assert_eq!(sites[1].host, "example.com");
+        assert_eq!(sites[1].visit_count, 6);
+        assert_eq!(sites[1].url, "https://www.example.com/");
+        history.clear();
+        assert!(history.top_sites(10).is_empty());
     }
 }
