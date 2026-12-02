@@ -191,7 +191,8 @@ pub fn build_and_present(app: &Application) {
     controller.wire_shortcuts();
 
     // Activate only the saved active tab — every other restored tab stays lazy until clicked.
-    if let Some(active_id) = controller.inner.borrow().tabs.active_id() {
+    let active_id = controller.inner.borrow().tabs.active_id();
+    if let Some(active_id) = active_id {
         controller.activate_tab(active_id, false);
     } else {
         controller.refresh_ui();
@@ -209,13 +210,13 @@ pub fn build_and_present(app: &Application) {
     window.present();
 
     // Focus the address bar automatically when starting on a blank tab.
-    if controller
+    let is_blank = controller
         .inner
         .borrow()
         .tabs
         .active()
-        .is_some_and(|t| t.url.is_empty())
-    {
+        .is_some_and(|t| t.url.is_empty());
+    if is_blank {
         controller.focus_address_bar();
     }
 }
