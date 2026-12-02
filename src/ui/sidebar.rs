@@ -40,8 +40,10 @@ pub struct SidebarCallbacks {
     pub on_pin_tab: Rc<dyn Fn(Uuid, bool)>,
     pub on_unpin: Rc<dyn Fn(Uuid)>,
     pub on_move_pin_to_folder: Rc<dyn Fn(Uuid, Option<Uuid>)>,
+    pub on_move_pin_to_space: Rc<dyn Fn(Uuid, Uuid)>,
     pub on_create_folder: Rc<dyn Fn(String)>,
     pub on_toggle_folder: Rc<dyn Fn(Uuid)>,
+    pub on_rename_folder: Rc<dyn Fn(Uuid, String)>,
     pub on_delete_folder: Rc<dyn Fn(Uuid)>,
     pub on_move_tab_to_space: Rc<dyn Fn(Uuid, Uuid)>,
     pub on_split_with_tab: Rc<dyn Fn(Uuid)>,
@@ -313,8 +315,9 @@ impl SidebarView {
             let pin = pin.clone();
             let pin_tab = snapshot.pin_tabs.get(&pin.id).cloned();
             let folders = snapshot.folders.clone();
+            let spaces = snapshot.spaces.clone();
             attach_context_click(&button, move || {
-                view.show_pin_context(&pin, pin_tab.as_ref(), true, &folders);
+                view.show_pin_context(&pin, pin_tab.as_ref(), true, &folders, &spaces);
             });
         }
         button
@@ -356,8 +359,9 @@ impl SidebarView {
             let pin = pin.clone();
             let pin_tab = pin_tab.cloned();
             let folders = snapshot.folders.clone();
+            let spaces = snapshot.spaces.clone();
             attach_context_click(&row, move || {
-                view.show_pin_context(&pin, pin_tab.as_ref(), false, &folders);
+                view.show_pin_context(&pin, pin_tab.as_ref(), false, &folders, &spaces);
             });
         }
         row
@@ -404,12 +408,9 @@ impl SidebarView {
         {
             let view = self.clone_handles();
             let folder_id = folder.id;
+            let folder_name = folder.name.clone();
             attach_context_click(&header, move || {
-                let callback = view.callbacks.on_delete_folder.clone();
-                view.show_context(vec![(
-                    "Delete Folder (Keep Pins)".to_string(),
-                    Rc::new(move || callback(folder_id)),
-                )]);
+                view.show_folder_context(folder_id, &folder_name);
             });
         }
         section
@@ -674,6 +675,7 @@ impl SidebarHandles {
         tab: Option<&TabEntry>,
         favorite: bool,
         folders: &[PinFolder],
+        spaces: &[Space],
     ) {
         let mut actions = Vec::new();
         let callback = self.callbacks.on_reset_pin_home.clone();
@@ -699,6 +701,15 @@ impl SidebarHandles {
                 Rc::new(move || callback(pin_id, Some(folder_id))),
             ));
         }
+        for space in spaces.iter().filter(|space| space.id != pin.space_id) {
+            let callback = self.callbacks.on_move_pin_to_space.clone();
+            let pin_id = pin.id;
+            let space_id = space.id;
+            actions.push((
+                format!("Move Pin to {}", space.name),
+                Rc::new(move || callback(pin_id, space_id)),
+            ));
+        }
         if let Some(tab) = tab {
             let callback = self.callbacks.on_split_with_tab.clone();
             let tab_id = tab.id;
@@ -719,6 +730,42 @@ impl SidebarHandles {
         let pin_id = pin.id;
         actions.push(("Unpin".to_string(), Rc::new(move || callback(pin_id))));
         self.show_context(actions);
+    }
+
+    fn show_folder_context(&self, folder_id: Uuid, current_name: &str) {
+        let menu = GtkBox::new(Orientation::Vertical, 6);
+        menu.add_css_class("pane-context-menu");
+        let name = Entry::new();
+        name.set_text(current_name);
+        name.set_placeholder_text(Some("Folder name"));
+        let actions = GtkBox::new(Orientation::Horizontal, 5);
+        let save = Button::with_label("Rename");
+        save.add_css_class("suggested-action");
+        let delete = Button::with_label("Delete Folder (Keep Pins)");
+        actions.append(&save);
+        actions.append(&delete);
+        menu.append(&name);
+        menu.append(&actions);
+
+        {
+            let callback = self.callbacks.on_rename_folder.clone();
+            let name = name.clone();
+            let popover = self.context_popover.clone();
+            save.connect_clicked(move |_| {
+                callback(folder_id, name.text().to_string());
+                popover.popdown();
+            });
+        }
+        {
+            let callback = self.callbacks.on_delete_folder.clone();
+            let popover = self.context_popover.clone();
+            delete.connect_clicked(move |_| {
+                callback(folder_id);
+                popover.popdown();
+            });
+        }
+        self.context_popover.set_child(Some(&menu));
+        self.context_popover.popup();
     }
 
     fn show_tab_context(&self, tab: &TabEntry, spaces: &[Space], split: Option<&TabSplit>) {

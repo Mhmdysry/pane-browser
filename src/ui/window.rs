@@ -21,6 +21,7 @@ use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::pins::PinStore;
 use crate::core::session::{
     data_dir, load_session, save_session, session_path, SessionData, SessionSnapshot,
+    SESSION_VERSION,
 };
 use crate::core::settings::{load_settings, save_settings, settings_path, SearchEngine, Settings};
 use crate::core::spaces::{Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
@@ -117,12 +118,17 @@ pub fn build_and_present(app: &Application) {
             tab.space_id = PERSONAL_SPACE_ID;
         }
     }
-    let tab_list = TabList::from_restored_with_spaces(
-        restored_tabs,
-        active_space_id,
-        restored_session.active_tab_id,
-        restored_session.active_tab_by_space.clone(),
-    );
+    let tab_list =
+        if restored_session.version < SESSION_VERSION && active_space_id == PERSONAL_SPACE_ID {
+            TabList::from_restored(restored_tabs, restored_session.active_tab_id)
+        } else {
+            TabList::from_restored_with_spaces(
+                restored_tabs,
+                active_space_id,
+                restored_session.active_tab_id,
+                restored_session.active_tab_by_space.clone(),
+            )
+        };
     let valid_tabs: HashSet<_> = tab_list.tabs().iter().map(|tab| tab.id).collect();
     let restored_splits = restored_session
         .splits
@@ -445,6 +451,14 @@ fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallback
                 }
             })
         },
+        on_move_pin_to_space: {
+            let weak = weak.clone();
+            Rc::new(move |id, space_id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.move_pin_to_space(id, space_id);
+                }
+            })
+        },
         on_create_folder: {
             let weak = weak.clone();
             Rc::new(move |name| {
@@ -458,6 +472,14 @@ fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallback
             Rc::new(move |id| {
                 if let Some(controller) = weak.upgrade() {
                     controller.toggle_pin_folder(id);
+                }
+            })
+        },
+        on_rename_folder: {
+            let weak = weak.clone();
+            Rc::new(move |id, name| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.rename_pin_folder(id, name);
                 }
             })
         },
@@ -1447,6 +1469,32 @@ impl BrowserController {
         self.refresh_ui();
     }
 
+    fn move_pin_to_space(&self, pin_id: Uuid, target_space_id: Uuid) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if inner.spaces.get(target_space_id).is_none()
+                || !inner.pins.move_pin_to_space(pin_id, target_space_id)
+            {
+                return;
+            }
+            let linked_tabs = inner
+                .tabs
+                .tabs()
+                .iter()
+                .filter(|tab| tab.pin_id == Some(pin_id))
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>();
+            for tab_id in linked_tabs {
+                if let Some(tab) = inner.tabs.get_mut(tab_id) {
+                    tab.pin_id = None;
+                }
+            }
+            save_pins(&inner.pins);
+        }
+        self.persist_session();
+        self.refresh_ui();
+    }
+
     fn create_pin_folder(&self, name: String) {
         let mut inner = self.inner.borrow_mut();
         let space_id = inner.active_space_id;
@@ -1460,6 +1508,15 @@ impl BrowserController {
         let mut inner = self.inner.borrow_mut();
         inner.pins.toggle_folder_collapsed(folder_id);
         save_pins(&inner.pins);
+        drop(inner);
+        self.refresh_ui();
+    }
+
+    fn rename_pin_folder(&self, folder_id: Uuid, name: String) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.pins.rename_folder(folder_id, name) {
+            save_pins(&inner.pins);
+        }
         drop(inner);
         self.refresh_ui();
     }
@@ -1658,7 +1715,12 @@ impl BrowserController {
         let id = {
             let mut inner = self.inner.borrow_mut();
             let space_id = inner.active_space_id;
-            inner.tabs.add(TabEntry::new_blank_in_space(space_id), true)
+            let tab = if space_id == PERSONAL_SPACE_ID {
+                TabEntry::new_blank()
+            } else {
+                TabEntry::new_blank_in_space(space_id)
+            };
+            inner.tabs.add(tab, true)
         };
         self.activate_tab(id, true);
         self.focus_address_bar();
@@ -1668,10 +1730,12 @@ impl BrowserController {
         let id = {
             let mut inner = self.inner.borrow_mut();
             let space_id = inner.active_space_id;
-            inner.tabs.add(
-                TabEntry::new_with_url_in_space(space_id, url, None, false, None),
-                true,
-            )
+            let tab = if space_id == PERSONAL_SPACE_ID {
+                TabEntry::new_with_url(url, None, false)
+            } else {
+                TabEntry::new_with_url_in_space(space_id, url, None, false, None)
+            };
+            inner.tabs.add(tab, true)
         };
         self.activate_tab(id, true);
     }
@@ -1727,7 +1791,7 @@ impl BrowserController {
                     inner.tabs.select(next_id);
                 }
             } else {
-                inner.tabs.close_in_space(id);
+                inner.tabs.close(id);
             }
             let next = inner.tabs.active_id();
             (wv, new_tab, next, was_active, visible_split_changed)
@@ -1754,7 +1818,11 @@ impl BrowserController {
         let next = {
             let mut inner = self.inner.borrow_mut();
             let space_id = inner.active_space_id;
-            inner.tabs.select_relative_in_space(space_id, delta)
+            if space_id == PERSONAL_SPACE_ID {
+                inner.tabs.select_relative(delta)
+            } else {
+                inner.tabs.select_relative_in_space(space_id, delta)
+            }
         };
         if let Some(id) = next {
             self.activate_tab(id, true);
@@ -1765,7 +1833,11 @@ impl BrowserController {
         let next = {
             let mut inner = self.inner.borrow_mut();
             let space_id = inner.active_space_id;
-            inner.tabs.select_index_in_space(space_id, index)
+            if space_id == PERSONAL_SPACE_ID {
+                inner.tabs.select_index(index)
+            } else {
+                inner.tabs.select_index_in_space(space_id, index)
+            }
         };
         if let Some(id) = next {
             self.activate_tab(id, true);
@@ -2419,16 +2491,29 @@ impl BrowserController {
         let data = {
             let inner = self.inner.borrow();
             let paused_hosts = self.shield.paused_hosts();
-            SessionData::from_runtime_snapshot(SessionSnapshot {
-                tabs: inner.tabs.tabs(),
-                active_tab_id: inner.tabs.active_id(),
-                active_space_id: inner.active_space_id,
-                active_tab_by_space: inner.tabs.active_by_space(),
-                splits: inner.splits.all(),
-                shield_enabled: self.shield.is_enabled(),
-                shield_paused_hosts: &paused_hosts,
-                sidebar_visible: inner.sidebar_visible,
-            })
+            if inner.active_space_id == PERSONAL_SPACE_ID
+                && inner.spaces.spaces().len() == 1
+                && inner.splits.all().is_empty()
+            {
+                SessionData::from_runtime(
+                    inner.tabs.tabs(),
+                    inner.tabs.active_id(),
+                    self.shield.is_enabled(),
+                    paused_hosts,
+                    inner.sidebar_visible,
+                )
+            } else {
+                SessionData::from_runtime_snapshot(SessionSnapshot {
+                    tabs: inner.tabs.tabs(),
+                    active_tab_id: inner.tabs.active_id(),
+                    active_space_id: inner.active_space_id,
+                    active_tab_by_space: inner.tabs.active_by_space(),
+                    splits: inner.splits.all(),
+                    shield_enabled: self.shield.is_enabled(),
+                    shield_paused_hosts: &paused_hosts,
+                    sidebar_visible: inner.sidebar_visible,
+                })
+            }
         };
         if let Err(err) = save_session(&session_path(), &data) {
             eprintln!("pane: failed to save session: {err}");
