@@ -188,34 +188,27 @@ impl HistoryStore {
 
         let mut sites: Vec<_> = by_host
             .into_iter()
-            .map(|(host, aggregate)| TopSite {
-                url: aggregate.representative.url,
-                title: aggregate.representative.title,
-                host,
-                visit_count: aggregate.total_visits,
+            .map(|(host, aggregate)| {
+                (
+                    TopSite {
+                        url: aggregate.representative.url,
+                        title: aggregate.representative.title,
+                        host,
+                        visit_count: aggregate.total_visits,
+                    },
+                    aggregate.representative.last_visited,
+                )
             })
             .collect();
-        sites.sort_by(|left, right| {
+        sites.sort_by(|(left, left_last), (right, right_last)| {
             right
                 .visit_count
                 .cmp(&left.visit_count)
-                .then_with(|| {
-                    let left_last = self
-                        .entries
-                        .iter()
-                        .find(|entry| entry.url == left.url)
-                        .map_or(0, |entry| entry.last_visited);
-                    let right_last = self
-                        .entries
-                        .iter()
-                        .find(|entry| entry.url == right.url)
-                        .map_or(0, |entry| entry.last_visited);
-                    right_last.cmp(&left_last)
-                })
-                .then_with(|| right.host.cmp(&left.host))
+                .then_with(|| right_last.cmp(left_last))
+                .then_with(|| left.host.cmp(&right.host))
         });
         sites.truncate(limit);
-        sites
+        sites.into_iter().map(|(site, _)| site).collect()
     }
 
     pub fn clear(&mut self) {
@@ -331,6 +324,12 @@ mod tests {
                     last_visited: 20,
                 },
                 HistoryEntry {
+                    url: "https://alpha.com/".into(),
+                    title: "Alpha".into(),
+                    visit_count: 6,
+                    last_visited: 30,
+                },
+                HistoryEntry {
                     url: "file:///tmp/page".into(),
                     title: "Local".into(),
                     visit_count: 100,
@@ -339,12 +338,13 @@ mod tests {
             ],
         };
         let sites = history.top_sites(10);
-        assert_eq!(sites.len(), 2);
+        assert_eq!(sites.len(), 3);
         assert_eq!(sites[0].host, "youtube.com");
         assert_eq!(sites[0].visit_count, 8);
-        assert_eq!(sites[1].host, "example.com");
-        assert_eq!(sites[1].visit_count, 6);
-        assert_eq!(sites[1].url, "https://www.example.com/");
+        assert_eq!(sites[1].host, "alpha.com");
+        assert_eq!(sites[2].host, "example.com");
+        assert_eq!(sites[2].visit_count, 6);
+        assert_eq!(sites[2].url, "https://www.example.com/");
         history.clear();
         assert!(history.top_sites(10).is_empty());
     }

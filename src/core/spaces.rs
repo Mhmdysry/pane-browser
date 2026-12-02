@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -162,7 +163,7 @@ impl SpaceStore {
 
     pub fn load(path: &Path) -> Self {
         let bytes = fs::read(path).ok();
-        let mut store = bytes
+        let mut store: Self = bytes
             .and_then(|payload| serde_json::from_slice(&payload).ok())
             .unwrap_or_default();
         store.ensure_personal();
@@ -263,12 +264,15 @@ impl SpaceStore {
     }
 
     fn ensure_personal(&mut self) {
-        let personal = self
+        let mut seen = HashSet::new();
+        self.spaces.retain(|space| seen.insert(space.id));
+        let mut personal = self
             .spaces
             .iter()
             .find(|space| space.id == PERSONAL_SPACE_ID)
             .cloned()
             .unwrap_or_else(Space::personal);
+        personal.shares_sign_ins = true;
         self.spaces.retain(|space| space.id != PERSONAL_SPACE_ID);
         self.spaces.insert(0, personal);
     }
@@ -325,6 +329,44 @@ mod tests {
         assert_eq!(loaded.spaces()[2].id, reading);
         assert!(!loaded.clone().delete(PERSONAL_SPACE_ID));
 
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn load_deduplicates_spaces_and_restores_personal_sign_in_sharing() {
+        let dir = std::env::temp_dir().join(format!("pane-spaces-corrupt-{}", Uuid::new_v4()));
+        let path = dir.join("spaces.json");
+        let duplicate = Uuid::new_v4();
+        let store = SpaceStore {
+            version: SPACES_VERSION,
+            spaces: vec![
+                Space {
+                    shares_sign_ins: false,
+                    ..Space::personal()
+                },
+                Space {
+                    id: duplicate,
+                    name: "Work".into(),
+                    accent: SpaceAccent::Blue,
+                    icon: "work".into(),
+                    shares_sign_ins: false,
+                },
+                Space {
+                    id: duplicate,
+                    name: "Duplicate".into(),
+                    accent: SpaceAccent::Red,
+                    icon: "heart".into(),
+                    shares_sign_ins: true,
+                },
+            ],
+        };
+        store.save(&path).expect("save should succeed");
+
+        let loaded = SpaceStore::load(&path);
+        assert_eq!(loaded.spaces().len(), 2);
+        assert_eq!(loaded.spaces()[0].id, PERSONAL_SPACE_ID);
+        assert!(loaded.spaces()[0].shares_sign_ins);
+        assert_eq!(loaded.spaces()[1].name, "Work");
         let _ = fs::remove_dir_all(dir);
     }
 

@@ -208,8 +208,12 @@ pub struct SplitStore {
 
 impl SplitStore {
     pub fn from_restored(mut splits: Vec<TabSplit>, valid_tabs: &HashSet<Uuid>) -> Self {
+        let mut claimed = HashSet::new();
         for split in &mut splits {
-            split.tabs.retain(|tab| valid_tabs.contains(tab));
+            split.tabs.truncate(MAX_SPLIT_PANES);
+            split
+                .tabs
+                .retain(|tab| valid_tabs.contains(tab) && claimed.insert(*tab));
             if split.sizes.len() != split.tabs.len() {
                 split.sizes = TabSplit::even_sizes(split.tabs.len());
             } else {
@@ -345,5 +349,32 @@ mod tests {
 
         let store = SplitStore::from_restored(store.all().to_vec(), &HashSet::from([tabs[0]]));
         assert!(store.all().is_empty());
+    }
+
+    #[test]
+    fn restored_splits_claim_tabs_once_and_limit_panes() {
+        let space = Uuid::new_v4();
+        let tabs: Vec<_> = (0..7).map(|_| Uuid::new_v4()).collect();
+        let first = TabSplit {
+            id: Uuid::new_v4(),
+            space_id: space,
+            tabs: vec![tabs[0], tabs[1], tabs[2], tabs[3], tabs[4]],
+            axis: SplitAxis::Horizontal,
+            sizes: vec![0.2; 5],
+            focused: Some(tabs[0]),
+        };
+        let second = TabSplit {
+            id: Uuid::new_v4(),
+            space_id: space,
+            tabs: vec![tabs[2], tabs[3], tabs[4], tabs[5], tabs[6]],
+            axis: SplitAxis::Vertical,
+            sizes: vec![0.2; 5],
+            focused: Some(tabs[2]),
+        };
+        let store = SplitStore::from_restored(vec![first, second], &tabs.iter().copied().collect());
+
+        assert_eq!(store.all()[0].tabs, tabs[..4].to_vec());
+        assert_eq!(store.all()[1].tabs, vec![tabs[4], tabs[5], tabs[6]]);
+        assert_eq!(store.all().len(), 2);
     }
 }

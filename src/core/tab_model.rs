@@ -38,7 +38,7 @@ impl TabEntry {
     }
 
     pub fn new_with_url(url: String, title: Option<String>, is_built: bool) -> Self {
-        Self::new_with_url_in_space(url, title, is_built, PERSONAL_SPACE_ID, None)
+        Self::new_with_url_in_space(PERSONAL_SPACE_ID, url, title, is_built, None)
     }
 
     pub fn new_with_url_in_space(
@@ -289,7 +289,12 @@ impl TabList {
         if old_space_id == target_space_id {
             return self.active_by_space.get(&old_space_id).copied();
         }
+        let space_idx = self.tabs[..index]
+            .iter()
+            .filter(|tab| tab.space_id == old_space_id)
+            .count();
         let was_active = self.active_by_space.get(&old_space_id) == Some(&tab_id);
+        let was_globally_active = self.active_id == Some(tab_id);
         self.tabs[index].space_id = target_space_id;
         self.tabs[index].pin_id = None;
         if !self.active_by_space.contains_key(&target_space_id) {
@@ -300,18 +305,23 @@ impl TabList {
         }
 
         self.active_by_space.remove(&old_space_id);
-        let replacement = self
+        let remaining: Vec<_> = self
             .tabs
             .iter()
-            .find(|tab| tab.space_id == old_space_id)
+            .filter(|tab| tab.space_id == old_space_id)
             .map(|tab| tab.id)
-            .unwrap_or_else(|| {
-                let blank = TabEntry::new_blank_in_space(old_space_id);
-                let id = blank.id;
-                self.tabs.push(blank);
-                id
-            });
-        self.active_id = Some(replacement);
+            .collect();
+        let replacement = if remaining.is_empty() {
+            let blank = TabEntry::new_blank_in_space(old_space_id);
+            let id = blank.id;
+            self.tabs.push(blank);
+            id
+        } else {
+            remaining[space_idx.min(remaining.len() - 1)]
+        };
+        if was_globally_active {
+            self.active_id = Some(replacement);
+        }
         self.active_by_space.insert(old_space_id, replacement);
         Some(replacement)
     }
@@ -319,34 +329,35 @@ impl TabList {
     pub fn close_in_space(&mut self, id: Uuid) -> Option<TabEntry> {
         let idx = self.tabs.iter().position(|tab| tab.id == id)?;
         let space_id = self.tabs[idx].space_id;
+        let space_idx = self.tabs[..idx]
+            .iter()
+            .filter(|tab| tab.space_id == space_id)
+            .count();
         let was_active = self.active_by_space.get(&space_id) == Some(&id);
+        let was_globally_active = self.active_id == Some(id);
         let removed = self.tabs.remove(idx);
         if !was_active {
             return Some(removed);
         }
 
         self.active_by_space.remove(&space_id);
-        let replacement = self
+        let remaining: Vec<_> = self
             .tabs
             .iter()
             .filter(|tab| tab.space_id == space_id)
-            .nth(
-                idx.min(
-                    self.tabs
-                        .iter()
-                        .filter(|tab| tab.space_id == space_id)
-                        .count()
-                        .saturating_sub(1),
-                ),
-            )
             .map(|tab| tab.id)
-            .unwrap_or_else(|| {
-                let blank = TabEntry::new_blank_in_space(space_id);
-                let blank_id = blank.id;
-                self.tabs.push(blank);
-                blank_id
-            });
-        self.active_id = Some(replacement);
+            .collect();
+        let replacement = if remaining.is_empty() {
+            let blank = TabEntry::new_blank_in_space(space_id);
+            let blank_id = blank.id;
+            self.tabs.push(blank);
+            blank_id
+        } else {
+            remaining[space_idx.min(remaining.len() - 1)]
+        };
+        if was_globally_active {
+            self.active_id = Some(replacement);
+        }
         self.active_by_space.insert(space_id, replacement);
         Some(removed)
     }
@@ -426,5 +437,72 @@ mod tests {
         assert_eq!(list.select_relative(1), Some(second));
         assert_eq!(list.select_relative(1), Some(first));
         assert_eq!(list.select_relative(-1), Some(second));
+    }
+
+    #[test]
+    fn background_space_close_and_move_preserve_global_active_and_choose_neighbors() {
+        let personal_id = Uuid::new_v4();
+        let personal_neighbor = Uuid::new_v4();
+        let work_first = Uuid::new_v4();
+        let work_moved = Uuid::new_v4();
+        let work_neighbor = Uuid::new_v4();
+        let work_space = Uuid::new_v4();
+        let reading_space = Uuid::new_v4();
+        let tabs = vec![
+            TabEntry {
+                id: personal_id,
+                space_id: PERSONAL_SPACE_ID,
+                ..TabEntry::new_blank()
+            },
+            TabEntry {
+                id: personal_neighbor,
+                space_id: PERSONAL_SPACE_ID,
+                ..TabEntry::new_blank()
+            },
+            TabEntry {
+                id: work_first,
+                space_id: work_space,
+                ..TabEntry::new_blank()
+            },
+            TabEntry {
+                id: work_moved,
+                space_id: work_space,
+                ..TabEntry::new_blank()
+            },
+            TabEntry {
+                id: work_neighbor,
+                space_id: work_space,
+                ..TabEntry::new_blank()
+            },
+        ];
+        let mut active_by_space = HashMap::new();
+        active_by_space.insert(PERSONAL_SPACE_ID, personal_neighbor);
+        active_by_space.insert(work_space, work_first);
+        let mut tabs = TabList::from_restored_with_spaces(
+            tabs,
+            PERSONAL_SPACE_ID,
+            Some(personal_neighbor),
+            active_by_space,
+        );
+
+        assert_eq!(tabs.active_id(), Some(personal_neighbor));
+        tabs.close_in_space(work_first)
+            .expect("background tab should close");
+        assert_eq!(tabs.active_by_space().get(&work_space), Some(&work_moved));
+        assert_eq!(tabs.active_id(), Some(personal_neighbor));
+
+        assert_eq!(
+            tabs.move_to_space(work_moved, reading_space),
+            Some(work_neighbor)
+        );
+        assert_eq!(
+            tabs.active_by_space().get(&work_space),
+            Some(&work_neighbor)
+        );
+        assert_eq!(
+            tabs.active_by_space().get(&reading_space),
+            Some(&work_moved)
+        );
+        assert_eq!(tabs.active_id(), Some(personal_neighbor));
     }
 }
