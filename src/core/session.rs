@@ -94,29 +94,6 @@ impl SessionData {
             .collect()
     }
 
-    pub fn from_runtime(
-        tabs: &[TabEntry],
-        active_tab_id: Option<Uuid>,
-        shield_enabled: bool,
-        shield_paused_hosts: Vec<String>,
-        sidebar_visible: bool,
-    ) -> Self {
-        let mut active_tab_by_space = HashMap::new();
-        if let Some(active_tab_id) = active_tab_id {
-            active_tab_by_space.insert(PERSONAL_SPACE_ID, active_tab_id);
-        }
-        Self::from_runtime_snapshot(SessionSnapshot {
-            tabs,
-            active_tab_id,
-            active_space_id: PERSONAL_SPACE_ID,
-            active_tab_by_space: &active_tab_by_space,
-            splits: &[],
-            shield_enabled,
-            shield_paused_hosts: &shield_paused_hosts,
-            sidebar_visible,
-        })
-    }
-
     pub fn from_runtime_snapshot(snapshot: SessionSnapshot<'_>) -> Self {
         let mut shield_paused_hosts = snapshot.shield_paused_hosts.to_vec();
         shield_paused_hosts.sort();
@@ -199,13 +176,18 @@ mod tests {
             true,
         );
         let tab_id = tab.id;
-        let saved = SessionData::from_runtime(
-            &[tab],
-            Some(tab_id),
-            true,
-            vec!["docs.google.com".into(), "docs.google.com".into()],
-            false,
-        );
+        let active_tab_by_space = HashMap::from([(PERSONAL_SPACE_ID, tab_id)]);
+        let paused_hosts = vec!["docs.google.com".into(), "docs.google.com".into()];
+        let saved = SessionData::from_runtime_snapshot(SessionSnapshot {
+            tabs: &[tab],
+            active_tab_id: Some(tab_id),
+            active_space_id: PERSONAL_SPACE_ID,
+            active_tab_by_space: &active_tab_by_space,
+            splits: &[],
+            shield_enabled: true,
+            shield_paused_hosts: &paused_hosts,
+            sidebar_visible: false,
+        });
 
         save_session(&path, &saved).expect("save should succeed");
         let loaded = load_session(&path);
