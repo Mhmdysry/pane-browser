@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::{hash_map::Entry as HashEntry, HashMap};
 use std::rc::Rc;
 
 use gtk4::gdk;
@@ -1047,8 +1047,8 @@ impl BrowserController {
         let inserted = {
             let mut inner = self.inner.borrow_mut();
             match inner.new_tab_views.entry(tab_id) {
-                Entry::Occupied(_) => false,
-                Entry::Vacant(entry) => {
+                HashEntry::Occupied(_) => false,
+                HashEntry::Vacant(entry) => {
                     entry.insert(page.clone());
                     true
                 }
