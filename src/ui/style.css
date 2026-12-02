@@ -25,6 +25,103 @@
     padding-left: 6px;
 }
 
+.pane-space-header {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 8px;
+    padding: 7px 8px;
+}
+
+.pane-space-header:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+.pane-space-title {
+    font-weight: 600;
+}
+
+.pane-section-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    opacity: 0.55;
+    padding: 7px 5px 3px;
+}
+
+.pane-small-action {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px;
+}
+
+.pane-pin-row {
+    border-radius: 7px;
+    padding: 1px 2px;
+}
+
+.pane-pin-row:hover {
+    background-color: alpha(@window_fg_color, 0.06);
+}
+
+.pane-fav-initial {
+    min-width: 20px;
+    min-height: 20px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.12);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.pane-fav-title {
+    font-size: 10px;
+}
+
+.pane-context-menu {
+    min-width: 190px;
+    padding: 4px;
+}
+
+.pane-context-action {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    text-align: left;
+    padding: 6px 9px;
+}
+
+.pane-context-action:hover {
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+.pane-space-editor {
+    min-width: 290px;
+}
+
+.pane-accent-swatch {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    border-radius: 999px;
+    border: 2px solid alpha(@window_fg_color, 0.18);
+}
+
+.accent-none { background-color: alpha(@window_fg_color, 0.22); }
+.accent-blue { background-color: rgb(66, 133, 245); }
+.accent-green { background-color: rgb(51, 168, 115); }
+.accent-orange { background-color: rgb(245, 158, 51); }
+.accent-red { background-color: rgb(230, 84, 102); }
+.accent-violet { background-color: rgb(158, 102, 230); }
+
+.pane-space-icon-choice {
+    min-width: 26px;
+    min-height: 26px;
+    padding: 3px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
 .pane-tab-row {
     border-radius: 7px;
     padding: 2px 4px;

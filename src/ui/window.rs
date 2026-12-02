@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{hash_map::Entry as HashEntry, HashMap};
+use std::collections::{hash_map::Entry as HashEntry, HashMap, HashSet};
 use std::rc::Rc;
 
 use gtk4::gdk;
@@ -8,7 +8,7 @@ use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry,
     EventControllerKey, HeaderBar, Label, MenuButton, Orientation, Popover, ProgressBar,
-    PropagationPhase, ScrolledWindow, Stack,
+    PropagationPhase, Stack,
 };
 use uuid::Uuid;
 use webkit6::prelude::*;
@@ -18,17 +18,24 @@ use crate::core::address::{
     fallback_title, normalized_host, resolve_input, resolve_input_with_engine,
 };
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
-use crate::core::session::{data_dir, load_session, save_session, session_path, SessionData};
+use crate::core::pins::PinStore;
+use crate::core::session::{
+    data_dir, load_session, save_session, session_path, SessionData, SessionSnapshot,
+};
 use crate::core::settings::{load_settings, save_settings, settings_path, SearchEngine, Settings};
-use crate::core::spaces::SpaceAccent;
+use crate::core::spaces::{Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
+use crate::core::splits::{SplitAxis, SplitStore};
 use crate::core::tab_model::{TabEntry, TabList};
 use crate::ui::downloads::DownloadManager;
 use crate::ui::find_bar::FindBar;
 use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_icon};
 use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
 use crate::ui::shield::ShieldManager;
+use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
 use crate::ui::theme::{is_dark_theme, SpaceThemeProvider};
-use crate::ui::webview::{build_persistent_session, build_webview, WebViewCallbacks};
+use crate::ui::webview::{
+    build_persistent_session, build_session_for_space, build_webview, WebViewCallbacks,
+};
 
 const BLANK_PAGE_NAME: &str = "__pane_blank__";
 
@@ -39,6 +46,11 @@ struct WindowInner {
     favicons: HashMap<Uuid, gdk::Texture>,
     history: HistoryStore,
     settings: Settings,
+    spaces: SpaceStore,
+    pins: PinStore,
+    splits: SplitStore,
+    sessions: HashMap<Uuid, NetworkSession>,
+    active_space_id: Uuid,
     autocomplete_suggestions: Vec<Suggestion>,
     autocomplete_selected: Option<usize>,
     sidebar_visible: bool,
@@ -47,18 +59,16 @@ struct WindowInner {
 #[derive(Clone)]
 struct BrowserController {
     inner: Rc<RefCell<WindowInner>>,
-    session: NetworkSession,
     shield: ShieldManager,
     window: ApplicationWindow,
     sidebar: GtkBox,
-    tab_list_box: GtkBox,
+    sidebar_view: Rc<RefCell<Option<SidebarView>>>,
     stack: Stack,
     address_entry: Entry,
     back_btn: Button,
     forward_btn: Button,
     reload_btn: Button,
     site_shield_btn: Button,
-    global_shield_btn: Button,
     progress_bar: ProgressBar,
     history_path: std::path::PathBuf,
     search_engine_dropdown: DropDown,
@@ -76,21 +86,47 @@ pub fn build_and_present(app: &Application) {
         eprintln!("pane: failed to register bundled icons: {error}");
     }
     let space_theme = SpaceThemeProvider::new();
-    space_theme.apply(SpaceAccent::None, is_dark_theme());
 
     let restored_session = load_session(&session_path());
     let settings = load_settings(&settings_path());
     let history_path = data_dir().join("history.json");
     let history = HistoryStore::load(&history_path);
+    let spaces = SpaceStore::load(&SpaceStore::spaces_path());
+    let active_space_id = spaces
+        .get(restored_session.active_space_id)
+        .map_or(PERSONAL_SPACE_ID, |space| space.id);
+    let active_accent = spaces
+        .get(active_space_id)
+        .map_or(SpaceAccent::None, |space| space.accent);
+    space_theme.apply(active_accent, is_dark_theme());
+    let pins = PinStore::load(&PinStore::pins_path());
     let shield = ShieldManager::new(
         restored_session.shield_enabled,
         restored_session.shield_paused_hosts.clone(),
     );
     let network_session = build_persistent_session();
-    let tab_list = TabList::from_restored(
-        restored_session.to_lazy_tabs(),
+    let mut sessions = HashMap::new();
+    sessions.insert(PERSONAL_SPACE_ID, network_session.clone());
+    let mut restored_tabs = restored_session.to_lazy_tabs();
+    for tab in &mut restored_tabs {
+        if spaces.get(tab.space_id).is_none() {
+            tab.space_id = PERSONAL_SPACE_ID;
+        }
+    }
+    let tab_list = TabList::from_restored_with_spaces(
+        restored_tabs,
+        active_space_id,
         restored_session.active_tab_id,
+        restored_session.active_tab_by_space.clone(),
     );
+    let valid_tabs: HashSet<_> = tab_list.tabs().iter().map(|tab| tab.id).collect();
+    let restored_splits = restored_session
+        .splits
+        .iter()
+        .filter(|split| spaces.get(split.space_id).is_some())
+        .cloned()
+        .collect();
+    let splits = SplitStore::from_restored(restored_splits, &valid_tabs);
 
     let window = ApplicationWindow::builder()
         .application(app)
@@ -104,39 +140,9 @@ pub fn build_and_present(app: &Application) {
     root.add_css_class("pane-window");
 
     // --- Left vertical sidebar ---
-    let sidebar = GtkBox::new(Orientation::Vertical, 6);
-    sidebar.set_width_request(224);
-    sidebar.add_css_class("pane-sidebar");
+    let sidebar = GtkBox::new(Orientation::Vertical, 0);
+    sidebar.set_width_request(240);
     sidebar.set_visible(restored_session.sidebar_visible);
-
-    let sidebar_header = GtkBox::new(Orientation::Horizontal, 4);
-    let brand = Label::new(Some("Pane"));
-    brand.add_css_class("pane-brand");
-    brand.set_halign(Align::Start);
-    brand.set_hexpand(true);
-
-    let new_tab_btn = icon_button("pane-plus-symbolic", "New Tab (Ctrl+T)");
-    sidebar_header.append(&brand);
-    sidebar_header.append(&new_tab_btn);
-
-    let tab_list_box = GtkBox::new(Orientation::Vertical, 2);
-    tab_list_box.set_vexpand(true);
-
-    let tab_scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(gtk4::PolicyType::Never)
-        .vscrollbar_policy(gtk4::PolicyType::Automatic)
-        .vexpand(true)
-        .child(&tab_list_box)
-        .build();
-
-    let global_shield_btn = icon_button(
-        "pane-shield-on-symbolic",
-        "Toggle Shield ad blocker globally",
-    );
-
-    sidebar.append(&sidebar_header);
-    sidebar.append(&tab_scroll);
-    sidebar.append(&global_shield_btn);
 
     // --- Right main stage ---
     let main_col = GtkBox::new(Orientation::Vertical, 0);
@@ -258,7 +264,7 @@ pub fn build_and_present(app: &Application) {
     window.set_child(Some(&root));
     window.set_titlebar(Some(&header_bar));
 
-    let controller = BrowserController {
+    let controller = Rc::new(BrowserController {
         inner: Rc::new(RefCell::new(WindowInner {
             tabs: tab_list,
             webviews: HashMap::new(),
@@ -266,22 +272,25 @@ pub fn build_and_present(app: &Application) {
             favicons: HashMap::new(),
             history,
             settings,
+            spaces,
+            pins,
+            splits,
+            sessions,
+            active_space_id,
             autocomplete_suggestions: Vec::new(),
             autocomplete_selected: None,
             sidebar_visible: restored_session.sidebar_visible,
         })),
-        session: network_session,
         shield,
         window: window.clone(),
         sidebar,
-        tab_list_box,
+        sidebar_view: Rc::new(RefCell::new(None)),
         stack,
         address_entry,
         back_btn,
         forward_btn,
         reload_btn,
         site_shield_btn,
-        global_shield_btn,
         progress_bar,
         history_path,
         search_engine_dropdown,
@@ -292,7 +301,11 @@ pub fn build_and_present(app: &Application) {
         find_bar,
         downloads,
         space_theme,
-    };
+    });
+
+    let sidebar_view = SidebarView::new(make_sidebar_callbacks(&controller));
+    controller.sidebar.append(&sidebar_view.widget());
+    *controller.sidebar_view.borrow_mut() = Some(sidebar_view);
 
     let settings_controls = [
         zoom_out_btn.clone(),
@@ -301,12 +314,7 @@ pub fn build_and_present(app: &Application) {
         settings_shield_btn.clone(),
         clear_history_btn.clone(),
     ];
-    controller.wire_controls(
-        &new_tab_btn,
-        &toggle_sidebar_btn,
-        &inspector_btn,
-        &settings_controls,
-    );
+    controller.wire_controls(&toggle_sidebar_btn, &inspector_btn, &settings_controls);
     controller.wire_shortcuts();
 
     // Activate only the saved active tab — every other restored tab stays lazy until clicked.
@@ -340,23 +348,173 @@ pub fn build_and_present(app: &Application) {
     }
 }
 
+fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallbacks {
+    let weak = Rc::downgrade(controller);
+    SidebarCallbacks {
+        on_new_tab: {
+            let weak = weak.clone();
+            Rc::new(move || {
+                if let Some(controller) = weak.upgrade() {
+                    controller.open_blank_tab();
+                }
+            })
+        },
+        on_select_tab: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.activate_tab(id, true);
+                }
+            })
+        },
+        on_close_tab: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.close_tab(id);
+                }
+            })
+        },
+        on_activate_pin: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.activate_pin(id);
+                }
+            })
+        },
+        on_reset_pin_home: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.reset_pin_home(id);
+                }
+            })
+        },
+        on_pin_tab: {
+            let weak = weak.clone();
+            Rc::new(move |id, favorite| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.pin_tab(id, favorite);
+                }
+            })
+        },
+        on_unpin: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.unpin(id);
+                }
+            })
+        },
+        on_move_pin_to_folder: {
+            let weak = weak.clone();
+            Rc::new(move |id, folder_id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.move_pin_to_folder(id, folder_id);
+                }
+            })
+        },
+        on_create_folder: {
+            let weak = weak.clone();
+            Rc::new(move |name| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.create_pin_folder(name);
+                }
+            })
+        },
+        on_toggle_folder: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.toggle_pin_folder(id);
+                }
+            })
+        },
+        on_delete_folder: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.delete_pin_folder(id);
+                }
+            })
+        },
+        on_move_tab_to_space: {
+            let weak = weak.clone();
+            Rc::new(move |tab_id, space_id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.move_tab_to_space(tab_id, space_id);
+                }
+            })
+        },
+        on_split_with_tab: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.split_with_tab(id);
+                }
+            })
+        },
+        on_unsplit_tab: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.unsplit_tab(id);
+                }
+            })
+        },
+        on_switch_space: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.switch_space(id);
+                }
+            })
+        },
+        on_create_space: {
+            let weak = weak.clone();
+            Rc::new(move |name, accent, icon, shared| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.create_space(name, accent, icon, shared);
+                }
+            })
+        },
+        on_update_space: {
+            let weak = weak.clone();
+            Rc::new(move |id, name, accent, icon, shared| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.update_space(id, name, accent, icon, shared);
+                }
+            })
+        },
+        on_delete_space: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.delete_space(id);
+                }
+            })
+        },
+        on_toggle_global_shield: Rc::new({
+            let weak = weak.clone();
+            move || {
+                if let Some(controller) = weak.upgrade() {
+                    controller.toggle_global_shield();
+                }
+            }
+        }),
+    }
+}
+
 impl BrowserController {
     fn wire_controls(
         &self,
-        new_tab_btn: &Button,
         toggle_sidebar_btn: &Button,
         inspector_btn: &Button,
         settings_controls: &[Button; 5],
     ) {
         let [zoom_out_btn, zoom_in_btn, zoom_reset_btn, settings_shield_btn, clear_history_btn] =
             settings_controls;
-        {
-            let ctrl = self.clone();
-            new_tab_btn.connect_clicked(move |_| {
-                ctrl.open_blank_tab();
-            });
-        }
-
         {
             let ctrl = self.clone();
             toggle_sidebar_btn.connect_clicked(move |_| {
@@ -524,13 +682,6 @@ impl BrowserController {
 
         {
             let ctrl = self.clone();
-            self.global_shield_btn.connect_clicked(move |_| {
-                ctrl.toggle_global_shield();
-            });
-        }
-
-        {
-            let ctrl = self.clone();
             inspector_btn.connect_clicked(move |_| {
                 ctrl.open_inspector();
             });
@@ -540,7 +691,7 @@ impl BrowserController {
     fn toggle_global_shield(&self) {
         self.shield.toggle_global();
         self.persist_session();
-        self.refresh_chrome();
+        self.refresh_ui();
         if let Some(wv) = self.active_webview() {
             wv.reload();
         }
@@ -595,6 +746,10 @@ impl BrowserController {
                         ctrl.downloads.toggle();
                         return glib::Propagation::Stop;
                     }
+                    gdk::Key::d | gdk::Key::D if !has_shift => {
+                        ctrl.toggle_active_pin();
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::I | gdk::Key::i if has_shift => {
                         ctrl.open_inspector();
                         return glib::Propagation::Stop;
@@ -618,7 +773,9 @@ impl BrowserController {
                     | gdk::Key::_9 => {
                         if let Some(ch) = key.to_unicode() {
                             if let Some(digit) = ch.to_digit(10) {
-                                ctrl.select_tab_index((digit as usize).saturating_sub(1));
+                                ctrl.select_tab_index_in_active_space(
+                                    (digit as usize).saturating_sub(1),
+                                );
                                 return glib::Propagation::Stop;
                             }
                         }
@@ -643,8 +800,38 @@ impl BrowserController {
                 }
             }
 
+            if has_ctrl && has_alt {
+                match key {
+                    gdk::Key::Left => {
+                        ctrl.switch_relative_space(-1);
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::Right => {
+                        ctrl.switch_relative_space(1);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            }
+
             if has_alt && !has_ctrl {
                 match key {
+                    gdk::Key::_1
+                    | gdk::Key::_2
+                    | gdk::Key::_3
+                    | gdk::Key::_4
+                    | gdk::Key::_5
+                    | gdk::Key::_6
+                    | gdk::Key::_7
+                    | gdk::Key::_8
+                    | gdk::Key::_9 => {
+                        if let Some(ch) = key.to_unicode() {
+                            if let Some(digit) = ch.to_digit(10) {
+                                ctrl.select_space_index((digit as usize).saturating_sub(1));
+                                return glib::Propagation::Stop;
+                            }
+                        }
+                    }
                     gdk::Key::Left => {
                         if let Some(wv) = ctrl.active_webview() {
                             wv.go_back();
@@ -903,6 +1090,376 @@ impl BrowserController {
         self.persist_session();
     }
 
+    fn select_space_index(&self, index: usize) {
+        let space_id = self.inner.borrow().spaces.id_at(index);
+        if let Some(space_id) = space_id {
+            self.switch_space(space_id);
+        }
+    }
+
+    fn switch_relative_space(&self, delta: isize) {
+        let next = {
+            let inner = self.inner.borrow();
+            inner.spaces.relative_id(inner.active_space_id, delta)
+        };
+        if let Some(space_id) = next {
+            self.switch_space(space_id);
+        }
+    }
+
+    fn switch_space(&self, space_id: Uuid) {
+        let tab_id = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.spaces.get(space_id).is_none() {
+                return;
+            }
+            inner.active_space_id = space_id;
+            inner.tabs.ensure_active_in_space(space_id)
+        };
+        self.activate_tab(tab_id, true);
+    }
+
+    fn create_space(&self, name: String, accent: SpaceAccent, icon: String, shares_sign_ins: bool) {
+        let space_id = {
+            let mut inner = self.inner.borrow_mut();
+            let id = inner.spaces.create(name, accent, icon, shares_sign_ins);
+            save_spaces(&inner.spaces);
+            id
+        };
+        self.switch_space(space_id);
+    }
+
+    fn update_space(
+        &self,
+        space_id: Uuid,
+        name: String,
+        accent: SpaceAccent,
+        icon: String,
+        shares_sign_ins: bool,
+    ) {
+        let (updated, session_changed, removed_webviews) = {
+            let mut inner = self.inner.borrow_mut();
+            let was_isolated = inner
+                .spaces
+                .get(space_id)
+                .is_some_and(Space::uses_isolated_session);
+            let updated = inner
+                .spaces
+                .update(space_id, name, accent, icon, shares_sign_ins);
+            let is_isolated = inner
+                .spaces
+                .get(space_id)
+                .is_some_and(Space::uses_isolated_session);
+            let session_changed = updated && was_isolated != is_isolated;
+            let removed_webviews = if session_changed {
+                let tab_ids: Vec<_> = inner
+                    .tabs
+                    .tabs_in_space(space_id)
+                    .into_iter()
+                    .map(|tab| tab.id)
+                    .collect();
+                tab_ids
+                    .into_iter()
+                    .filter_map(|tab_id| {
+                        if let Some(tab) = inner.tabs.get_mut(tab_id) {
+                            tab.is_built = false;
+                            tab.is_loading = false;
+                        }
+                        inner.webviews.remove(&tab_id).map(|view| (tab_id, view))
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            save_spaces(&inner.spaces);
+            (updated, session_changed, removed_webviews)
+        };
+        for (_, view) in removed_webviews {
+            self.stack.remove(&view);
+        }
+        if updated && self.inner.borrow().active_space_id == space_id {
+            self.space_theme.apply(accent, is_dark_theme());
+            if session_changed {
+                if let Some(active_id) = self.inner.borrow().tabs.active_id() {
+                    self.activate_tab(active_id, true);
+                    return;
+                }
+            }
+        }
+        self.refresh_ui();
+    }
+
+    fn delete_space(&self, space_id: Uuid) {
+        if space_id == PERSONAL_SPACE_ID {
+            return;
+        }
+        let (removed_webviews, removed_pages, switched) = {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.spaces.delete(space_id) {
+                return;
+            }
+            let was_active = inner.active_space_id == space_id;
+            let removed_tabs = inner.tabs.remove_space_tabs(space_id);
+            let removed_webviews = removed_tabs
+                .iter()
+                .filter_map(|id| inner.webviews.remove(id).map(|view| (*id, view)))
+                .collect::<Vec<_>>();
+            let removed_pages = removed_tabs
+                .iter()
+                .filter_map(|id| inner.new_tab_views.remove(id).map(|view| (*id, view)))
+                .collect::<Vec<_>>();
+            for id in &removed_tabs {
+                inner.favicons.remove(id);
+            }
+            inner.pins.remove_space(space_id);
+            inner.splits.remove_space(space_id);
+            inner.sessions.remove(&space_id);
+            if was_active {
+                inner.active_space_id = PERSONAL_SPACE_ID;
+                inner.tabs.ensure_active_in_space(PERSONAL_SPACE_ID);
+            }
+            save_spaces(&inner.spaces);
+            save_pins(&inner.pins);
+            (removed_webviews, removed_pages, was_active)
+        };
+        for (_, view) in removed_webviews {
+            self.stack.remove(&view);
+        }
+        for (_, view) in removed_pages {
+            self.stack.remove(&view);
+        }
+        if switched {
+            let tab_id = self
+                .inner
+                .borrow()
+                .tabs
+                .active_id()
+                .expect("Personal Space has an active tab");
+            self.activate_tab(tab_id, true);
+        } else {
+            self.persist_session();
+            self.refresh_ui();
+        }
+    }
+
+    fn move_tab_to_space(&self, tab_id: Uuid, target_space_id: Uuid) {
+        let (removed_webview, removed_page, active_replacement) = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.spaces.get(target_space_id).is_none() {
+                return;
+            }
+            let was_global_active = inner.tabs.active_id() == Some(tab_id);
+            let Some(tab) = inner.tabs.get_mut(tab_id) else {
+                return;
+            };
+            tab.is_built = false;
+            tab.is_loading = false;
+            inner.favicons.remove(&tab_id);
+            let removed_webview = inner.webviews.remove(&tab_id);
+            let removed_page = inner.new_tab_views.remove(&tab_id);
+            inner.splits.remove_tab(tab_id);
+            let active_replacement = inner
+                .tabs
+                .move_to_space(tab_id, target_space_id)
+                .filter(|_| was_global_active);
+            (removed_webview, removed_page, active_replacement)
+        };
+        if let Some(view) = removed_webview {
+            self.stack.remove(&view);
+        }
+        if let Some(view) = removed_page {
+            self.stack.remove(&view);
+        }
+        if let Some(active_id) = active_replacement {
+            self.activate_tab(active_id, true);
+        } else {
+            self.persist_session();
+            self.refresh_ui();
+        }
+    }
+
+    fn pin_tab(&self, tab_id: Uuid, as_favorite: bool) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            let Some(tab) = inner.tabs.get(tab_id).cloned() else {
+                return;
+            };
+            if tab.url.is_empty() {
+                return;
+            }
+            if let Some(pin_id) = tab.pin_id.filter(|id| inner.pins.get_pin(*id).is_some()) {
+                inner.pins.set_favorite(pin_id, as_favorite);
+            } else {
+                let pin_id =
+                    inner
+                        .pins
+                        .add_pin(tab.space_id, tab.url, tab.title, as_favorite, None);
+                if let Some(tab) = inner.tabs.get_mut(tab_id) {
+                    tab.pin_id = Some(pin_id);
+                }
+            };
+            save_pins(&inner.pins);
+        }
+        self.persist_session();
+        self.refresh_ui();
+    }
+
+    fn toggle_active_pin(&self) {
+        let active = {
+            let inner = self.inner.borrow();
+            inner.tabs.active().map(|tab| (tab.id, tab.pin_id))
+        };
+        if let Some((_, Some(pin_id))) = active {
+            self.unpin(pin_id);
+        } else if let Some((tab_id, None)) = active {
+            self.pin_tab(tab_id, false);
+        }
+    }
+
+    fn unpin(&self, pin_id: Uuid) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.pins.remove_pin(pin_id);
+            for tab in inner
+                .tabs
+                .tabs()
+                .iter()
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>()
+            {
+                if let Some(tab) = inner.tabs.get_mut(tab) {
+                    if tab.pin_id == Some(pin_id) {
+                        tab.pin_id = None;
+                    }
+                }
+            }
+            save_pins(&inner.pins);
+        }
+        self.persist_session();
+        self.refresh_ui();
+    }
+
+    fn move_pin_to_folder(&self, pin_id: Uuid, folder_id: Option<Uuid>) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.pins.move_pin_to_folder(pin_id, folder_id) {
+            save_pins(&inner.pins);
+        }
+        drop(inner);
+        self.refresh_ui();
+    }
+
+    fn create_pin_folder(&self, name: String) {
+        let mut inner = self.inner.borrow_mut();
+        let space_id = inner.active_space_id;
+        inner.pins.create_folder(space_id, name);
+        save_pins(&inner.pins);
+        drop(inner);
+        self.refresh_ui();
+    }
+
+    fn toggle_pin_folder(&self, folder_id: Uuid) {
+        let mut inner = self.inner.borrow_mut();
+        inner.pins.toggle_folder_collapsed(folder_id);
+        save_pins(&inner.pins);
+        drop(inner);
+        self.refresh_ui();
+    }
+
+    fn delete_pin_folder(&self, folder_id: Uuid) {
+        let mut inner = self.inner.borrow_mut();
+        inner.pins.delete_folder(folder_id);
+        save_pins(&inner.pins);
+        drop(inner);
+        self.refresh_ui();
+    }
+
+    fn activate_pin(&self, pin_id: Uuid) {
+        let pin = self.inner.borrow().pins.get_pin(pin_id).cloned();
+        let Some(pin) = pin else {
+            return;
+        };
+        if self.inner.borrow().spaces.get(pin.space_id).is_none() {
+            return;
+        }
+        self.switch_space(pin.space_id);
+        let existing = self
+            .inner
+            .borrow()
+            .tabs
+            .find_by_pin(pin_id)
+            .map(|tab| (tab.id, tab.url.clone()));
+        if let Some((tab_id, url)) = existing {
+            let active_id = self.inner.borrow().tabs.active_id();
+            if active_id == Some(tab_id) {
+                if url != pin.home_url {
+                    self.navigate_active(&pin.home_url);
+                }
+            } else {
+                self.activate_tab(tab_id, true);
+            }
+        } else {
+            let tab_id = {
+                let mut inner = self.inner.borrow_mut();
+                inner.tabs.add(
+                    TabEntry::new_with_url_in_space(
+                        pin.space_id,
+                        pin.home_url,
+                        Some(pin.title),
+                        false,
+                        Some(pin.id),
+                    ),
+                    true,
+                )
+            };
+            self.activate_tab(tab_id, true);
+        }
+    }
+
+    fn reset_pin_home(&self, pin_id: Uuid) {
+        let pin = self.inner.borrow().pins.get_pin(pin_id).cloned();
+        if let Some(pin) = pin {
+            if self.inner.borrow().spaces.get(pin.space_id).is_none() {
+                return;
+            }
+            self.switch_space(pin.space_id);
+            let existing = self
+                .inner
+                .borrow()
+                .tabs
+                .find_by_pin(pin_id)
+                .map(|tab| tab.id);
+            if let Some(tab_id) = existing {
+                self.activate_tab(tab_id, true);
+                self.navigate_active(&pin.home_url);
+            } else {
+                self.activate_pin(pin_id);
+            }
+        }
+    }
+
+    fn split_with_tab(&self, tab_id: Uuid) {
+        let mut inner = self.inner.borrow_mut();
+        let Some(anchor) = inner.tabs.active_id() else {
+            return;
+        };
+        if anchor == tab_id {
+            return;
+        }
+        let space_id = inner.active_space_id;
+        inner
+            .splits
+            .add_or_split(space_id, anchor, tab_id, SplitAxis::Horizontal);
+        drop(inner);
+        self.persist_session();
+        self.refresh_ui();
+    }
+
+    fn unsplit_tab(&self, tab_id: Uuid) {
+        self.inner.borrow_mut().splits.remove_tab(tab_id);
+        self.persist_session();
+        self.refresh_ui();
+    }
+
     fn open_inspector(&self) {
         if let Some(wv) = self.active_webview() {
             if let Some(inspector) = wv.inspector() {
@@ -914,7 +1471,8 @@ impl BrowserController {
     fn open_blank_tab(&self) {
         let id = {
             let mut inner = self.inner.borrow_mut();
-            inner.tabs.add(TabEntry::new_blank(), true)
+            let space_id = inner.active_space_id;
+            inner.tabs.add(TabEntry::new_blank_in_space(space_id), true)
         };
         self.activate_tab(id, true);
         self.focus_address_bar();
@@ -923,9 +1481,11 @@ impl BrowserController {
     fn open_url_in_new_tab(&self, url: String) {
         let id = {
             let mut inner = self.inner.borrow_mut();
-            inner
-                .tabs
-                .add(TabEntry::new_with_url(url, None, false), true)
+            let space_id = inner.active_space_id;
+            inner.tabs.add(
+                TabEntry::new_with_url_in_space(space_id, url, None, false, None),
+                true,
+            )
         };
         self.activate_tab(id, true);
     }
@@ -938,14 +1498,48 @@ impl BrowserController {
     }
 
     fn close_tab(&self, id: Uuid) {
-        let (removed_wv, removed_new_tab, next_active) = {
+        let (removed_wv, removed_new_tab, next_active, was_active) = {
             let mut inner = self.inner.borrow_mut();
-            inner.tabs.close(id);
+            let Some(tab) = inner.tabs.get(id).cloned() else {
+                return;
+            };
+            let was_active = inner.tabs.active_id() == Some(id);
             inner.favicons.remove(&id);
             let wv = inner.webviews.remove(&id);
             let new_tab = inner.new_tab_views.remove(&id);
+            inner.splits.remove_tab(id);
+            if tab.pin_id.is_some() {
+                if let Some(tab) = inner.tabs.get_mut(id) {
+                    tab.is_built = false;
+                    tab.is_loading = false;
+                }
+                if was_active {
+                    let replacement = inner
+                        .tabs
+                        .tabs_in_space(tab.space_id)
+                        .into_iter()
+                        .filter(|candidate| candidate.id != id)
+                        .find(|candidate| candidate.pin_id.is_none())
+                        .or_else(|| {
+                            inner
+                                .tabs
+                                .tabs_in_space(tab.space_id)
+                                .into_iter()
+                                .find(|candidate| candidate.id != id)
+                        })
+                        .map(|candidate| candidate.id);
+                    let next_id = replacement.unwrap_or_else(|| {
+                        inner
+                            .tabs
+                            .add(TabEntry::new_blank_in_space(tab.space_id), false)
+                    });
+                    inner.tabs.select(next_id);
+                }
+            } else {
+                inner.tabs.close_in_space(id);
+            }
             let next = inner.tabs.active_id();
-            (wv, new_tab, next)
+            (wv, new_tab, next, was_active)
         };
 
         if let Some(wv) = removed_wv {
@@ -955,8 +1549,10 @@ impl BrowserController {
             self.stack.remove(&new_tab);
         }
 
-        if let Some(next_id) = next_active {
-            self.activate_tab(next_id, true);
+        if was_active {
+            if let Some(next_id) = next_active {
+                self.activate_tab(next_id, true);
+            }
         } else {
             self.persist_session();
             self.refresh_ui();
@@ -964,14 +1560,22 @@ impl BrowserController {
     }
 
     fn cycle_tab(&self, delta: isize) {
-        let next = self.inner.borrow_mut().tabs.select_relative(delta);
+        let next = {
+            let mut inner = self.inner.borrow_mut();
+            let space_id = inner.active_space_id;
+            inner.tabs.select_relative_in_space(space_id, delta)
+        };
         if let Some(id) = next {
             self.activate_tab(id, true);
         }
     }
 
-    fn select_tab_index(&self, index: usize) {
-        let next = self.inner.borrow_mut().tabs.select_index(index);
+    fn select_tab_index_in_active_space(&self, index: usize) {
+        let next = {
+            let mut inner = self.inner.borrow_mut();
+            let space_id = inner.active_space_id;
+            inner.tabs.select_index_in_space(space_id, index)
+        };
         if let Some(id) = next {
             self.activate_tab(id, true);
         }
@@ -980,23 +1584,36 @@ impl BrowserController {
     /// Activates `id`, lazily constructing its `webkit6::WebView` only if it has a URL
     /// and has not been instantiated yet.
     fn activate_tab(&self, id: Uuid, save: bool) {
-        let url_to_build = {
+        let (url_to_build, space_id) = {
             let mut inner = self.inner.borrow_mut();
             if !inner.tabs.select(id) {
                 return;
             }
+            let Some(space_id) = inner.tabs.get(id).map(|tab| tab.space_id) else {
+                return;
+            };
+            inner.active_space_id = space_id;
             let already_built = inner.webviews.contains_key(&id);
             let url = inner
                 .tabs
                 .get(id)
                 .map(|t| t.url.clone())
                 .unwrap_or_default();
-            if !already_built && !url.is_empty() {
+            let build_url = if !already_built && !url.is_empty() {
                 Some(url)
             } else {
                 None
-            }
+            };
+            (build_url, space_id)
         };
+
+        let accent = self
+            .inner
+            .borrow()
+            .spaces
+            .get(space_id)
+            .map_or(SpaceAccent::None, |space| space.accent);
+        self.space_theme.apply(accent, is_dark_theme());
 
         if let Some(url) = url_to_build {
             self.ensure_webview(id, &url);
@@ -1030,9 +1647,14 @@ impl BrowserController {
         }
         let config = {
             let inner = self.inner.borrow();
+            let space = inner
+                .spaces
+                .get(inner.active_space_id)
+                .cloned()
+                .unwrap_or_else(Space::personal);
             NewTabConfig {
-                space_name: "Personal".to_string(),
-                space_icon: "pane-space-home-symbolic".to_string(),
+                space_name: space.name,
+                space_icon: space.icon_name(),
                 engine_name: inner.settings.search_engine.display_name().to_string(),
                 top_sites: inner.history.top_sites(8),
                 compact: false,
@@ -1102,6 +1724,39 @@ impl BrowserController {
 
         self.persist_session();
         self.refresh_ui();
+    }
+
+    fn session_for_space(&self, space_id: Uuid) -> NetworkSession {
+        let session = {
+            let inner = self.inner.borrow();
+            let space = inner
+                .spaces
+                .get(space_id)
+                .cloned()
+                .unwrap_or_else(Space::personal);
+            if space.uses_isolated_session() {
+                inner.sessions.get(&space_id).cloned()
+            } else {
+                Some(
+                    inner
+                        .sessions
+                        .get(&PERSONAL_SPACE_ID)
+                        .expect("Personal WebKit session is initialized")
+                        .clone(),
+                )
+            }
+        };
+        if let Some(session) = session {
+            return session;
+        }
+
+        let isolated = build_session_for_space(space_id, false);
+        self.downloads.attach_session(&isolated);
+        let mut inner = self.inner.borrow_mut();
+        match inner.sessions.entry(space_id) {
+            HashEntry::Occupied(entry) => entry.get().clone(),
+            HashEntry::Vacant(entry) => entry.insert(isolated).clone(),
+        }
     }
 
     fn ensure_webview(&self, tab_id: Uuid, initial_url: &str) -> WebView {
@@ -1201,11 +1856,19 @@ impl BrowserController {
         let initial_zoom = normalized_host(initial_url)
             .map(|host| self.inner.borrow().settings.zoom_for_host(&host))
             .unwrap_or(1.0);
+        let space_id = self
+            .inner
+            .borrow()
+            .tabs
+            .get(tab_id)
+            .map(|tab| tab.space_id)
+            .unwrap_or(PERSONAL_SPACE_ID);
+        let session = self.session_for_space(space_id);
         let wv = build_webview(
             tab_id,
             initial_url,
             initial_zoom,
-            &self.session,
+            &session,
             &self.shield,
             callbacks,
         );
@@ -1256,82 +1919,83 @@ impl BrowserController {
     }
 
     fn rebuild_sidebar_rows(&self) {
-        while let Some(child) = self.tab_list_box.first_child() {
-            self.tab_list_box.remove(&child);
-        }
-
-        let (tabs_snapshot, active_id) = {
+        let snapshot = {
             let inner = self.inner.borrow();
-            (inner.tabs.tabs().to_vec(), inner.tabs.active_id())
+            let space_id = inner.active_space_id;
+            let folders: Vec<_> = inner
+                .pins
+                .folders_for(space_id)
+                .into_iter()
+                .cloned()
+                .collect();
+            let folder_pins: HashMap<_, _> = folders
+                .iter()
+                .map(|folder| {
+                    (
+                        folder.id,
+                        inner
+                            .pins
+                            .pins_in_folder(folder.id)
+                            .into_iter()
+                            .cloned()
+                            .collect(),
+                    )
+                })
+                .collect();
+            let favorites: Vec<_> = inner
+                .pins
+                .favorites_for(space_id)
+                .into_iter()
+                .cloned()
+                .collect();
+            let root_pins: Vec<_> = inner
+                .pins
+                .root_pinned_rows_for(space_id)
+                .into_iter()
+                .cloned()
+                .collect();
+            let mut visible_pins = favorites.clone();
+            visible_pins.extend(root_pins.iter().cloned());
+            visible_pins.extend(folder_pins.values().flatten().cloned());
+            let pin_tabs = visible_pins
+                .iter()
+                .filter_map(|pin| {
+                    inner
+                        .tabs
+                        .find_by_pin(pin.id)
+                        .cloned()
+                        .map(|tab| (pin.id, tab))
+                })
+                .collect();
+            SidebarSnapshot {
+                spaces: inner.spaces.spaces().to_vec(),
+                active_space_id: space_id,
+                favorites,
+                folders,
+                folder_pins,
+                root_pins,
+                regular_tabs: inner
+                    .tabs
+                    .regular_tabs_in_space(space_id)
+                    .into_iter()
+                    .cloned()
+                    .collect(),
+                pin_tabs,
+                active_tab_id: inner.tabs.active_id(),
+                splits: inner
+                    .splits
+                    .all()
+                    .iter()
+                    .filter(|split| split.space_id == space_id)
+                    .cloned()
+                    .collect(),
+                favicons: inner.favicons.clone(),
+                shield_enabled: self.shield.is_enabled(),
+            }
         };
-
-        for tab in tabs_snapshot {
-            let is_active = Some(tab.id) == active_id;
-            let is_lazy = !tab.is_built && !tab.url.is_empty();
-
-            let row = GtkBox::new(Orientation::Horizontal, 2);
-            row.add_css_class("pane-tab-row");
-            if is_active {
-                row.add_css_class("active");
-            }
-            if is_lazy {
-                row.add_css_class("lazy");
-            }
-
-            let label_box = GtkBox::new(Orientation::Horizontal, 0);
-            let favicon = self.inner.borrow().favicons.get(&tab.id).cloned();
-            if let Some(favicon) = favicon {
-                let image = gtk4::Image::from_paintable(Some(&favicon));
-                image.set_pixel_size(16);
-                image.add_css_class("pane-tab-favicon");
-                label_box.append(&image);
-            } else if tab.is_loading {
-                let spinner = gtk4::Spinner::new();
-                spinner.set_spinning(true);
-                label_box.append(&spinner);
-            } else {
-                let status = GtkBox::new(Orientation::Horizontal, 0);
-                status.set_size_request(12, 12);
-                status.add_css_class("pane-tab-status");
-                label_box.append(&status);
-            }
-
-            let title = Label::new(Some(tab.display_title()));
-            title.add_css_class("pane-tab-title");
-            title.set_halign(Align::Start);
-            title.set_hexpand(true);
-            title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-
-            label_box.append(&title);
-
-            let select_btn = Button::new();
-            select_btn.add_css_class("pane-tab-select");
-            select_btn.set_hexpand(true);
-            select_btn.set_child(Some(&label_box));
-            if !tab.url.is_empty() {
-                select_btn.set_tooltip_text(Some(&tab.url));
-            }
-            {
-                let ctrl = self.clone();
-                let tab_id = tab.id;
-                select_btn.connect_clicked(move |_| {
-                    ctrl.activate_tab(tab_id, true);
-                });
-            }
-
-            let close_btn = icon_button("pane-close-symbolic", "Close Tab (Ctrl+W)");
-            close_btn.add_css_class("pane-tab-close");
-            {
-                let ctrl = self.clone();
-                let tab_id = tab.id;
-                close_btn.connect_clicked(move |_| {
-                    ctrl.close_tab(tab_id);
-                });
-            }
-
-            row.append(&select_btn);
-            row.append(&close_btn);
-            self.tab_list_box.append(&row);
+        let view = self.sidebar_view.borrow().clone();
+        if let Some(view) = view {
+            view.refresh(&snapshot);
         }
     }
 
@@ -1386,21 +2050,6 @@ impl BrowserController {
 
         let host = active_tab.as_ref().and_then(|t| normalized_host(&t.url));
         let global_on = self.shield.is_enabled();
-        set_button_icon(
-            &self.global_shield_btn,
-            if global_on {
-                "pane-shield-on-symbolic"
-            } else {
-                "pane-shield-off-symbolic"
-            },
-            16,
-        );
-        self.global_shield_btn.set_tooltip_text(Some(if global_on {
-            "Disable global Shield"
-        } else {
-            "Enable global Shield"
-        }));
-
         match host {
             Some(ref h) => {
                 self.site_shield_btn.set_sensitive(global_on);
@@ -1450,17 +2099,33 @@ impl BrowserController {
     fn persist_session(&self) {
         let data = {
             let inner = self.inner.borrow();
-            SessionData::from_runtime(
-                inner.tabs.tabs(),
-                inner.tabs.active_id(),
-                self.shield.is_enabled(),
-                self.shield.paused_hosts(),
-                inner.sidebar_visible,
-            )
+            let paused_hosts = self.shield.paused_hosts();
+            SessionData::from_runtime_snapshot(SessionSnapshot {
+                tabs: inner.tabs.tabs(),
+                active_tab_id: inner.tabs.active_id(),
+                active_space_id: inner.active_space_id,
+                active_tab_by_space: inner.tabs.active_by_space(),
+                splits: inner.splits.all(),
+                shield_enabled: self.shield.is_enabled(),
+                shield_paused_hosts: &paused_hosts,
+                sidebar_visible: inner.sidebar_visible,
+            })
         };
         if let Err(err) = save_session(&session_path(), &data) {
             eprintln!("pane: failed to save session: {err}");
         }
+    }
+}
+
+fn save_spaces(spaces: &SpaceStore) {
+    if let Err(error) = spaces.save(&SpaceStore::spaces_path()) {
+        eprintln!("pane: failed to save Spaces: {error}");
+    }
+}
+
+fn save_pins(pins: &PinStore) {
+    if let Err(error) = pins.save(&PinStore::pins_path()) {
+        eprintln!("pane: failed to save Pins: {error}");
     }
 }
 

@@ -11,6 +11,7 @@ use webkit6::{
 };
 
 use crate::core::address::normalized_host;
+use crate::core::ids::PERSONAL_SPACE_ID;
 use crate::core::session::{cache_dir, data_dir};
 use crate::ui::shield::ShieldManager;
 
@@ -28,8 +29,27 @@ pub struct WebViewCallbacks {
 /// Builds the shared persistent `NetworkSession` so logins, cookies, and storage
 /// survive restarts on sites like YouTube and Google Docs.
 pub fn build_persistent_session() -> NetworkSession {
-    let web_data = data_dir().join("webkit-data");
-    let web_cache = cache_dir().join("webkit-cache");
+    build_session_for_space(PERSONAL_SPACE_ID, true)
+}
+
+pub fn build_session_for_space(space_id: Uuid, is_personal: bool) -> NetworkSession {
+    let (web_data, web_cache) = if is_personal {
+        (
+            data_dir().join("webkit-data"),
+            cache_dir().join("webkit-cache"),
+        )
+    } else {
+        (
+            data_dir()
+                .join("spaces")
+                .join(space_id.to_string())
+                .join("webkit-data"),
+            cache_dir()
+                .join("spaces")
+                .join(space_id.to_string())
+                .join("webkit-cache"),
+        )
+    };
     let _ = fs::create_dir_all(&web_data);
     let _ = fs::create_dir_all(&web_cache);
 
