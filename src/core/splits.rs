@@ -210,10 +210,12 @@ impl SplitStore {
     pub fn from_restored(mut splits: Vec<TabSplit>, valid_tabs: &HashSet<Uuid>) -> Self {
         let mut claimed = HashSet::new();
         for split in &mut splits {
+            let mut unique = HashSet::new();
+            split.tabs.retain(|tab| {
+                valid_tabs.contains(tab) && !claimed.contains(tab) && unique.insert(*tab)
+            });
             split.tabs.truncate(MAX_SPLIT_PANES);
-            split
-                .tabs
-                .retain(|tab| valid_tabs.contains(tab) && claimed.insert(*tab));
+            claimed.extend(split.tabs.iter().copied());
             if split.sizes.len() != split.tabs.len() {
                 split.sizes = TabSplit::even_sizes(split.tabs.len());
             } else {
