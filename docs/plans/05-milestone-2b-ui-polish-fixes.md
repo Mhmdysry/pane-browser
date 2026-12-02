@@ -1,5 +1,5 @@
 > **Label:** `Plan 05 · Milestone 2B Visual, Theme Priority & Split Layout Fixes`  
-> **Status:** Proposed — Awaiting Approval  
+> **Status:** Implemented (`501d099`, CI run `46945093525`) — Pending Manual CachyOS GUI Verification  
 > **Date:** 2026-12-02  
 > **Base Commit:** `3903443`  
 > **Repo Copy Target (on approval):** `pane-browser/docs/plans/05-milestone-2b-ui-polish-fixes.md`
