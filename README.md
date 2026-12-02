@@ -2,7 +2,7 @@
 
 A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and **WebKitGTK 6.0**, porting core ideas and Shield ad-blocking rules from [driceroland/Search](https://github.com/driceroland/Search) to **CachyOS / Arch Linux**.
 
-> **Status: Phase 1 Prototype** — validating WebKitGTK 6.0 real-site compatibility (YouTube, Google Docs, daily browsing) before expanding into Windows (`WebView2`) or multi-platform features.
+> **Status: Milestone 2A** — daily-driver essentials for the Linux prototype; Windows (`WebView2`) and multi-platform features remain planned.
 
 ## Prototype Features
 
@@ -11,6 +11,10 @@ A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and 
 - **Built-in Shield ad blocker**: WebKit-native `WebKitUserContentFilterStore` compiled rule list (third-party trackers, cosmetic ad slots, Reddit promoted posts, and YouTube ad-reporting paths) with per-site pause/resume.
 - **Persistent sessions & cookies**: open tabs and active tab restore atomically from `$XDG_DATA_HOME/pane/session.json`, with a persistent `WebKitNetworkSession`.
 - **Built-in Web Inspector**: press `F12` or `Ctrl+Shift+I` to inspect any active page.
+- **Unified GTK header bar** with Settings, Downloads, and per-site Shield controls.
+- **Configurable search engines** (Google, DuckDuckGo, Kagi, Brave, or a custom template) and `!g`, `!ddg`, `!yt`, `!kagi`, and `!brave` bangs.
+- **History autocomplete** backed by capped atomic JSON history, conflict-safe downloads, and find-in-page.
+- **Per-host page zoom** and tab favicons.
 
 ## Keyboard Shortcuts
 
@@ -20,6 +24,10 @@ A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and 
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close current tab |
 | `Ctrl+S` | Toggle sidebar |
+| `Ctrl+F` | Find in page |
+| `Enter` / `Shift+Enter` | Next / previous find match |
+| `Ctrl+J` | Toggle downloads |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
 | `Ctrl+R` / `Ctrl+Shift+R` | Reload / hard reload |
 | `Alt+Left` / `Alt+Right` | Back / forward |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |

@@ -1,6 +1,7 @@
 use std::fs;
 use std::rc::Rc;
 
+use gtk4::gdk;
 use gtk4::prelude::*;
 use uuid::Uuid;
 use webkit6::prelude::*;
@@ -20,6 +21,8 @@ pub struct WebViewCallbacks {
     pub on_loading_changed: Rc<dyn Fn(Uuid, bool)>,
     pub on_progress_changed: Rc<dyn Fn(Uuid, f64)>,
     pub on_open_new_tab: Rc<dyn Fn(String)>,
+    pub on_load_finished: Rc<dyn Fn(Uuid, String, String)>,
+    pub on_favicon_changed: Rc<dyn Fn(Uuid, Option<gdk::Texture>)>,
 }
 
 /// Builds the shared persistent `NetworkSession` so logins, cookies, and storage
@@ -30,16 +33,21 @@ pub fn build_persistent_session() -> NetworkSession {
     let _ = fs::create_dir_all(&web_data);
     let _ = fs::create_dir_all(&web_cache);
 
-    NetworkSession::new(
+    let session = NetworkSession::new(
         Some(&web_data.to_string_lossy()),
         Some(&web_cache.to_string_lossy()),
-    )
+    );
+    if let Some(data_manager) = session.website_data_manager() {
+        data_manager.set_favicons_enabled(true);
+    }
+    session
 }
 
 /// Builds a lazily instantiated `webkit6::WebView` with modern web-app settings and Shield attached.
 pub fn build_webview(
     tab_id: Uuid,
     initial_url: &str,
+    initial_zoom: f64,
     session: &NetworkSession,
     shield: &ShieldManager,
     callbacks: WebViewCallbacks,
@@ -68,6 +76,16 @@ pub fn build_webview(
         .build();
     webview.set_hexpand(true);
     webview.set_vexpand(true);
+    if (initial_zoom - 1.0).abs() > f64::EPSILON {
+        webview.set_zoom_level(initial_zoom);
+    }
+
+    {
+        let cb = callbacks.on_favicon_changed.clone();
+        webview.connect_favicon_notify(move |wv| {
+            cb(tab_id, wv.favicon());
+        });
+    }
 
     // Title updates
     {
@@ -104,6 +122,7 @@ pub fn build_webview(
     {
         let cb_loading = callbacks.on_loading_changed.clone();
         let cb_uri = callbacks.on_uri_changed.clone();
+        let cb_finished = callbacks.on_load_finished.clone();
         webview.connect_load_changed(move |wv, event| {
             if matches!(event, LoadEvent::Committed | LoadEvent::Finished) {
                 if let Some(uri) = wv.uri() {
@@ -112,6 +131,12 @@ pub fn build_webview(
             }
             if event == LoadEvent::Finished {
                 cb_loading(tab_id, false);
+                let uri = wv.uri().map(|uri| uri.to_string()).unwrap_or_default();
+                let title = wv
+                    .title()
+                    .map(|title| title.to_string())
+                    .unwrap_or_default();
+                cb_finished(tab_id, uri, title);
             }
         });
     }
@@ -130,33 +155,31 @@ pub fn build_webview(
         let shield_clone = shield.clone();
         let ucm_clone = ucm.clone();
         let cb_new_tab = callbacks.on_open_new_tab.clone();
-        webview.connect_decide_policy(move |_wv, decision, decision_type| {
-            match decision_type {
-                PolicyDecisionType::NavigationAction => {
-                    if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
-                        if let Some(action) = nav.navigation_action() {
-                            if let Some(uri) = action.request().and_then(|req| req.uri()) {
-                                let host = normalized_host(uri.as_str());
-                                shield_clone.tune(&ucm_clone, host.as_deref());
-                            }
+        webview.connect_decide_policy(move |_wv, decision, decision_type| match decision_type {
+            PolicyDecisionType::NavigationAction => {
+                if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
+                    if let Some(action) = nav.navigation_action() {
+                        if let Some(uri) = action.request().and_then(|req| req.uri()) {
+                            let host = normalized_host(uri.as_str());
+                            shield_clone.tune(&ucm_clone, host.as_deref());
                         }
                     }
-                    false
                 }
-                PolicyDecisionType::NewWindowAction => {
-                    if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
-                        if let Some(action) = nav.navigation_action() {
-                            if let Some(uri) = action.request().and_then(|req| req.uri()) {
-                                cb_new_tab(uri.to_string());
-                                decision.ignore();
-                                return true;
-                            }
-                        }
-                    }
-                    false
-                }
-                _ => false,
+                false
             }
+            PolicyDecisionType::NewWindowAction => {
+                if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
+                    if let Some(action) = nav.navigation_action() {
+                        if let Some(uri) = action.request().and_then(|req| req.uri()) {
+                            cb_new_tab(uri.to_string());
+                            decision.ignore();
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+            _ => false,
         });
     }
 

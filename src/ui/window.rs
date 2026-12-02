@@ -6,16 +6,23 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, Entry,
-    EventControllerKey, Label, Orientation, ProgressBar, PropagationPhase, ScrolledWindow, Stack,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, DropDown, Entry,
+    EventControllerKey, HeaderBar, Label, MenuButton, Orientation, Popover, ProgressBar,
+    PropagationPhase, ScrolledWindow, Stack,
 };
 use uuid::Uuid;
 use webkit6::prelude::*;
 use webkit6::{NetworkSession, WebView};
 
-use crate::core::address::{fallback_title, normalized_host, resolve_input};
-use crate::core::session::{load_session, save_session, session_path, SessionData};
+use crate::core::address::{
+    fallback_title, normalized_host, resolve_input, resolve_input_with_engine,
+};
+use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
+use crate::core::session::{data_dir, load_session, save_session, session_path, SessionData};
+use crate::core::settings::{load_settings, save_settings, settings_path, SearchEngine, Settings};
 use crate::core::tab_model::{TabEntry, TabList};
+use crate::ui::downloads::DownloadManager;
+use crate::ui::find_bar::FindBar;
 use crate::ui::shield::ShieldManager;
 use crate::ui::webview::{build_persistent_session, build_webview, WebViewCallbacks};
 
@@ -24,6 +31,11 @@ const BLANK_PAGE_NAME: &str = "__pane_blank__";
 struct WindowInner {
     tabs: TabList,
     webviews: HashMap<Uuid, WebView>,
+    favicons: HashMap<Uuid, gdk::Texture>,
+    history: HistoryStore,
+    settings: Settings,
+    autocomplete_suggestions: Vec<Suggestion>,
+    autocomplete_selected: Option<usize>,
     sidebar_visible: bool,
 }
 
@@ -43,12 +55,23 @@ struct BrowserController {
     site_shield_btn: Button,
     global_shield_btn: Button,
     progress_bar: ProgressBar,
+    history_path: std::path::PathBuf,
+    search_engine_dropdown: DropDown,
+    custom_search_entry: Entry,
+    zoom_label: Label,
+    autocomplete_popover: Popover,
+    autocomplete_box: GtkBox,
+    find_bar: FindBar,
+    downloads: DownloadManager,
 }
 
 pub fn build_and_present(app: &Application) {
     load_css();
 
     let restored_session = load_session(&session_path());
+    let settings = load_settings(&settings_path());
+    let history_path = data_dir().join("history.json");
+    let history = HistoryStore::load(&history_path);
     let shield = ShieldManager::new(
         restored_session.shield_enabled,
         restored_session.shield_paused_hosts.clone(),
@@ -109,8 +132,8 @@ pub fn build_and_present(app: &Application) {
     main_col.set_hexpand(true);
     main_col.set_vexpand(true);
 
-    let topbar = GtkBox::new(Orientation::Horizontal, 6);
-    topbar.add_css_class("pane-topbar");
+    let header_bar = HeaderBar::new();
+    header_bar.set_show_title_buttons(true);
 
     let toggle_sidebar_btn = Button::with_label("◧");
     toggle_sidebar_btn.add_css_class("pane-nav-btn");
@@ -132,6 +155,7 @@ pub fn build_and_present(app: &Application) {
     address_entry.add_css_class("pane-address");
     address_entry.set_hexpand(true);
     address_entry.set_placeholder_text(Some("Search or enter website"));
+    address_entry.set_max_width_chars(72);
 
     let site_shield_btn = Button::with_label("Shield");
     site_shield_btn.add_css_class("pane-nav-btn");
@@ -141,13 +165,64 @@ pub fn build_and_present(app: &Application) {
     inspector_btn.add_css_class("pane-nav-btn");
     inspector_btn.set_tooltip_text(Some("Web Inspector (F12)"));
 
-    topbar.append(&toggle_sidebar_btn);
-    topbar.append(&back_btn);
-    topbar.append(&forward_btn);
-    topbar.append(&reload_btn);
-    topbar.append(&address_entry);
-    topbar.append(&site_shield_btn);
-    topbar.append(&inspector_btn);
+    let settings_content = GtkBox::new(Orientation::Vertical, 8);
+    settings_content.set_margin_top(12);
+    settings_content.set_margin_bottom(12);
+    settings_content.set_margin_start(12);
+    settings_content.set_margin_end(12);
+    settings_content.set_size_request(280, -1);
+    let engine_label = Label::new(Some("Search engine"));
+    engine_label.set_halign(Align::Start);
+    let preset_names = SearchEngine::all_presets().map(|engine| engine.display_name());
+    let search_engine_dropdown = DropDown::from_strings(&[
+        preset_names[0],
+        preset_names[1],
+        preset_names[2],
+        preset_names[3],
+        "Custom",
+    ]);
+    let custom_search_entry = Entry::new();
+    custom_search_entry.set_placeholder_text(Some("https://example.com/?q=%s"));
+    custom_search_entry.set_text(&settings.custom_search_template);
+    custom_search_entry.set_visible(matches!(&settings.search_engine, SearchEngine::Custom(_)));
+    let zoom_row = GtkBox::new(Orientation::Horizontal, 6);
+    let zoom_out_btn = Button::with_label("−");
+    let zoom_label = Label::new(Some("100%"));
+    zoom_label.set_hexpand(true);
+    let zoom_reset_btn = Button::with_label("Reset");
+    let zoom_in_btn = Button::with_label("+");
+    zoom_row.append(&zoom_out_btn);
+    zoom_row.append(&zoom_label);
+    zoom_row.append(&zoom_reset_btn);
+    zoom_row.append(&zoom_in_btn);
+    let settings_shield_btn = Button::with_label("Toggle Shield");
+    let clear_history_btn = Button::with_label("Clear History");
+    settings_content.append(&engine_label);
+    settings_content.append(&search_engine_dropdown);
+    settings_content.append(&custom_search_entry);
+    settings_content.append(&zoom_row);
+    settings_content.append(&settings_shield_btn);
+    settings_content.append(&clear_history_btn);
+
+    let settings_popover = Popover::new();
+    settings_popover.set_child(Some(&settings_content));
+    let settings_btn = MenuButton::new();
+    settings_btn.set_label("⚙");
+    settings_btn.set_tooltip_text(Some("Settings"));
+    settings_btn.add_css_class("pane-nav-btn");
+    settings_btn.set_popover(Some(&settings_popover));
+
+    let downloads = DownloadManager::new(&network_session);
+
+    header_bar.pack_start(&toggle_sidebar_btn);
+    header_bar.pack_start(&back_btn);
+    header_bar.pack_start(&forward_btn);
+    header_bar.pack_start(&reload_btn);
+    header_bar.set_title_widget(Some(&address_entry));
+    header_bar.pack_end(&site_shield_btn);
+    header_bar.pack_end(&downloads.button());
+    header_bar.pack_end(&inspector_btn);
+    header_bar.pack_end(&settings_btn);
 
     let progress_bar = ProgressBar::new();
     progress_bar.add_css_class("pane-progress");
@@ -158,18 +233,33 @@ pub fn build_and_present(app: &Application) {
     stack.set_vexpand(true);
     stack.add_named(&build_blank_placeholder(), Some(BLANK_PAGE_NAME));
 
-    main_col.append(&topbar);
+    let find_bar = FindBar::new();
     main_col.append(&progress_bar);
+    main_col.append(&find_bar.widget());
     main_col.append(&stack);
+
+    let autocomplete_box = GtkBox::new(Orientation::Vertical, 2);
+    autocomplete_box.add_css_class("pane-autocomplete");
+    let autocomplete_popover = Popover::new();
+    autocomplete_popover.set_autohide(false);
+    autocomplete_popover.set_has_arrow(false);
+    autocomplete_popover.set_child(Some(&autocomplete_box));
+    autocomplete_popover.set_parent(&address_entry);
 
     root.append(&sidebar);
     root.append(&main_col);
     window.set_child(Some(&root));
+    window.set_titlebar(Some(&header_bar));
 
     let controller = BrowserController {
         inner: Rc::new(RefCell::new(WindowInner {
             tabs: tab_list,
             webviews: HashMap::new(),
+            favicons: HashMap::new(),
+            history,
+            settings,
+            autocomplete_suggestions: Vec::new(),
+            autocomplete_selected: None,
             sidebar_visible: restored_session.sidebar_visible,
         })),
         session: network_session,
@@ -185,9 +275,29 @@ pub fn build_and_present(app: &Application) {
         site_shield_btn,
         global_shield_btn,
         progress_bar,
+        history_path,
+        search_engine_dropdown,
+        custom_search_entry,
+        zoom_label,
+        autocomplete_popover,
+        autocomplete_box,
+        find_bar,
+        downloads,
     };
 
-    controller.wire_controls(&new_tab_btn, &toggle_sidebar_btn, &inspector_btn);
+    let settings_controls = [
+        zoom_out_btn.clone(),
+        zoom_in_btn.clone(),
+        zoom_reset_btn.clone(),
+        settings_shield_btn.clone(),
+        clear_history_btn.clone(),
+    ];
+    controller.wire_controls(
+        &new_tab_btn,
+        &toggle_sidebar_btn,
+        &inspector_btn,
+        &settings_controls,
+    );
     controller.wire_shortcuts();
 
     // Activate only the saved active tab — every other restored tab stays lazy until clicked.
@@ -227,7 +337,10 @@ impl BrowserController {
         new_tab_btn: &Button,
         toggle_sidebar_btn: &Button,
         inspector_btn: &Button,
+        settings_controls: &[Button; 5],
     ) {
+        let [zoom_out_btn, zoom_in_btn, zoom_reset_btn, settings_shield_btn, clear_history_btn] =
+            settings_controls;
         {
             let ctrl = self.clone();
             new_tab_btn.connect_clicked(move |_| {
@@ -277,9 +390,119 @@ impl BrowserController {
             let ctrl = self.clone();
             self.address_entry.connect_activate(move |entry| {
                 let raw = entry.text().to_string();
-                if let Some(url) = resolve_input(&raw) {
-                    ctrl.navigate_active(&url);
+                let selected = {
+                    let inner = ctrl.inner.borrow();
+                    inner
+                        .autocomplete_selected
+                        .and_then(|index| inner.autocomplete_suggestions.get(index).cloned())
+                };
+                if let Some(suggestion) = selected {
+                    ctrl.activate_suggestion(suggestion);
+                } else {
+                    let engine = ctrl.inner.borrow().settings.search_engine.clone();
+                    let resolved = if engine == SearchEngine::Google {
+                        resolve_input(&raw)
+                    } else {
+                        resolve_input_with_engine(&raw, &engine)
+                    };
+                    if let Some(url) = resolved {
+                        ctrl.address_entry.remove_css_class("error");
+                        ctrl.address_entry.set_tooltip_text(None);
+                        ctrl.autocomplete_popover.popdown();
+                        ctrl.navigate_active(&url);
+                    } else if !raw.trim().is_empty() {
+                        ctrl.address_entry.add_css_class("error");
+                        ctrl.address_entry
+                            .set_tooltip_text(Some("Custom search URL must include %s"));
+                    }
                 }
+            });
+        }
+
+        {
+            let ctrl = self.clone();
+            self.address_entry.connect_changed(move |entry| {
+                if entry.has_focus() {
+                    ctrl.update_autocomplete(&entry.text());
+                }
+            });
+        }
+
+        {
+            let key_ctrl = EventControllerKey::new();
+            let ctrl = self.clone();
+            key_ctrl.connect_key_pressed(move |_, key, _, _| match key {
+                gdk::Key::Down => {
+                    ctrl.move_autocomplete_selection(1);
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Up => {
+                    ctrl.move_autocomplete_selection(-1);
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            });
+            self.address_entry.add_controller(key_ctrl);
+        }
+
+        {
+            let ctrl = self.clone();
+            let entry = self.custom_search_entry.clone();
+            let custom_entry = entry.clone();
+            self.search_engine_dropdown
+                .connect_selected_notify(move |dropdown| {
+                    let selected = dropdown.selected();
+                    custom_entry.set_visible(selected == 4);
+                    if selected == 4 {
+                        ctrl.update_search_engine(SearchEngine::Custom(
+                            custom_entry.text().to_string(),
+                        ));
+                    } else if let Some(engine) = preset_search_engine(selected) {
+                        ctrl.update_search_engine(engine);
+                    }
+                });
+            let ctrl = self.clone();
+            entry.connect_changed(move |entry| {
+                if ctrl.search_engine_dropdown.selected() == 4 {
+                    ctrl.update_search_engine(SearchEngine::Custom(entry.text().to_string()));
+                }
+            });
+            let selected = match &self.inner.borrow().settings.search_engine {
+                SearchEngine::Google => 0,
+                SearchEngine::DuckDuckGo => 1,
+                SearchEngine::Kagi => 2,
+                SearchEngine::Brave => 3,
+                SearchEngine::Custom(_) => 4,
+            };
+            self.search_engine_dropdown.set_selected(selected);
+        }
+
+        {
+            let ctrl = self.clone();
+            zoom_out_btn.connect_clicked(move |_| ctrl.adjust_zoom(-0.1));
+        }
+        {
+            let ctrl = self.clone();
+            zoom_in_btn.connect_clicked(move |_| ctrl.adjust_zoom(0.1));
+        }
+        {
+            let ctrl = self.clone();
+            zoom_reset_btn.connect_clicked(move |_| ctrl.set_zoom(1.0));
+        }
+        {
+            let ctrl = self.clone();
+            settings_shield_btn.connect_clicked(move |_| {
+                ctrl.toggle_global_shield();
+            });
+        }
+        {
+            let ctrl = self.clone();
+            clear_history_btn.connect_clicked(move |_| {
+                ctrl.inner.borrow_mut().history.clear();
+                if let Err(error) = ctrl.inner.borrow().history.save(&ctrl.history_path) {
+                    eprintln!("pane: failed to clear browsing history: {error}");
+                }
+                ctrl.update_autocomplete(&ctrl.address_entry.text());
             });
         }
 
@@ -293,12 +516,7 @@ impl BrowserController {
         {
             let ctrl = self.clone();
             self.global_shield_btn.connect_clicked(move |_| {
-                ctrl.shield.toggle_global();
-                ctrl.persist_session();
-                ctrl.refresh_chrome();
-                if let Some(wv) = ctrl.active_webview() {
-                    wv.reload();
-                }
+                ctrl.toggle_global_shield();
             });
         }
 
@@ -307,6 +525,15 @@ impl BrowserController {
             inspector_btn.connect_clicked(move |_| {
                 ctrl.open_inspector();
             });
+        }
+    }
+
+    fn toggle_global_shield(&self) {
+        self.shield.toggle_global();
+        self.persist_session();
+        self.refresh_chrome();
+        if let Some(wv) = self.active_webview() {
+            wv.reload();
         }
     }
 
@@ -348,6 +575,17 @@ impl BrowserController {
                         }
                         return glib::Propagation::Stop;
                     }
+                    gdk::Key::f | gdk::Key::F if !has_shift => {
+                        if let Some(wv) = ctrl.active_webview() {
+                            ctrl.find_bar.set_controller(wv.find_controller());
+                        }
+                        ctrl.find_bar.open();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::j | gdk::Key::J if !has_shift => {
+                        ctrl.downloads.toggle();
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::I | gdk::Key::i if has_shift => {
                         ctrl.open_inspector();
                         return glib::Propagation::Stop;
@@ -378,6 +616,22 @@ impl BrowserController {
                     }
                     _ => {}
                 }
+
+                match key.to_unicode() {
+                    Some('+') | Some('=') => {
+                        ctrl.adjust_zoom(0.1);
+                        return glib::Propagation::Stop;
+                    }
+                    Some('-') => {
+                        ctrl.adjust_zoom(-0.1);
+                        return glib::Propagation::Stop;
+                    }
+                    Some('0') => {
+                        ctrl.set_zoom(1.0);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
             }
 
             if has_alt && !has_ctrl {
@@ -403,6 +657,18 @@ impl BrowserController {
                 return glib::Propagation::Stop;
             }
 
+            if key == gdk::Key::Escape {
+                if ctrl.autocomplete_popover.is_visible() {
+                    ctrl.autocomplete_popover.popdown();
+                    ctrl.inner.borrow_mut().autocomplete_selected = None;
+                    return glib::Propagation::Stop;
+                }
+                if ctrl.find_bar.widget().reveals_child() {
+                    ctrl.find_bar.close();
+                    return glib::Propagation::Stop;
+                }
+            }
+
             glib::Propagation::Proceed
         });
 
@@ -412,6 +678,205 @@ impl BrowserController {
     fn focus_address_bar(&self) {
         self.address_entry.grab_focus();
         self.address_entry.select_region(0, -1);
+    }
+
+    fn update_autocomplete(&self, query: &str) {
+        let suggestions = {
+            let inner = self.inner.borrow();
+            let open_tabs = inner
+                .tabs
+                .tabs()
+                .iter()
+                .map(|tab| OpenTab {
+                    id: tab.id,
+                    url: tab.url.clone(),
+                    title: tab.display_title().to_string(),
+                })
+                .collect::<Vec<_>>();
+            inner.history.suggest(query, &open_tabs, 8)
+        };
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.autocomplete_suggestions = suggestions.clone();
+            inner.autocomplete_selected = None;
+        }
+        self.render_autocomplete(&suggestions, None);
+        if suggestions.is_empty() {
+            self.autocomplete_popover.popdown();
+        } else {
+            self.autocomplete_popover.popup();
+        }
+    }
+
+    fn move_autocomplete_selection(&self, delta: isize) {
+        let selected = {
+            let mut inner = self.inner.borrow_mut();
+            let len = inner.autocomplete_suggestions.len();
+            if len == 0 {
+                return;
+            }
+            let current =
+                inner
+                    .autocomplete_selected
+                    .unwrap_or_else(|| if delta < 0 { 0 } else { len - 1 });
+            let next = (current as isize + delta).rem_euclid(len as isize) as usize;
+            inner.autocomplete_selected = Some(next);
+            next
+        };
+        let suggestions = self.inner.borrow().autocomplete_suggestions.clone();
+        self.render_autocomplete(&suggestions, Some(selected));
+    }
+
+    fn render_autocomplete(&self, suggestions: &[Suggestion], selected: Option<usize>) {
+        while let Some(child) = self.autocomplete_box.first_child() {
+            self.autocomplete_box.remove(&child);
+        }
+        for (index, suggestion) in suggestions.iter().enumerate() {
+            let row = GtkBox::new(Orientation::Horizontal, 8);
+            row.add_css_class("pane-suggestion-row");
+            if selected == Some(index) {
+                row.add_css_class("selected");
+            }
+            let text = GtkBox::new(Orientation::Vertical, 2);
+            let title = Label::new(Some(&suggestion.title));
+            title.set_halign(Align::Start);
+            title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            let url = Label::new(Some(&suggestion.url));
+            url.set_halign(Align::Start);
+            url.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            url.add_css_class("dim-label");
+            text.append(&title);
+            text.append(&url);
+            text.set_hexpand(true);
+            row.append(&text);
+            if matches!(&suggestion.kind, SuggestionKind::OpenTab(_)) {
+                let badge = Label::new(Some("Open tab"));
+                badge.add_css_class("pane-open-tab-badge");
+                row.append(&badge);
+            }
+            let button = Button::new();
+            button.add_css_class("pane-suggestion");
+            button.set_child(Some(&row));
+            let ctrl = self.clone();
+            let suggestion = suggestion.clone();
+            button.connect_clicked(move |_| ctrl.activate_suggestion(suggestion.clone()));
+            self.autocomplete_box.append(&button);
+        }
+    }
+
+    fn activate_suggestion(&self, suggestion: Suggestion) {
+        self.autocomplete_popover.popdown();
+        self.inner.borrow_mut().autocomplete_selected = None;
+        match suggestion.kind {
+            SuggestionKind::OpenTab(id) => {
+                self.activate_tab(id, true);
+                let is_blank = self
+                    .inner
+                    .borrow()
+                    .tabs
+                    .get(id)
+                    .is_some_and(|tab| tab.url.is_empty());
+                if is_blank {
+                    self.address_entry.set_text("");
+                    self.focus_address_bar();
+                } else {
+                    if let Some(webview) = self.active_webview() {
+                        webview.grab_focus();
+                    }
+                    self.refresh_chrome();
+                }
+            }
+            SuggestionKind::History => self.navigate_active(&suggestion.url),
+        }
+    }
+
+    fn update_search_engine(&self, engine: SearchEngine) {
+        let invalid_custom = matches!(
+            &engine,
+            SearchEngine::Custom(template) if !template.contains("%s")
+        );
+        if invalid_custom {
+            self.custom_search_entry.add_css_class("error");
+            self.custom_search_entry
+                .set_tooltip_text(Some("Search template must include %s"));
+        } else {
+            self.custom_search_entry.remove_css_class("error");
+            self.custom_search_entry.set_tooltip_text(None);
+            self.address_entry.remove_css_class("error");
+            self.address_entry.set_tooltip_text(None);
+        }
+        {
+            let mut inner = self.inner.borrow_mut();
+            if let SearchEngine::Custom(template) = &engine {
+                inner.settings.custom_search_template = template.clone();
+            }
+            inner.settings.search_engine = engine;
+        }
+        self.persist_settings();
+    }
+
+    fn adjust_zoom(&self, delta: f64) {
+        let host = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .and_then(|tab| normalized_host(&tab.url));
+        if let Some(host) = host {
+            let level = self.inner.borrow().settings.zoom_for_host(&host) + delta;
+            self.set_zoom(level);
+        }
+    }
+
+    fn set_zoom(&self, level: f64) {
+        let host = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .and_then(|tab| normalized_host(&tab.url));
+        let Some(host) = host else {
+            return;
+        };
+        let (zoom, webview) = {
+            let mut inner = self.inner.borrow_mut();
+            inner.settings.set_zoom_for_host(&host, level);
+            (
+                inner.settings.zoom_for_host(&host),
+                inner
+                    .tabs
+                    .active_id()
+                    .and_then(|id| inner.webviews.get(&id).cloned()),
+            )
+        };
+        if let Some(webview) = webview {
+            webview.set_zoom_level(zoom);
+        }
+        self.zoom_label.set_text(&format!("{:.0}%", zoom * 100.0));
+        self.persist_settings();
+    }
+
+    fn apply_zoom_for_uri(&self, id: Uuid, uri: &str) {
+        let Some(host) = normalized_host(uri) else {
+            return;
+        };
+        let (zoom, webview) = {
+            let inner = self.inner.borrow();
+            (
+                inner.settings.zoom_for_host(&host),
+                inner.webviews.get(&id).cloned(),
+            )
+        };
+        if let Some(webview) = webview {
+            webview.set_zoom_level(zoom);
+        }
+    }
+
+    fn persist_settings(&self) {
+        let settings = self.inner.borrow().settings.clone();
+        if let Err(error) = save_settings(&settings_path(), &settings) {
+            eprintln!("pane: failed to save settings: {error}");
+        }
     }
 
     fn toggle_sidebar(&self) {
@@ -462,6 +927,7 @@ impl BrowserController {
         let (removed_wv, next_active) = {
             let mut inner = self.inner.borrow_mut();
             inner.tabs.close(id);
+            inner.favicons.remove(&id);
             let wv = inner.webviews.remove(&id);
             let next = inner.tabs.active_id();
             (wv, next)
@@ -524,6 +990,13 @@ impl BrowserController {
         } else {
             self.stack.set_visible_child_name(BLANK_PAGE_NAME);
         }
+        let find_controller = self
+            .inner
+            .borrow()
+            .webviews
+            .get(&id)
+            .and_then(|webview| webview.find_controller());
+        self.find_bar.set_controller(find_controller);
 
         if save {
             self.persist_session();
@@ -569,6 +1042,8 @@ impl BrowserController {
             let ctrl_loading = self.clone();
             let ctrl_progress = self.clone();
             let ctrl_new_tab = self.clone();
+            let ctrl_finished = self.clone();
+            let ctrl_favicon = self.clone();
 
             WebViewCallbacks {
                 on_title_changed: Rc::new(move |id, title| {
@@ -582,6 +1057,7 @@ impl BrowserController {
                     ctrl_title.refresh_ui();
                 }),
                 on_uri_changed: Rc::new(move |id, uri| {
+                    ctrl_uri.apply_zoom_for_uri(id, &uri);
                     {
                         let mut inner = ctrl_uri.inner.borrow_mut();
                         if let Some(tab) = inner.tabs.get_mut(id) {
@@ -611,10 +1087,55 @@ impl BrowserController {
                 on_open_new_tab: Rc::new(move |url| {
                     ctrl_new_tab.open_url_in_new_tab(url);
                 }),
+                on_load_finished: Rc::new(move |id, url, title| {
+                    if url.is_empty() {
+                        return;
+                    }
+                    {
+                        let mut inner = ctrl_finished.inner.borrow_mut();
+                        let title = if title.trim().is_empty() {
+                            fallback_title(&url)
+                        } else {
+                            title
+                        };
+                        inner
+                            .history
+                            .record_visit(&url, &title, current_unix_time());
+                    }
+                    let history = ctrl_finished.inner.borrow().history.clone();
+                    if let Err(error) = history.save(&ctrl_finished.history_path) {
+                        eprintln!("pane: failed to save browsing history: {error}");
+                    }
+                    if ctrl_finished.inner.borrow().tabs.active_id() == Some(id)
+                        && ctrl_finished.address_entry.has_focus()
+                    {
+                        ctrl_finished.update_autocomplete(&ctrl_finished.address_entry.text());
+                    }
+                }),
+                on_favicon_changed: Rc::new(move |id, favicon| {
+                    let mut inner = ctrl_favicon.inner.borrow_mut();
+                    if let Some(favicon) = favicon {
+                        inner.favicons.insert(id, favicon);
+                    } else {
+                        inner.favicons.remove(&id);
+                    }
+                    drop(inner);
+                    ctrl_favicon.rebuild_sidebar_rows();
+                }),
             }
         };
 
-        let wv = build_webview(tab_id, initial_url, &self.session, &self.shield, callbacks);
+        let initial_zoom = normalized_host(initial_url)
+            .map(|host| self.inner.borrow().settings.zoom_for_host(&host))
+            .unwrap_or(1.0);
+        let wv = build_webview(
+            tab_id,
+            initial_url,
+            initial_zoom,
+            &self.session,
+            &self.shield,
+            callbacks,
+        );
         self.stack.add_named(&wv, Some(&tab_id.to_string()));
 
         {
@@ -689,8 +1210,17 @@ impl BrowserController {
             };
 
             let label_box = GtkBox::new(Orientation::Horizontal, 0);
-            let dot = Label::new(Some(dot_glyph));
-            dot.add_css_class("pane-tab-dot");
+            let favicon = self.inner.borrow().favicons.get(&tab.id).cloned();
+            if let Some(favicon) = favicon {
+                let image = gtk4::Image::from_paintable(Some(&favicon));
+                image.set_pixel_size(16);
+                image.add_css_class("pane-tab-favicon");
+                label_box.append(&image);
+            } else {
+                let dot = Label::new(Some(dot_glyph));
+                dot.add_css_class("pane-tab-dot");
+                label_box.append(&dot);
+            }
 
             let title = Label::new(Some(tab.display_title()));
             title.add_css_class("pane-tab-title");
@@ -698,7 +1228,6 @@ impl BrowserController {
             title.set_hexpand(true);
             title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
 
-            label_box.append(&dot);
             label_box.append(&title);
 
             let select_btn = Button::new();
@@ -754,6 +1283,10 @@ impl BrowserController {
             if !self.address_entry.has_focus() && self.address_entry.text().as_str() != tab.url {
                 self.address_entry.set_text(&tab.url);
             }
+            let zoom = normalized_host(&tab.url)
+                .map(|host| self.inner.borrow().settings.zoom_for_host(&host))
+                .unwrap_or(1.0);
+            self.zoom_label.set_text(&format!("{:.0}%", zoom * 100.0));
         }
 
         if let Some(wv) = active_wv.as_ref() {
@@ -771,9 +1304,7 @@ impl BrowserController {
             self.progress_bar.set_visible(false);
         }
 
-        let host = active_tab
-            .as_ref()
-            .and_then(|t| normalized_host(&t.url));
+        let host = active_tab.as_ref().and_then(|t| normalized_host(&t.url));
         let global_on = self.shield.is_enabled();
         self.global_shield_btn.set_label(if global_on {
             "Shield: On"
@@ -785,11 +1316,8 @@ impl BrowserController {
             Some(ref h) => {
                 self.site_shield_btn.set_sensitive(global_on);
                 let active = self.shield.is_active_for(Some(h));
-                self.site_shield_btn.set_label(if active {
-                    "Shield On"
-                } else {
-                    "Shield Paused"
-                });
+                self.site_shield_btn
+                    .set_label(if active { "Shield On" } else { "Shield Paused" });
                 if active {
                     self.site_shield_btn.remove_css_class("pane-shield-paused");
                 } else {
@@ -858,6 +1386,16 @@ fn build_blank_placeholder() -> GtkBox {
     container.append(&title);
     container.append(&hints);
     container
+}
+
+fn preset_search_engine(index: u32) -> Option<SearchEngine> {
+    SearchEngine::all_presets().get(index as usize).cloned()
+}
+
+fn current_unix_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
 }
 
 fn load_css() {

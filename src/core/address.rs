@@ -1,6 +1,6 @@
 use url::Url;
 
-const DEFAULT_SEARCH_TEMPLATE: &str = "https://duckduckgo.com/?q=%s";
+use crate::core::settings::SearchEngine;
 
 /// Resolves raw user input from the unified address bar into a navigable URL.
 ///
@@ -10,6 +10,10 @@ const DEFAULT_SEARCH_TEMPLATE: &str = "https://duckduckgo.com/?q=%s";
 ///   are upgraded to `https://` (or `http://` for `localhost` / loopback / `.local`).
 /// - Everything else is turned into a search query.
 pub fn resolve_input(raw: &str) -> Option<String> {
+    resolve_input_with_engine(raw, &SearchEngine::Google)
+}
+
+pub fn resolve_input_with_engine(raw: &str, engine: &SearchEngine) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -36,7 +40,8 @@ pub fn resolve_input(raw: &str) -> Option<String> {
         }
     }
 
-    Some(search_url(trimmed))
+    let (search_engine, query) = resolve_bang(trimmed).unwrap_or_else(|| (engine.clone(), trimmed));
+    search_url(query, &search_engine)
 }
 
 /// Extracts a normalized lowercase hostname with leading `www.` stripped,
@@ -65,9 +70,28 @@ pub fn fallback_title(raw_url: &str) -> String {
     raw_url.to_string()
 }
 
-fn search_url(query: &str) -> String {
+fn resolve_bang(input: &str) -> Option<(SearchEngine, &str)> {
+    let (keyword, query) = input.split_once(char::is_whitespace)?;
+    let engine = match keyword.to_ascii_lowercase().as_str() {
+        "!g" => SearchEngine::Google,
+        "!ddg" => SearchEngine::DuckDuckGo,
+        "!yt" => {
+            SearchEngine::Custom("https://www.youtube.com/results?search_query=%s".to_string())
+        }
+        "!kagi" => SearchEngine::Kagi,
+        "!brave" => SearchEngine::Brave,
+        _ => return None,
+    };
+    Some((engine, query.trim()))
+}
+
+fn search_url(query: &str, engine: &SearchEngine) -> Option<String> {
     let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
-    DEFAULT_SEARCH_TEMPLATE.replace("%s", &encoded)
+    let template = engine.template_url();
+    if matches!(engine, SearchEngine::Custom(_)) && !template.contains("%s") {
+        return None;
+    }
+    Some(template.replace("%s", &encoded))
 }
 
 fn looks_like_host(input: &str) -> bool {
@@ -151,8 +175,43 @@ mod tests {
     fn turns_words_into_search_query() {
         assert_eq!(
             resolve_input("webkitgtk hardware acceleration").as_deref(),
-            Some("https://duckduckgo.com/?q=webkitgtk+hardware+acceleration")
+            Some("https://www.google.com/search?q=webkitgtk+hardware+acceleration")
         );
+    }
+
+    #[test]
+    fn resolves_searches_with_selected_engine_and_bangs() {
+        assert_eq!(
+            resolve_input_with_engine("pane browser", &SearchEngine::DuckDuckGo).as_deref(),
+            Some("https://duckduckgo.com/?q=pane+browser")
+        );
+        for (input, expected) in [
+            ("!g rust", "https://www.google.com/search?q=rust"),
+            ("!ddg rust", "https://duckduckgo.com/?q=rust"),
+            (
+                "!yt rust",
+                "https://www.youtube.com/results?search_query=rust",
+            ),
+            ("!kagi rust", "https://kagi.com/search?q=rust"),
+            ("!brave rust", "https://search.brave.com/search?q=rust"),
+        ] {
+            assert_eq!(resolve_input(input).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn custom_search_templates_encode_queries() {
+        let engine = SearchEngine::Custom("https://search.example/?query=%s".to_string());
+        assert_eq!(
+            resolve_input_with_engine("two words", &engine).as_deref(),
+            Some("https://search.example/?query=two+words")
+        );
+    }
+
+    #[test]
+    fn rejects_custom_templates_without_a_query_placeholder() {
+        let engine = SearchEngine::Custom("https://search.example/".to_string());
+        assert_eq!(resolve_input_with_engine("query", &engine), None);
     }
 
     #[test]
