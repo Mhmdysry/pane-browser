@@ -1,6 +1,6 @@
 # Plan 06 — UI & Ultra-Thin Icon Polish + Drag-Resizable Non-Jumping Sidebar
 
-**Status:** In Progress  
+**Status:** Completed & Installed (`a426f14`, CI run `47655444710`)  
 **Owner:** Antigravity  
 **Baseline Commit:** `9affc5e`
 
