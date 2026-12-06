@@ -6,125 +6,137 @@ use gtk4::{Button, Image};
 
 use crate::core::session::cache_dir;
 
-const ICON_CACHE_VERSION: &str = "m2b-v3";
+const ICON_CACHE_VERSION: &str = "m2b-v4";
 
 const SYMBOLS: &[(&str, &str)] = &[
     (
         "sidebar",
-        r#"<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M6 2v12"/>"#,
+        r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/><path d="M5.5 8.5h1.5M5.5 11.5h1.5"/>"#,
     ),
-    (
-        "back",
-        r#"<path d="M9.5 3 4 8l5.5 5"/><path d="M4.5 8H14"/>"#,
-    ),
-    (
-        "forward",
-        r#"<path d="m6.5 3 5.5 5-5.5 5"/><path d="M11.5 8H2"/>"#,
-    ),
+    ("back", r#"<path d="M15 5.5 8.5 12 15 18.5"/>"#),
+    ("forward", r#"<path d="m9 5.5 6.5 6.5L9 18.5"/>"#),
     (
         "reload",
-        r#"<path d="M13.5 6A5.5 5.5 0 0 0 4 3L2.5 5"/><path d="M2.5 2v3h3"/><path d="M2.5 10A5.5 5.5 0 0 0 12 13l1.5-2"/><path d="M13.5 14v-3h-3"/>"#,
+        r#"<path d="M19.4 13.3A7.5 7.5 0 1 1 18 7.5"/><path d="M18 3.8v3.7h-3.7"/>"#,
     ),
-    ("stop", r#"<path d="M4 4h8v8H4z"/>"#),
-    ("plus", r#"<path d="M8 3v10M3 8h10"/>"#),
-    ("minus", r#"<path d="M3 8h10"/>"#),
-    ("close", r#"<path d="m4 4 8 8M12 4l-8 8"/>"#),
+    (
+        "stop",
+        r#"<rect x="6" y="6" width="12" height="12" rx="2.5"/>"#,
+    ),
+    ("plus", r#"<path d="M12 5v14M5 12h14"/>"#),
+    ("minus", r#"<path d="M5 12h14"/>"#),
+    ("close", r#"<path d="M6.5 6.5 17.5 17.5M17.5 6.5l-11 11"/>"#),
     (
         "shield-on",
-        r#"<path d="M8 2 13 4v3.5c0 3.1-2 5.2-5 6.5-3-1.3-5-3.4-5-6.5V4z"/><path d="m5.5 7.5 1.7 1.7 3.5-3.5"/>"#,
+        r#"<path d="M12 3.2 19 6v5.2c0 4.6-2.9 7.9-7 9.6-4.1-1.7-7-5-7-9.6V6z"/><path d="m9.2 12.2 2 2 3.8-4.2"/>"#,
     ),
     (
         "shield-off",
-        r#"<path d="M8 2 13 4v3.5c0 3.1-2 5.2-5 6.5-3-1.3-5-3.4-5-6.5V4z"/><path d="m6 6 4 4m0-4-4 4"/>"#,
+        r#"<path d="M12 3.2 19 6v5.2c0 4.6-2.9 7.9-7 9.6-4.1-1.7-7-5-7-9.6V6z"/><path d="m9.5 9.5 5 5m0-5-5 5"/>"#,
     ),
     (
         "download",
-        r#"<path d="M8 2v8m-3-3 3 3 3-3"/><path d="M3 11v2h10v-2"/>"#,
+        r#"<path d="M12 4v11m-4-4 4 4 4-4"/><path d="M4.5 16.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2"/>"#,
     ),
     (
         "inspector",
-        r#"<path d="m5.5 3-3 5 3 5M10.5 3l3 5-3 5M9 2 7 14"/>"#,
+        r#"<path d="m8.5 7-4.5 5 4.5 5M15.5 7l4.5 5-4.5 5M13.5 5l-3 14"/>"#,
     ),
     (
         "settings",
-        r#"<circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.4m0 9.6v1.4M1.8 8h1.4m9.6 0h1.4M3.6 3.6l1 1m6.8 6.8 1 1m0-9.8-1 1m-6.8 6.8-1 1"/>"#,
+        r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#,
     ),
     (
         "search",
-        r#"<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>"#,
+        r#"<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5"/>"#,
     ),
-    ("up", r#"<path d="m3 10 5-5 5 5"/>"#),
-    ("down", r#"<path d="m3 6 5 5 5-5"/>"#),
+    (
+        "lock",
+        r#"<rect x="5" y="10.5" width="14" height="9.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>"#,
+    ),
+    (
+        "globe",
+        r#"<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5a13 13 0 0 1 0 17M12 3.5a13 13 0 0 0 0 17"/>"#,
+    ),
+    (
+        "page",
+        r#"<path d="M7.5 3.5h6L18 8v12.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 20.5V5A1.5 1.5 0 0 1 7.5 3.5z"/><path d="M13.5 3.5V8H18"/>"#,
+    ),
+    ("up", r#"<path d="m5.5 15 6.5-6.5L18.5 15"/>"#),
+    ("down", r#"<path d="m5.5 9 6.5 6.5L18.5 9"/>"#),
     (
         "pin",
-        r#"<path d="m5 2 6 1-1 3 2 2-1 1-2-2-3 1-1-6z"/><path d="m7 8-4 5"/>"#,
+        r#"<path d="M14 4 20 10l-1.5 1.5-2-.5-3.5 3.5.5 2.5-1.3 1.3-6.5-6.5L7 10.5l2.5.5L13 7.5l-.5-2z"/><path d="M9 15 4 20"/>"#,
     ),
     (
         "pin-filled",
-        r##"<path d="m5 2 6 1-1 3 2 2-1 1-2-2-3 1-1-6z"/><path d="m7 8-4 5"/>"##,
+        r#"<path d="M14 4 20 10l-1.5 1.5-2-.5-3.5 3.5.5 2.5-1.3 1.3-6.5-6.5L7 10.5l2.5.5L13 7.5l-.5-2z"/><path d="M9 15 4 20"/>"#,
     ),
-    ("folder", r#"<path d="M1.8 4h4l1.4 1.5h7v7.7H1.8z"/>"#),
+    (
+        "folder",
+        r#"<path d="M3 6.5a2 2 0 0 1 2-2h4.2l2 2.2H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
+    ),
     (
         "folder-open",
-        r#"<path d="M1.5 4h4L7 5.5h7l-1.2 7H2.1z"/><path d="M2 8h11"/>"#,
+        r#"<path d="M3 18V6.5a2 2 0 0 1 2-2h4l2 2h7.5a2 2 0 0 1 2 2V10"/><path d="M3 18h14.5l3-8H6.5z"/>"#,
     ),
-    ("chevron-right", r#"<path d="m6 3 5 5-5 5"/>"#),
-    ("chevron-down", r#"<path d="m3 6 5 5 5-5"/>"#),
+    ("chevron-right", r#"<path d="m9.5 6 6 6-6 6"/>"#),
+    ("chevron-down", r#"<path d="m6 9.5 6 6 6-6"/>"#),
     (
         "reset-home",
-        r#"<path d="m2 7 6-5 6 5v6H4V7"/><path d="M6 13V9h4v4"/><path d="M2 3v3h3"/>"#,
+        r#"<path d="M4.5 11.5 12 4.5l7.5 7"/><path d="M6.5 10v8.5h11V10"/><path d="M10 18.5v-4.5h4v4.5"/>"#,
     ),
     (
         "split-h",
-        r#"<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M8 2v12"/>"#,
+        r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16"/>"#,
     ),
     (
         "split-v",
-        r#"<rect x="2" y="2" width="12" height="12" rx="2"/><path d="M2 8h12"/>"#,
+        r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 12h18"/>"#,
     ),
     (
         "unsplit",
-        r#"<path d="M9 2h5v5"/><path d="M14 2 8.5 7.5"/><path d="M13 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h3.5"/>"#,
+        r#"<path d="M14 4h6v6"/><path d="M20 4 12.5 11.5"/><path d="M18.5 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2h4"/>"#,
     ),
     (
         "space-home",
-        r#"<path d="m1.8 7.5 6.2-5 6.2 5"/><path d="M3.5 6.5v6.8h9V6.5M6.5 13.3V9h3v4.3"/>"#,
+        r#"<path d="M3.5 11 12 4l8.5 7"/><path d="M6 9.5v9.5a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19V9.5"/><path d="M10 20.5v-5.5h4v5.5"/>"#,
     ),
     (
         "space-work",
-        r#"<rect x="2" y="5" width="12" height="8" rx="1.5"/><path d="M6 5V3h4v2M2 8h12m-7 0v2h2V8"/>"#,
+        r#"<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v2M3 12.5h18"/>"#,
     ),
     (
         "space-code",
-        r#"<path d="m5.5 4-4 4 4 4M10.5 4l4 4-4 4M9 2 7 14"/>"#,
+        r#"<path d="m8.5 7-5 5 5 5M15.5 7l5 5-5 5M13.5 5l-3 14"/>"#,
     ),
     (
         "space-terminal",
-        r#"<rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5"/><path d="m4 6 2 2-2 2m4 0h3"/>"#,
+        r#"<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7 10 3 2.5L7 15m5.5 0H17"/>"#,
     ),
     (
         "space-reading",
-        r#"<path d="M8 4C6 2.5 4 2.2 2 3v9c2-.8 4-.5 6 1m0-9c2-1.5 4-1.8 6-1v9c-2-.8-4-.5-6 1m0-9v9"/>"#,
+        r#"<path d="M12 6.5c-2.5-2-5.5-2.5-8.5-1.5v13c3-1 6-.5 8.5 1.5m0-13c2.5-2 5.5-2.5 8.5-1.5v13c-3-1-6-.5-8.5 1.5m0-13v13"/>"#,
     ),
     (
         "space-music",
-        r#"<path d="M10 11V3l4-1v8"/><circle cx="7" cy="11.5" r="2"/><circle cx="11" cy="10.5" r="2"/>"#,
+        r#"<path d="M9.5 17V6l9-2v11"/><circle cx="7" cy="17.5" r="2.5"/><circle cx="16" cy="15.5" r="2.5"/>"#,
     ),
     (
         "space-ideas",
-        r#"<path d="M8 2.2a4.5 4.5 0 0 0-2.7 8.1c.7.5 1 1 1 1.7h3.4c0-.7.3-1.2 1-1.7A4.5 4.5 0 0 0 8 2.2zM6.5 14h3M7 12h2"/><path d="M8 0v1M1.5 3l1 .6m10-0.6-1 .6"/>"#,
+        r#"<path d="M9 17.5h6M9.8 20.5h4.4"/><path d="M12 3.5a6 6 0 0 0-3.8 10.6c.8.7 1.3 1.5 1.3 2.4h5c0-.9.5-1.7 1.3-2.4A6 6 0 0 0 12 3.5z"/>"#,
     ),
     (
         "space-globe",
-        r#"<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/>"#,
+        r#"<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5a13 13 0 0 1 0 17M12 3.5a13 13 0 0 0 0 17"/>"#,
     ),
     (
         "space-heart",
-        r#"<path d="M8 13S2 9.5 2 5.8a3 3 0 0 1 5.5-1.6L8 5l.5-.8A3 3 0 0 1 14 5.8C14 9.5 8 13 8 13z"/>"#,
+        r#"<path d="M12 20S4 14.8 4 9.2a4.5 4.5 0 0 1 8-2.8 4.5 4.5 0 0 1 8 2.8C20 14.8 12 20 12 20z"/>"#,
     ),
     (
         "space-shopping",
-        r#"<path d="M3 5h10l-.8 8H3.8zM5.5 5V4a2.5 2.5 0 0 1 5 0v1"/>"#,
+        r#"<path d="M5 8h14l-1.2 11.5a1.5 1.5 0 0 1-1.5 1.3H7.7a1.5 1.5 0 0 1-1.5-1.3z"/><path d="M8.5 8V6.5a3.5 3.5 0 0 1 7 0V8"/>"#,
     ),
 ];
 
@@ -190,7 +202,7 @@ fn symbolic_svg(name: &str, body: &str) -> String {
     svg_body.push_str(remaining);
 
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:gpa="https://www.gtk.org/grappa" gpa:state="0" gpa:version="1" width="16" height="16" viewBox="0 0 16 16">{svg_body}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:gpa="https://www.gtk.org/grappa" gpa:state="0" gpa:version="1" width="16" height="16" viewBox="0 0 24 24">{svg_body}</svg>"##
     )
 }
 
@@ -222,12 +234,25 @@ mod tests {
         for (name, body) in SYMBOLS {
             let svg = symbolic_svg(name, body);
             assert!(svg.contains("xmlns:gpa="), "{name} lacks the GPA namespace");
+            assert!(
+                svg.contains(r#"viewBox="0 0 24 24""#),
+                "{name} must use the 24x24 optical grid"
+            );
 
             if *name == "pin-filled" {
-                assert!(svg.contains(r##"class="foreground-fill" gpa:fill="foreground" fill="#bebebe" stroke="none""##));
-                assert!(svg.contains(r#"class="transparent-fill foreground-stroke" gpa:stroke="foreground" fill="none""#));
+                assert!(svg.contains(
+                    r##"class="foreground-fill" gpa:fill="foreground" fill="#bebebe" stroke="none""##
+                ));
+                assert!(svg.contains(
+                    r#"class="transparent-fill foreground-stroke" gpa:stroke="foreground" fill="none""#
+                ));
             } else {
-                assert!(svg.contains(r#"class="transparent-fill foreground-stroke" gpa:stroke="foreground" fill="none""#), "{name} lacks explicit symbolic stroke attributes");
+                assert!(
+                    svg.contains(
+                        r#"class="transparent-fill foreground-stroke" gpa:stroke="foreground" fill="none""#
+                    ),
+                    "{name} lacks explicit symbolic stroke attributes"
+                );
             }
 
             for shape_name in ["<path", "<rect", "<circle"] {

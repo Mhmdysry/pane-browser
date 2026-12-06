@@ -34,17 +34,19 @@ pub struct DownloadManager {
 impl DownloadManager {
     pub fn new(session: &NetworkSession) -> Self {
         let list = GtkBox::new(Orientation::Vertical, 8);
-        list.set_margin_top(10);
-        list.set_margin_bottom(10);
-        list.set_margin_start(10);
-        list.set_margin_end(10);
-        list.set_size_request(340, -1);
+        list.add_css_class("pane-downloads-popover");
+        list.set_margin_top(12);
+        list.set_margin_bottom(12);
+        list.set_margin_start(12);
+        list.set_margin_end(12);
+        list.set_size_request(330, -1);
 
         let popover = Popover::new();
         popover.set_child(Some(&list));
         let button_content = GtkBox::new(Orientation::Horizontal, 4);
         button_content.append(&icon_image("pane-download-symbolic", 16));
         let count = Label::new(None);
+        count.add_css_class("pane-download-badge");
         count.set_visible(false);
         button_content.append(&count);
         let button = MenuButton::new();
@@ -63,6 +65,7 @@ impl DownloadManager {
             })),
         };
         manager.attach_session(session);
+        manager.refresh();
         manager
     }
 
@@ -196,6 +199,11 @@ impl DownloadManager {
             inner.list.remove(&child);
         }
 
+        let heading = Label::new(Some("Downloads"));
+        heading.add_css_class("pane-section-label");
+        heading.set_halign(gtk4::Align::Start);
+        inner.list.append(&heading);
+
         let active_count = inner
             .records
             .iter()
@@ -205,14 +213,22 @@ impl DownloadManager {
         inner.count.set_visible(active_count > 0);
 
         if inner.records.is_empty() {
+            let empty_box = GtkBox::new(Orientation::Vertical, 6);
+            empty_box.set_halign(gtk4::Align::Center);
+            empty_box.set_margin_top(10);
+            empty_box.set_margin_bottom(10);
+            let icon = icon_image("pane-download-symbolic", 20);
+            icon.add_css_class("dim-label");
             let empty = Label::new(Some("No downloads yet"));
             empty.add_css_class("dim-label");
-            inner.list.append(&empty);
+            empty_box.append(&icon);
+            empty_box.append(&empty);
+            inner.list.append(&empty_box);
             return;
         }
 
         for record in &inner.records {
-            let row = GtkBox::new(Orientation::Vertical, 4);
+            let row = GtkBox::new(Orientation::Vertical, 5);
             row.add_css_class("pane-download-row");
             let heading = GtkBox::new(Orientation::Horizontal, 6);
             let name = Label::new(Some(&record.filename));
@@ -232,12 +248,15 @@ impl DownloadManager {
                         format_bytes(*received_bytes)
                     )));
                     details.add_css_class("dim-label");
+                    details.set_halign(gtk4::Align::Start);
                     row.append(&heading);
                     row.append(&details);
                     let bar = ProgressBar::new();
                     bar.set_fraction(progress.clamp(0.0, 1.0));
                     row.append(&bar);
                     let cancel = Button::with_label("Cancel");
+                    cancel.add_css_class("flat");
+                    cancel.add_css_class("pane-download-action");
                     let download = record.download.clone();
                     let manager = self.clone();
                     cancel.connect_clicked(move |_| {
@@ -250,7 +269,11 @@ impl DownloadManager {
                     row.append(&heading);
                     let actions = GtkBox::new(Orientation::Horizontal, 6);
                     let open = Button::with_label("Open");
+                    open.add_css_class("flat");
+                    open.add_css_class("pane-download-action");
                     let show = Button::with_label("Show in Folder");
+                    show.add_css_class("flat");
+                    show.add_css_class("pane-download-action");
                     if let Some(path) = record.path.clone() {
                         open.connect_clicked(move |_| open_with_default_app(&path));
                         if let Some(parent) = record.path.as_ref().and_then(|path| path.parent()) {
@@ -276,7 +299,10 @@ impl DownloadManager {
                 }
                 DownloadState::Cancelled => {
                     row.append(&heading);
-                    row.append(&Label::new(Some("Cancelled")));
+                    let cancelled = Label::new(Some("Cancelled"));
+                    cancelled.set_halign(gtk4::Align::Start);
+                    cancelled.add_css_class("dim-label");
+                    row.append(&cancelled);
                 }
             }
             inner.list.append(&row);

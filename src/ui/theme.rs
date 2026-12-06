@@ -44,3 +44,18 @@ pub fn is_dark_theme() -> bool {
         lower.contains("dark") || lower.contains("night")
     })
 }
+
+pub fn badge_tint_class(key: &str) -> &'static str {
+    const TINTS: [&str; 6] = [
+        "pane-tint-0",
+        "pane-tint-1",
+        "pane-tint-2",
+        "pane-tint-3",
+        "pane-tint-4",
+        "pane-tint-5",
+    ];
+    let hash = key.bytes().fold(5381u32, |acc, byte| {
+        acc.wrapping_mul(33).wrapping_add(u32::from(byte))
+    });
+    TINTS[(hash as usize) % TINTS.len()]
+}

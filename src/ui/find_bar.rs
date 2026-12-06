@@ -27,15 +27,25 @@ impl FindBar {
         let content = GtkBox::new(Orientation::Horizontal, 6);
         content.add_css_class("pane-find-bar");
         let entry = Entry::new();
+        entry.add_css_class("pane-find-entry");
+        entry.set_icon_from_icon_name(
+            gtk4::EntryIconPosition::Primary,
+            Some("pane-search-symbolic"),
+        );
+        entry.set_icon_activatable(gtk4::EntryIconPosition::Primary, false);
         entry.set_placeholder_text(Some("Find in page"));
         entry.set_width_chars(28);
         let count = Label::new(None);
         count.add_css_class("dim-label");
+        count.add_css_class("pane-find-count");
+        let spacer = GtkBox::new(Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
         let previous = icon_button("pane-up-symbolic", "Previous match (Shift+Enter)");
         let next = icon_button("pane-down-symbolic", "Next match (Enter)");
         let close = icon_button("pane-close-symbolic", "Close find bar (Escape)");
         content.append(&entry);
         content.append(&count);
+        content.append(&spacer);
         content.append(&previous);
         content.append(&next);
         content.append(&close);

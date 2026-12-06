@@ -14,6 +14,7 @@ use crate::core::spaces::{Space, SpaceAccent, SPACE_ICONS};
 use crate::core::splits::TabSplit;
 use crate::core::tab_model::TabEntry;
 use crate::ui::icons::{icon_button, icon_image, set_button_icon};
+use crate::ui::theme::badge_tint_class;
 
 pub struct SidebarSnapshot {
     pub spaces: Vec<Space>,
@@ -73,7 +74,8 @@ pub struct SidebarView {
 impl SidebarView {
     pub fn new(callbacks: SidebarCallbacks) -> Self {
         let root = GtkBox::new(Orientation::Vertical, 6);
-        root.set_width_request(240);
+        root.set_width_request(0);
+        root.set_overflow(gtk4::Overflow::Hidden);
         root.add_css_class("pane-sidebar");
 
         let header_space_btn = Button::new();
@@ -85,6 +87,8 @@ impl SidebarView {
         let scroll = ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Never)
             .vscrollbar_policy(gtk4::PolicyType::Automatic)
+            .propagate_natural_width(false)
+            .min_content_width(0)
             .vexpand(true)
             .child(&scroll_content)
             .build();
@@ -95,10 +99,11 @@ impl SidebarView {
         let dock_scroll = ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Automatic)
             .vscrollbar_policy(gtk4::PolicyType::Never)
+            .propagate_natural_width(false)
+            .min_content_width(0)
             .hexpand(true)
             .child(&space_dock)
             .build();
-        dock_scroll.set_min_content_width(0);
         let footer = GtkBox::new(Orientation::Horizontal, 2);
         footer.add_css_class("pane-sidebar-footer");
         footer.append(&dock_scroll);
@@ -185,12 +190,17 @@ impl SidebarView {
             .find(|space| space.id == snapshot.active_space_id);
         if let Some(space) = active_space {
             let title = GtkBox::new(Orientation::Horizontal, 8);
-            title.append(&icon_image(&space.icon_name(), 18));
+            title.append(&icon_image(&space.icon_name(), 16));
             let name = Label::new(Some(&space.name));
             name.set_halign(Align::Start);
             name.set_hexpand(true);
+            name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            name.set_width_chars(1);
             name.add_css_class("pane-space-title");
             title.append(&name);
+            if let Some(dot) = space_accent_dot(space.accent, "pane-space-dot") {
+                title.append(&dot);
+            }
             title.append(&icon_image("pane-settings-symbolic", 14));
             self.header_space_btn.set_child(Some(&title));
             self.header_space_btn
@@ -201,7 +211,7 @@ impl SidebarView {
             self.scroll_content.append(&section_label("Favorites"));
             let favorites = FlowBox::new();
             favorites.set_max_children_per_line(3);
-            favorites.set_min_children_per_line(2);
+            favorites.set_min_children_per_line(1);
             favorites.set_homogeneous(true);
             favorites.set_row_spacing(5);
             favorites.set_column_spacing(5);
@@ -224,21 +234,38 @@ impl SidebarView {
             let add_folder_anchor = add_folder.clone();
             add_folder.connect_clicked(move |_| {
                 point_popover_to_widget(&popover, &add_folder_anchor, &root);
-                let form = GtkBox::new(Orientation::Vertical, 6);
+                let form = GtkBox::new(Orientation::Vertical, 8);
+                form.add_css_class("pane-inline-popover");
+                form.set_margin_top(10);
+                form.set_margin_bottom(10);
+                form.set_margin_start(10);
+                form.set_margin_end(10);
                 let name = Entry::new();
                 name.set_placeholder_text(Some("Folder name"));
                 let create = Button::with_label("Create Folder");
+                create.add_css_class("suggested-action");
                 form.append(&name);
                 form.append(&create);
-                let callbacks = callbacks.clone();
-                let name_entry = name.clone();
-                let popover_for_create = popover.clone();
-                create.connect_clicked(move |_| {
-                    (callbacks.on_create_folder)(name_entry.text().to_string());
-                    popover_for_create.popdown();
-                });
+                {
+                    let callbacks = callbacks.clone();
+                    let name_entry = name.clone();
+                    let popover_for_create = popover.clone();
+                    create.connect_clicked(move |_| {
+                        (callbacks.on_create_folder)(name_entry.text().to_string());
+                        popover_for_create.popdown();
+                    });
+                }
+                {
+                    let callbacks = callbacks.clone();
+                    let popover_for_activate = popover.clone();
+                    name.connect_activate(move |entry| {
+                        (callbacks.on_create_folder)(entry.text().to_string());
+                        popover_for_activate.popdown();
+                    });
+                }
                 popover.set_child(Some(&form));
                 popover.popup();
+                name.grab_focus();
             });
         }
         heading.append(&add_folder);
@@ -284,8 +311,20 @@ impl SidebarView {
         }
 
         for space in &snapshot.spaces {
-            let button = icon_button(&space.icon_name(), &space.name);
+            let button = Button::new();
+            button.add_css_class("flat");
+            button.add_css_class("pane-nav-btn");
             button.add_css_class("pane-space-btn");
+            button.set_tooltip_text(Some(&space.name));
+            let icon = icon_image(&space.icon_name(), 16);
+            if let Some(dot) = space_accent_dot(space.accent, "pane-dock-dot") {
+                let overlay = gtk4::Overlay::new();
+                overlay.set_child(Some(&icon));
+                overlay.add_overlay(&dot);
+                button.set_child(Some(&overlay));
+            } else {
+                button.set_child(Some(&icon));
+            }
             if space.id == snapshot.active_space_id {
                 button.add_css_class("active");
             }
@@ -319,8 +358,9 @@ impl SidebarView {
             button.add_css_class("active");
         }
         button.set_tooltip_text(Some(&format!("{}\n{}", pin.title, pin.home_url)));
-        let content = GtkBox::new(Orientation::Vertical, 3);
+        let content = GtkBox::new(Orientation::Vertical, 4);
         content.set_halign(Align::Center);
+        content.set_valign(Align::Center);
         if let Some(texture) = snapshot
             .pin_tabs
             .get(&pin.id)
@@ -339,11 +379,13 @@ impl SidebarView {
                 .to_string();
             let label = Label::new(Some(&initial));
             label.add_css_class("pane-fav-initial");
+            label.add_css_class(badge_tint_class(&pin.home_url));
             content.append(&label);
         }
         let title = Label::new(Some(&pin.title));
         title.add_css_class("pane-fav-title");
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title.set_width_chars(1);
         content.append(&title);
         button.set_child(Some(&content));
         {
@@ -378,13 +420,22 @@ impl SidebarView {
         button.add_css_class("flat");
         button.add_css_class("pane-tab-select");
         let content = GtkBox::new(Orientation::Horizontal, 7);
-        content.append(&icon_image("pane-pin-symbolic", 14));
+        if let Some(favicon) = pin_tab.and_then(|tab| snapshot.favicons.get(&tab.id)) {
+            let image = gtk4::Image::from_paintable(Some(favicon));
+            image.set_pixel_size(15);
+            content.append(&image);
+        } else {
+            content.append(&icon_image("pane-pin-symbolic", 14));
+        }
         let title = Label::new(Some(&pin.title));
+        title.add_css_class("pane-tab-title");
         title.set_halign(Align::Start);
         title.set_hexpand(true);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title.set_width_chars(1);
         content.append(&title);
         button.set_child(Some(&content));
+        button.set_tooltip_text(Some(&pin.home_url));
         {
             let on_activate = self.callbacks.on_activate_pin.clone();
             let pin_id = pin.id;
@@ -439,7 +490,11 @@ impl SidebarView {
             14,
         ));
         let name = Label::new(Some(&folder.name));
+        name.add_css_class("pane-folder-title");
         name.set_halign(Align::Start);
+        name.set_hexpand(true);
+        name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        name.set_width_chars(1);
         content.append(&name);
         header.set_child(Some(&content));
         {
@@ -450,9 +505,12 @@ impl SidebarView {
         section.append(&header);
         if !folder.collapsed {
             if let Some(pins) = snapshot.folder_pins.get(&folder.id) {
+                let children = GtkBox::new(Orientation::Vertical, 2);
+                children.add_css_class("pane-folder-children");
                 for pin in pins {
-                    section.append(&self.pin_row(pin, snapshot));
+                    children.append(&self.pin_row(pin, snapshot));
                 }
+                section.append(&children);
             }
         }
         {
@@ -474,22 +532,32 @@ impl SidebarView {
         if snapshot.active_tab_id == Some(tab.id) {
             row.add_css_class("active");
         }
+        if !tab.is_built && !tab.url.is_empty() {
+            row.add_css_class("lazy");
+        }
         let button = Button::new();
         button.add_css_class("flat");
         button.add_css_class("pane-tab-select");
         button.set_hexpand(true);
-        let content = GtkBox::new(Orientation::Horizontal, 6);
+        let content = GtkBox::new(Orientation::Horizontal, 7);
         if let Some(favicon) = snapshot.favicons.get(&tab.id) {
             let image = gtk4::Image::from_paintable(Some(favicon));
-            image.set_pixel_size(16);
+            image.set_pixel_size(15);
             content.append(&image);
         } else {
-            content.append(&icon_image("pane-search-symbolic", 14));
+            let fallback_icon = if tab.url.is_empty() {
+                "pane-page-symbolic"
+            } else {
+                "pane-globe-symbolic"
+            };
+            content.append(&icon_image(fallback_icon, 14));
         }
         let title = Label::new(Some(tab.display_title()));
+        title.add_css_class("pane-tab-title");
         title.set_halign(Align::Start);
         title.set_hexpand(true);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        title.set_width_chars(1);
         content.append(&title);
         button.set_child(Some(&content));
         if !tab.url.is_empty() {
@@ -532,17 +600,21 @@ impl SidebarView {
         let group = GtkBox::new(Orientation::Vertical, 2);
         group.add_css_class("pane-split-group");
         let heading = GtkBox::new(Orientation::Horizontal, 5);
+        heading.add_css_class("pane-split-heading");
         heading.append(&icon_image(
             if split.axis == crate::core::splits::SplitAxis::Horizontal {
                 "pane-split-h-symbolic"
             } else {
                 "pane-split-v-symbolic"
             },
-            14,
+            13,
         ));
-        let label = Label::new(Some("Split"));
+        let label = Label::new(Some("Split View"));
         label.add_css_class("pane-split-label");
         label.set_halign(Align::Start);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        label.set_width_chars(1);
         heading.append(&label);
         group.append(&heading);
         for tab_id in &split.tabs {
@@ -561,10 +633,10 @@ impl SidebarView {
     fn show_space_editor(&self, current: Option<Space>) {
         let content = GtkBox::new(Orientation::Vertical, 8);
         content.add_css_class("pane-space-editor");
-        content.set_margin_top(10);
-        content.set_margin_bottom(10);
-        content.set_margin_start(10);
-        content.set_margin_end(10);
+        content.set_margin_top(12);
+        content.set_margin_bottom(12);
+        content.set_margin_start(12);
+        content.set_margin_end(12);
 
         let name = Entry::new();
         name.set_placeholder_text(Some("Space name"));
@@ -578,7 +650,7 @@ impl SidebarView {
                 .as_ref()
                 .map_or_else(|| "work".to_string(), |space| space.icon.clone()),
         ));
-        let swatches = GtkBox::new(Orientation::Horizontal, 5);
+        let swatches = GtkBox::new(Orientation::Horizontal, 6);
         let mut accent_buttons = Vec::new();
         for accent in SpaceAccent::ALL {
             let button = Button::new();
@@ -671,6 +743,8 @@ impl SidebarView {
             .map(|_| Button::with_label("Delete Space"));
         if let Some(delete) = &delete {
             delete.add_css_class("flat");
+            delete.add_css_class("pane-settings-action");
+            delete.add_css_class("pane-settings-danger");
             actions.append(delete);
         }
         let spacer = GtkBox::new(Orientation::Horizontal, 0);
@@ -847,15 +921,23 @@ impl SidebarHandles {
     }
 
     fn show_folder_context(&self, folder_id: Uuid, current_name: &str) {
-        let menu = GtkBox::new(Orientation::Vertical, 6);
+        let menu = GtkBox::new(Orientation::Vertical, 8);
         menu.add_css_class("pane-context-menu");
+        menu.add_css_class("pane-inline-popover");
+        menu.set_margin_top(6);
+        menu.set_margin_bottom(6);
+        menu.set_margin_start(6);
+        menu.set_margin_end(6);
         let name = Entry::new();
         name.set_text(current_name);
         name.set_placeholder_text(Some("Folder name"));
-        let actions = GtkBox::new(Orientation::Horizontal, 5);
+        let actions = GtkBox::new(Orientation::Horizontal, 6);
         let save = Button::with_label("Rename");
         save.add_css_class("suggested-action");
         let delete = Button::with_label("Delete Folder (Keep Pins)");
+        delete.add_css_class("flat");
+        delete.add_css_class("pane-settings-action");
+        delete.add_css_class("pane-settings-danger");
         actions.append(&save);
         actions.append(&delete);
         menu.append(&name);
@@ -863,10 +945,18 @@ impl SidebarHandles {
 
         {
             let callback = self.callbacks.on_rename_folder.clone();
-            let name = name.clone();
+            let name_entry = name.clone();
             let popover = self.context_popover.clone();
             save.connect_clicked(move |_| {
-                callback(folder_id, name.text().to_string());
+                callback(folder_id, name_entry.text().to_string());
+                popover.popdown();
+            });
+        }
+        {
+            let callback = self.callbacks.on_rename_folder.clone();
+            let popover = self.context_popover.clone();
+            name.connect_activate(move |entry| {
+                callback(folder_id, entry.text().to_string());
                 popover.popdown();
             });
         }
@@ -880,6 +970,7 @@ impl SidebarHandles {
         }
         self.context_popover.set_child(Some(&menu));
         self.context_popover.popup();
+        name.grab_focus();
     }
 
     fn show_tab_context(&self, tab: &TabEntry, spaces: &[Space], split: Option<&TabSplit>) {
@@ -968,6 +1059,19 @@ fn point_popover_to_widget(popover: &Popover, widget: &impl IsA<gtk4::Widget>, r
             bounds.height().ceil() as i32,
         )));
     }
+}
+
+fn space_accent_dot(accent: SpaceAccent, css_class: &str) -> Option<GtkBox> {
+    if accent == SpaceAccent::None {
+        return None;
+    }
+    let dot = GtkBox::new(Orientation::Horizontal, 0);
+    dot.add_css_class(css_class);
+    dot.add_css_class(&format!("accent-{}", accent.label().to_ascii_lowercase()));
+    dot.set_valign(Align::Center);
+    dot.set_halign(Align::End);
+    dot.set_can_target(false);
+    Some(dot)
 }
 
 fn section_label(text: &str) -> Label {

@@ -5,6 +5,7 @@ use gtk4::{Align, Box as GtkBox, Button, Entry, FlowBox, Label, Orientation, Sel
 
 use crate::core::history::TopSite;
 use crate::ui::icons::icon_image;
+use crate::ui::theme::badge_tint_class;
 
 pub struct NewTabConfig {
     pub space_name: String,
@@ -28,14 +29,14 @@ pub fn build_new_tab_view(
     root.set_vexpand(true);
     root.set_overflow(gtk4::Overflow::Hidden);
 
-    let content = GtkBox::new(Orientation::Vertical, 16);
+    let content = GtkBox::new(Orientation::Vertical, 18);
     content.add_css_class("pane-newtab-content");
     content.set_halign(Align::Center);
     content.set_valign(Align::Center);
     content.set_hexpand(true);
     content.set_vexpand(true);
     if !config.compact {
-        content.set_size_request(440, -1);
+        content.set_size_request(460, -1);
     }
 
     let identity = GtkBox::new(Orientation::Horizontal, 10);
@@ -49,7 +50,7 @@ pub fn build_new_tab_view(
     identity.append(&title);
 
     if !config.compact {
-        let space_badge = GtkBox::new(Orientation::Horizontal, 4);
+        let space_badge = GtkBox::new(Orientation::Horizontal, 5);
         space_badge.add_css_class("pane-space-badge");
         space_badge.append(&icon_image(&config.space_icon, 12));
         space_badge.append(&Label::new(Some(&config.space_name)));
@@ -60,6 +61,11 @@ pub fn build_new_tab_view(
     let search = Entry::new();
     search.add_css_class("pane-newtab-search");
     search.set_hexpand(true);
+    search.set_icon_from_icon_name(
+        gtk4::EntryIconPosition::Primary,
+        Some("pane-search-symbolic"),
+    );
+    search.set_icon_activatable(gtk4::EntryIconPosition::Primary, false);
     if config.compact {
         search.set_width_chars(8);
         search.set_max_width_chars(28);
@@ -92,7 +98,7 @@ pub fn build_new_tab_view(
             tile.add_css_class("flat");
             tile.add_css_class("pane-topsite-card");
             tile.set_tooltip_text(Some(&site.url));
-            let tile_content = GtkBox::new(Orientation::Horizontal, 8);
+            let tile_content = GtkBox::new(Orientation::Horizontal, 10);
             let initial = site
                 .host
                 .chars()
@@ -101,6 +107,7 @@ pub fn build_new_tab_view(
                 .to_ascii_uppercase();
             let badge = Label::new(Some(&initial.to_string()));
             badge.add_css_class("pane-topsite-initial");
+            badge.add_css_class(badge_tint_class(&site.host));
             tile_content.append(&badge);
             let labels = GtkBox::new(Orientation::Vertical, 2);
             let title = Label::new(Some(&site.title));

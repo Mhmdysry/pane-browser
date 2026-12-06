@@ -11,6 +11,13 @@ use crate::core::splits::TabSplit;
 use crate::core::tab_model::TabEntry;
 
 pub const SESSION_VERSION: u32 = 2;
+pub const SIDEBAR_MIN_WIDTH: i32 = 180;
+pub const SIDEBAR_MAX_WIDTH: i32 = 380;
+pub const SIDEBAR_DEFAULT_WIDTH: i32 = 240;
+
+pub fn clamp_sidebar_width(width: i32) -> i32 {
+    width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SavedTab {
@@ -40,6 +47,8 @@ pub struct SessionData {
     pub shield_paused_hosts: Vec<String>,
     #[serde(default = "default_true")]
     pub sidebar_visible: bool,
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: i32,
 }
 
 pub struct SessionSnapshot<'a> {
@@ -51,6 +60,7 @@ pub struct SessionSnapshot<'a> {
     pub shield_enabled: bool,
     pub shield_paused_hosts: &'a [String],
     pub sidebar_visible: bool,
+    pub sidebar_width: i32,
 }
 
 fn default_personal_space_id() -> Uuid {
@@ -59,6 +69,10 @@ fn default_personal_space_id() -> Uuid {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_sidebar_width() -> i32 {
+    SIDEBAR_DEFAULT_WIDTH
 }
 
 impl Default for SessionData {
@@ -73,6 +87,7 @@ impl Default for SessionData {
             shield_enabled: true,
             shield_paused_hosts: Vec::new(),
             sidebar_visible: true,
+            sidebar_width: SIDEBAR_DEFAULT_WIDTH,
         }
     }
 }
@@ -119,6 +134,7 @@ impl SessionData {
             shield_enabled: snapshot.shield_enabled,
             shield_paused_hosts,
             sidebar_visible: snapshot.sidebar_visible,
+            sidebar_width: clamp_sidebar_width(snapshot.sidebar_width),
         }
     }
 }
@@ -144,7 +160,9 @@ pub fn load_session(path: &Path) -> SessionData {
     let Ok(bytes) = fs::read(path) else {
         return SessionData::default();
     };
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let mut session: SessionData = serde_json::from_slice(&bytes).unwrap_or_default();
+    session.sidebar_width = clamp_sidebar_width(session.sidebar_width);
+    session
 }
 
 /// Atomically writes `session` via a sibling temp file + rename so crashes never truncate state.
@@ -187,6 +205,7 @@ mod tests {
             shield_enabled: true,
             shield_paused_hosts: &paused_hosts,
             sidebar_visible: false,
+            sidebar_width: 312,
         });
 
         save_session(&path, &saved).expect("save should succeed");
@@ -196,10 +215,47 @@ mod tests {
         assert_eq!(loaded.active_tab_id, Some(tab_id));
         assert_eq!(loaded.shield_paused_hosts, vec!["docs.google.com"]);
         assert!(!loaded.sidebar_visible);
+        assert_eq!(loaded.sidebar_width, 312);
 
         let restored = loaded.to_lazy_tabs();
         assert_eq!(restored.len(), 1);
         assert!(!restored[0].is_built, "restored tabs must stay lazy");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sidebar_width_is_clamped_on_snapshot_and_load() {
+        let dir = std::env::temp_dir().join(format!("pane-width-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.json");
+
+        let active_tab_by_space = HashMap::new();
+        let too_narrow = SessionData::from_runtime_snapshot(SessionSnapshot {
+            tabs: &[],
+            active_tab_id: None,
+            active_space_id: PERSONAL_SPACE_ID,
+            active_tab_by_space: &active_tab_by_space,
+            splits: &[],
+            shield_enabled: true,
+            shield_paused_hosts: &[],
+            sidebar_visible: true,
+            sidebar_width: 40,
+        });
+        assert_eq!(too_narrow.sidebar_width, SIDEBAR_MIN_WIDTH);
+
+        fs::write(
+            &path,
+            r#"{
+                "version": 2,
+                "active_tab_id": null,
+                "tabs": [],
+                "sidebar_width": 920
+            }"#,
+        )
+        .unwrap();
+        let loaded = load_session(&path);
+        assert_eq!(loaded.sidebar_width, SIDEBAR_MAX_WIDTH);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -214,6 +270,7 @@ mod tests {
         let loaded = load_session(&path);
         assert!(loaded.tabs.is_empty());
         assert!(loaded.shield_enabled);
+        assert_eq!(loaded.sidebar_width, SIDEBAR_DEFAULT_WIDTH);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -239,6 +296,7 @@ mod tests {
         assert_eq!(session.active_space_id, PERSONAL_SPACE_ID);
         assert!(session.active_tab_by_space.is_empty());
         assert!(session.splits.is_empty());
+        assert_eq!(session.sidebar_width, SIDEBAR_DEFAULT_WIDTH);
         assert_eq!(session.tabs[0].space_id, PERSONAL_SPACE_ID);
         assert_eq!(session.tabs[0].pin_id, None);
         assert_eq!(session.to_lazy_tabs()[0].space_id, PERSONAL_SPACE_ID);

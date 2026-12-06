@@ -1,14 +1,15 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{hash_map::Entry as HashEntry, HashMap, HashSet};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry,
-    EventControllerKey, HeaderBar, Label, MenuButton, Orientation, Popover, ProgressBar,
-    PropagationPhase,
+    EntryIconPosition, EventControllerKey, HeaderBar, Label, MenuButton, Orientation, Paned,
+    Popover, ProgressBar, PropagationPhase,
 };
 use uuid::Uuid;
 use webkit6::prelude::*;
@@ -20,8 +21,8 @@ use crate::core::address::{
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::pins::PinStore;
 use crate::core::session::{
-    data_dir, load_session, save_session, session_path, SessionData, SessionSnapshot,
-    SESSION_VERSION,
+    clamp_sidebar_width, data_dir, load_session, save_session, session_path, SessionData,
+    SessionSnapshot, SESSION_VERSION, SIDEBAR_MIN_WIDTH,
 };
 use crate::core::settings::{load_settings, save_settings, settings_path, SearchEngine, Settings};
 use crate::core::spaces::{Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
@@ -55,6 +56,7 @@ struct WindowInner {
     autocomplete_suggestions: Vec<Suggestion>,
     autocomplete_selected: Option<usize>,
     sidebar_visible: bool,
+    sidebar_width: i32,
 }
 
 #[derive(Clone)]
@@ -63,8 +65,10 @@ struct BrowserController {
     inner: Rc<RefCell<WindowInner>>,
     shield: ShieldManager,
     window: ApplicationWindow,
+    root_paned: Paned,
     sidebar: GtkBox,
     sidebar_view: Rc<RefCell<Option<SidebarView>>>,
+    sidebar_save_timer: Rc<RefCell<Option<glib::SourceId>>>,
     stage: SplitStage,
     address_entry: Entry,
     back_btn: Button,
@@ -82,6 +86,7 @@ struct BrowserController {
     downloads: DownloadManager,
     space_theme: SpaceThemeProvider,
     settings_shield_btn: Button,
+    split_btn: MenuButton,
     split_new_btn: Button,
     split_axis_btn: Button,
     split_unsplit_btn: Button,
@@ -94,6 +99,7 @@ pub fn build_and_present(app: &Application) {
     let space_theme = SpaceThemeProvider::new();
 
     let restored_session = load_session(&session_path());
+    let restored_sidebar_width = clamp_sidebar_width(restored_session.sidebar_width);
     let settings = load_settings(&settings_path());
     let history_path = data_dir().join("history.json");
     let history = HistoryStore::load(&history_path);
@@ -154,18 +160,24 @@ pub fn build_and_present(app: &Application) {
         .build();
     window.set_icon_name(Some("app.pane.Browser"));
 
-    let root = GtkBox::new(Orientation::Horizontal, 0);
-    root.add_css_class("pane-window");
+    let root_paned = Paned::new(Orientation::Horizontal);
+    root_paned.add_css_class("pane-window");
+    root_paned.add_css_class("pane-root-paned");
+    if !restored_session.sidebar_visible {
+        root_paned.add_css_class("sidebar-hidden");
+    }
 
     // --- Left vertical sidebar ---
     let sidebar = GtkBox::new(Orientation::Vertical, 0);
-    sidebar.set_width_request(240);
+    sidebar.set_width_request(SIDEBAR_MIN_WIDTH);
+    sidebar.set_overflow(gtk4::Overflow::Hidden);
     sidebar.set_visible(restored_session.sidebar_visible);
 
     // --- Right main stage ---
     let main_col = GtkBox::new(Orientation::Vertical, 0);
     main_col.set_hexpand(true);
     main_col.set_vexpand(true);
+    main_col.set_overflow(gtk4::Overflow::Hidden);
 
     let header_bar = HeaderBar::new();
     header_bar.set_show_title_buttons(true);
@@ -179,11 +191,25 @@ pub fn build_and_present(app: &Application) {
 
     let reload_btn = icon_button("pane-reload-symbolic", "Reload (Ctrl+R)");
 
+    let nav_group = GtkBox::new(Orientation::Horizontal, 1);
+    nav_group.add_css_class("pane-nav-group");
+    nav_group.append(&back_btn);
+    nav_group.append(&forward_btn);
+    nav_group.append(&reload_btn);
+
+    let toolbar_sep = GtkBox::new(Orientation::Vertical, 0);
+    toolbar_sep.add_css_class("pane-toolbar-sep");
+    toolbar_sep.set_valign(Align::Center);
+
     let address_entry = Entry::new();
     address_entry.add_css_class("pane-address");
     address_entry.set_hexpand(true);
     address_entry.set_placeholder_text(Some("Search or enter website"));
-    address_entry.set_max_width_chars(72);
+    address_entry.set_max_width_chars(68);
+    address_entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("pane-search-symbolic"));
+    address_entry.set_icon_activatable(EntryIconPosition::Primary, false);
+    address_entry
+        .set_icon_tooltip_text(EntryIconPosition::Primary, Some("Search or enter website"));
 
     let site_shield_btn = icon_button(
         "pane-shield-on-symbolic",
@@ -194,10 +220,10 @@ pub fn build_and_present(app: &Application) {
 
     let settings_content = GtkBox::new(Orientation::Vertical, 6);
     settings_content.add_css_class("pane-settings-popover");
-    settings_content.set_margin_top(10);
-    settings_content.set_margin_bottom(10);
-    settings_content.set_margin_start(10);
-    settings_content.set_margin_end(10);
+    settings_content.set_margin_top(12);
+    settings_content.set_margin_bottom(12);
+    settings_content.set_margin_start(12);
+    settings_content.set_margin_end(12);
     settings_content.set_size_request(264, -1);
 
     let engine_label = Label::new(Some("Search Engine"));
@@ -282,9 +308,8 @@ pub fn build_and_present(app: &Application) {
     let downloads = DownloadManager::new(&network_session);
 
     header_bar.pack_start(&toggle_sidebar_btn);
-    header_bar.pack_start(&back_btn);
-    header_bar.pack_start(&forward_btn);
-    header_bar.pack_start(&reload_btn);
+    header_bar.pack_start(&toolbar_sep);
+    header_bar.pack_start(&nav_group);
     header_bar.set_title_widget(Some(&address_entry));
     header_bar.pack_end(&site_shield_btn);
     header_bar.pack_end(&downloads.button());
@@ -312,9 +337,14 @@ pub fn build_and_present(app: &Application) {
     autocomplete_popover.set_child(Some(&autocomplete_box));
     autocomplete_popover.set_parent(&address_entry);
 
-    root.append(&sidebar);
-    root.append(&main_col);
-    window.set_child(Some(&root));
+    root_paned.set_start_child(Some(&sidebar));
+    root_paned.set_end_child(Some(&main_col));
+    root_paned.set_resize_start_child(false);
+    root_paned.set_shrink_start_child(false);
+    root_paned.set_resize_end_child(true);
+    root_paned.set_shrink_end_child(false);
+    root_paned.set_position(restored_sidebar_width);
+    window.set_child(Some(&root_paned));
     window.set_titlebar(Some(&header_bar));
 
     let controller = Rc::new_cyclic(|weak| BrowserController {
@@ -335,11 +365,14 @@ pub fn build_and_present(app: &Application) {
             autocomplete_suggestions: Vec::new(),
             autocomplete_selected: None,
             sidebar_visible: restored_session.sidebar_visible,
+            sidebar_width: restored_sidebar_width,
         })),
         shield,
         window: window.clone(),
+        root_paned: root_paned.clone(),
         sidebar,
         sidebar_view: Rc::new(RefCell::new(None)),
+        sidebar_save_timer: Rc::new(RefCell::new(None)),
         stage,
         address_entry,
         back_btn,
@@ -357,6 +390,7 @@ pub fn build_and_present(app: &Application) {
         downloads,
         space_theme,
         settings_shield_btn: settings_shield_btn.clone(),
+        split_btn,
         split_new_btn,
         split_axis_btn,
         split_unsplit_btn,
@@ -376,6 +410,44 @@ pub fn build_and_present(app: &Application) {
     controller.wire_controls(&toggle_sidebar_btn, &inspector_btn, &settings_controls);
     controller.wire_shortcuts();
 
+    let initializing_sidebar_pos = Rc::new(Cell::new(true));
+    {
+        let ctrl = controller.clone();
+        let initializing = initializing_sidebar_pos.clone();
+        root_paned.connect_position_notify(move |paned| {
+            let sidebar_visible = ctrl.inner.borrow().sidebar_visible;
+            if !sidebar_visible || initializing.get() {
+                return;
+            }
+            let pos = paned.position();
+            let clamped = clamp_sidebar_width(pos);
+            if pos != clamped {
+                paned.set_position(clamped);
+                return;
+            }
+            let changed = {
+                let mut inner = ctrl.inner.borrow_mut();
+                if inner.sidebar_width != clamped {
+                    inner.sidebar_width = clamped;
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                ctrl.schedule_persist_session();
+            }
+        });
+    }
+    {
+        let paned = root_paned.clone();
+        let initializing = initializing_sidebar_pos.clone();
+        glib::idle_add_local_once(move || {
+            paned.set_position(restored_sidebar_width);
+            initializing.set(false);
+        });
+    }
+
     // Activate only the saved active tab — every other restored tab stays lazy until clicked.
     let active_id = controller.inner.borrow().tabs.active_id();
     if let Some(active_id) = active_id {
@@ -388,6 +460,9 @@ pub fn build_and_present(app: &Application) {
     {
         let ctrl = controller.clone();
         window.connect_close_request(move |_| {
+            if let Some(source_id) = ctrl.sidebar_save_timer.borrow_mut().take() {
+                source_id.remove();
+            }
             ctrl.persist_session();
             glib::Propagation::Proceed
         });
@@ -1205,12 +1280,21 @@ impl BrowserController {
     }
 
     fn toggle_sidebar(&self) {
-        let visible = {
+        let (visible, width) = {
             let mut inner = self.inner.borrow_mut();
             inner.sidebar_visible = !inner.sidebar_visible;
-            inner.sidebar_visible
+            (
+                inner.sidebar_visible,
+                clamp_sidebar_width(inner.sidebar_width),
+            )
         };
         self.sidebar.set_visible(visible);
+        if visible {
+            self.root_paned.remove_css_class("sidebar-hidden");
+            self.root_paned.set_position(width);
+        } else {
+            self.root_paned.add_css_class("sidebar-hidden");
+        }
         self.stage.set_sidebar_visible(visible);
         self.persist_session();
     }
@@ -2410,6 +2494,11 @@ impl BrowserController {
             .set_sensitive(has_active && !active_split.is_some_and(|(_, full)| full));
         self.split_axis_btn.set_sensitive(active_split.is_some());
         self.split_unsplit_btn.set_sensitive(active_split.is_some());
+        if active_split.is_some() {
+            self.split_btn.add_css_class("pane-nav-active");
+        } else {
+            self.split_btn.remove_css_class("pane-nav-active");
+        }
         if let Some((axis, _)) = active_split {
             set_left_button_text(
                 &self.split_axis_btn,
@@ -2432,6 +2521,35 @@ impl BrowserController {
 
             if !self.address_entry.has_focus() && self.address_entry.text().as_str() != tab.url {
                 self.address_entry.set_text(&tab.url);
+            }
+            if tab.url.starts_with("https://") {
+                self.address_entry.set_icon_from_icon_name(
+                    EntryIconPosition::Primary,
+                    Some("pane-lock-symbolic"),
+                );
+                self.address_entry.set_icon_tooltip_text(
+                    EntryIconPosition::Primary,
+                    Some("Secure connection (HTTPS)"),
+                );
+                self.address_entry.add_css_class("is-secure");
+            } else if !tab.url.is_empty() {
+                self.address_entry.set_icon_from_icon_name(
+                    EntryIconPosition::Primary,
+                    Some("pane-globe-symbolic"),
+                );
+                self.address_entry
+                    .set_icon_tooltip_text(EntryIconPosition::Primary, Some("Standard connection"));
+                self.address_entry.remove_css_class("is-secure");
+            } else {
+                self.address_entry.set_icon_from_icon_name(
+                    EntryIconPosition::Primary,
+                    Some("pane-search-symbolic"),
+                );
+                self.address_entry.set_icon_tooltip_text(
+                    EntryIconPosition::Primary,
+                    Some("Search or enter website"),
+                );
+                self.address_entry.remove_css_class("is-secure");
             }
             let zoom = normalized_host(&tab.url)
                 .map(|host| self.inner.borrow().settings.zoom_for_host(&host))
@@ -2517,6 +2635,20 @@ impl BrowserController {
         }
     }
 
+    fn schedule_persist_session(&self) {
+        if let Some(source_id) = self.sidebar_save_timer.borrow_mut().take() {
+            source_id.remove();
+        }
+        let weak = self.self_weak.clone();
+        let source_id = glib::timeout_add_local_once(Duration::from_millis(300), move || {
+            if let Some(ctrl) = weak.upgrade() {
+                *ctrl.sidebar_save_timer.borrow_mut() = None;
+                ctrl.persist_session();
+            }
+        });
+        *self.sidebar_save_timer.borrow_mut() = Some(source_id);
+    }
+
     fn persist_session(&self) {
         let data = {
             let inner = self.inner.borrow();
@@ -2530,6 +2662,7 @@ impl BrowserController {
                 shield_enabled: self.shield.is_enabled(),
                 shield_paused_hosts: &paused_hosts,
                 sidebar_visible: inner.sidebar_visible,
+                sidebar_width: inner.sidebar_width,
             })
         };
         if let Err(err) = save_session(&session_path(), &data) {
