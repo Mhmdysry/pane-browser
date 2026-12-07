@@ -264,14 +264,25 @@ pub fn is_dusk_active_for_host(dusk_enabled: bool, excluded_hosts: &[String], ur
     if !dusk_enabled {
         return false;
     }
-    let Some(host) = normalized_host(url) else {
+    let Some(host) = normalized_host(url).map(|h| h.trim_end_matches('.').to_string()) else {
         return false;
     };
     let excluded: HashSet<String> = excluded_hosts
         .iter()
-        .filter_map(|item| normalized_host(item))
+        .filter_map(|item| normalize_excluded_host(item))
         .collect();
     !excluded.contains(&host)
+}
+
+fn normalize_excluded_host(raw: &str) -> Option<String> {
+    if let Some(host) = normalized_host(raw) {
+        let trimmed = host.trim_end_matches('.');
+        return (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    let host = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    (!host.is_empty() && !host.contains('/') && !host.chars().any(char::is_whitespace))
+        .then(|| host.to_string())
 }
 
 #[cfg(test)]
