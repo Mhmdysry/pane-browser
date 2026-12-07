@@ -113,10 +113,12 @@ impl WebsiteBlocker {
         true
     }
 
+    #[cfg(test)]
     pub fn set_allowed(&mut self, domain: &str, allowed: bool) -> bool {
         update_domain_list(&mut self.allowed_domains, domain, allowed)
     }
 
+    #[cfg(test)]
     pub fn set_paused(&mut self, domain: &str, paused: bool) -> bool {
         update_domain_list(&mut self.paused_domains, domain, paused)
     }
@@ -193,6 +195,7 @@ fn matches_domain(host: &str, domains: &[String]) -> bool {
     })
 }
 
+#[cfg(test)]
 fn update_domain_list(list: &mut Vec<String>, input: &str, present: bool) -> bool {
     let Some(domain) = normalize_domain(input) else {
         return false;
@@ -390,6 +393,7 @@ fn domain_rules<'a>(domains: impl IntoIterator<Item = &'a str>, action: &str) ->
         .collect()
 }
 
+#[cfg(test)]
 pub fn merge_content_blocker_json(
     built_in_json: &str,
     pane_rules_json: &str,

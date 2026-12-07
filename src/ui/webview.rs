@@ -19,6 +19,8 @@ use crate::core::session::{cache_dir, data_dir};
 use crate::core::settings::PrivacySettings;
 use crate::ui::shield::ShieldManager;
 
+pub type CheckBlockedSiteFn = Rc<dyn Fn(&str) -> Option<BlockReason>>;
+
 /// Callbacks bridging WebKitGTK page events back to the browser window controller.
 pub struct WebViewCallbacks {
     pub on_title_changed: Rc<dyn Fn(Uuid, String)>,
@@ -29,7 +31,7 @@ pub struct WebViewCallbacks {
     pub on_popup_blocked: Rc<dyn Fn(String)>,
     pub on_http_warning: Rc<dyn Fn(String)>,
     pub on_blocked_site: Rc<dyn Fn(String, BlockReason)>,
-    pub check_blocked_site: Rc<dyn Fn(&str) -> Option<BlockReason>>,
+    pub check_blocked_site: CheckBlockedSiteFn,
     pub is_https_bypassed: Rc<dyn Fn(&str) -> bool>,
     pub is_strip_tracking: Rc<dyn Fn() -> bool>,
     pub is_https_only: Rc<dyn Fn() -> bool>,

@@ -35,7 +35,7 @@ pub fn strip_tracking_params(input: &str) -> String {
 
     let retained = url
         .query_pairs()
-        .filter(|(key, _)| !is_tracking_key(&key))
+        .filter(|(key, _)| !is_tracking_key(key))
         .map(|(key, value)| (key.into_owned(), value.into_owned()))
         .collect::<Vec<_>>();
     if retained.len() == url.query_pairs().count() {
@@ -55,6 +55,7 @@ fn is_tracking_key(key: &str) -> bool {
     key.starts_with("utm_") || TRACKING_KEYS.contains(&key.as_str())
 }
 
+#[cfg(test)]
 pub fn upgrade_to_https(input: &str) -> Option<String> {
     let mut url = Url::parse(input).ok()?;
     if url.scheme() != "http" || url.host_str().is_none() {
@@ -80,6 +81,7 @@ impl HttpsBypassAllowlist {
         normalize_host(host).is_some_and(|host| self.hosts.contains(&host))
     }
 
+    #[cfg(test)]
     pub fn remove(&mut self, host: &str) -> bool {
         normalize_host(host).is_some_and(|host| self.hosts.remove(&host))
     }

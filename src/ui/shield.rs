@@ -39,10 +39,6 @@ struct ShieldInner {
 }
 
 impl ShieldManager {
-    pub fn new(enabled: bool, paused_hosts: Vec<String>) -> Self {
-        Self::new_with_additional_rules(enabled, paused_hosts, "[]".to_string())
-    }
-
     pub fn new_with_additional_rules(
         enabled: bool,
         paused_hosts: Vec<String>,
