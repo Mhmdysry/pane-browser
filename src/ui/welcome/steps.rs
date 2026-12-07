@@ -716,15 +716,11 @@ fn default_browser_step(
     let not_now = Button::with_label("Not now");
     not_now.add_css_class("flat");
     not_now.add_css_class("pane-outlined-action");
-    not_now.connect_clicked({
-        let default_choice = default_choice;
-        let on_advance = on_advance;
-        move |_| {
-            if default_choice.get() == DefaultBrowserChoice::Unset {
-                default_choice.set(DefaultBrowserChoice::Skipped);
-            }
-            on_advance();
+    not_now.connect_clicked(move |_| {
+        if default_choice.get() == DefaultBrowserChoice::Unset {
+            default_choice.set(DefaultBrowserChoice::Skipped);
         }
+        on_advance();
     });
     actions.append(&set_default);
     actions.append(&not_now);
