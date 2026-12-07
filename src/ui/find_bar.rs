@@ -4,6 +4,7 @@ use std::rc::Rc;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Entry, Label, Orientation, Revealer, RevealerTransitionType};
+use webkit6::prelude::WebViewExt;
 use webkit6::{FindController, FindOptions, WebView};
 
 use crate::ui::icons::icon_button;
