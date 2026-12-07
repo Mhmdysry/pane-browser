@@ -341,6 +341,8 @@ pub fn resolve_palette(
     if let Some(space_rgb) = space_accent.rgb() {
         apply_accent(&mut palette, space_rgb);
         palette.space_swatch = space_accent.swatch_css();
+        palette.space_wash = space_accent.wash_rgba(palette.is_dark);
+        palette.accent_ring = space_accent.ring_rgba();
     }
     palette
 }

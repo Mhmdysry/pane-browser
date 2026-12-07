@@ -406,10 +406,15 @@ mod tests {
 
     #[test]
     fn settings_export_import_round_trip() {
-        let mut original = Settings::default();
-        original.search_engine = SearchEngine::Ecosia;
-        original.onboarding_completed_version = CURRENT_ONBOARDING_VERSION;
-        original.new_tab.wallpaper_dim = 0.6;
+        let original = Settings {
+            search_engine: SearchEngine::Ecosia,
+            onboarding_completed_version: CURRENT_ONBOARDING_VERSION,
+            new_tab: NewTabSettings {
+                wallpaper_dim: 0.6,
+                ..NewTabSettings::default()
+            },
+            ..Settings::default()
+        };
         let restored =
             Settings::import_settings_json(&original.export_settings_json().unwrap()).unwrap();
         assert_eq!(restored, original);
