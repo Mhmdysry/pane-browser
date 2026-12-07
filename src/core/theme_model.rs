@@ -202,7 +202,6 @@ pub const ACCENT_PRESETS: &[AccentPreset] = &[
         (89, 165, 151),
         false
     ),
-    preset!("mulberry", "Mulberry", "Muted berry", (151, 79, 117), false),
 ];
 
 pub fn accent_by_id(id: &str) -> &'static AccentPreset {
@@ -341,6 +340,7 @@ pub fn resolve_palette(
     apply_accent(&mut palette, accent_rgb);
     if let Some(space_rgb) = space_accent.rgb() {
         apply_accent(&mut palette, space_rgb);
+        palette.space_swatch = space_accent.swatch_css();
     }
     palette
 }
@@ -502,12 +502,12 @@ mod tests {
             ..ThemeSettings::default()
         };
         let inherited = resolve_palette(&theme, SpaceAccent::None, false);
-        let overridden = resolve_palette(&theme, SpaceAccent::Blue, false);
+        let overridden = resolve_palette(&theme, SpaceAccent::Green, false);
         assert_eq!(overridden.is_dark, inherited.is_dark);
         assert_eq!(overridden.window_bg, "#000000");
         assert_eq!(overridden.sidebar_bg, inherited.sidebar_bg);
         assert_eq!(overridden.card_bg, inherited.card_bg);
-        assert_eq!(overridden.accent, "#4285f5");
+        assert_eq!(overridden.accent, "#33a873");
         assert_ne!(overridden.space_wash, inherited.space_wash);
     }
 }
