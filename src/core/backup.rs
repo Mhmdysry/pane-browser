@@ -201,8 +201,11 @@ fn read_archive(bytes: &[u8]) -> Result<BackupPayload, BackupError> {
     })
 }
 
-fn read_entry(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, BackupError> {
-    let mut file = archive
+fn read_entry(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    name: &'static str,
+) -> Result<Vec<u8>, BackupError> {
+    let file = archive
         .by_name(name)
         .map_err(|_| BackupError::MissingFile(name))?;
     if file.size() > MAX_ENTRY_SIZE {

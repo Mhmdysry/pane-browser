@@ -535,7 +535,7 @@ fn build_window(app: &Application, incognito: bool) {
         sidebar_view: Rc::new(RefCell::new(None)),
         sidebar_save_timer: Rc::new(RefCell::new(None)),
         stage,
-        address_entry,
+        address_entry: address_entry.clone(),
         back_btn,
         forward_btn,
         reload_btn,
@@ -561,7 +561,7 @@ fn build_window(app: &Application, incognito: bool) {
         ),
         popup_revealer,
         popup_label,
-        popup_allow_btn,
+        popup_allow_btn: popup_allow_btn.clone(),
         progress_bar,
         history_path,
         search_engine_dropdown,
@@ -609,8 +609,9 @@ fn build_window(app: &Application, incognito: bool) {
     }
     {
         let ctrl = controller.clone();
+        let popover = settings_popover.clone();
         run_welcome_btn.connect_clicked(move |_| {
-            settings_popover.popdown();
+            popover.popdown();
             ctrl.open_welcome_setup();
         });
     }
@@ -1951,7 +1952,7 @@ impl BrowserController {
             if options.cookies_and_site_data {
                 manager.clear(
                     WebsiteDataTypes::ALL,
-                    gtk4::glib::TimeSpan::ZERO,
+                    gtk4::glib::TimeSpan::from_seconds(0),
                     None::<&gtk4::gio::Cancellable>,
                     |result| {
                         if let Err(error) = result {
@@ -1962,7 +1963,7 @@ impl BrowserController {
             } else if options.cache {
                 manager.clear(
                     WebsiteDataTypes::DISK_CACHE | WebsiteDataTypes::MEMORY_CACHE,
-                    gtk4::glib::TimeSpan::ZERO,
+                    gtk4::glib::TimeSpan::from_seconds(0),
                     None::<&gtk4::gio::Cancellable>,
                     |result| {
                         if let Err(error) = result {
@@ -2010,15 +2011,38 @@ impl BrowserController {
                         })
                         .collect::<Vec<_>>();
                     if !matches.is_empty() {
-                        let site_info = site_info.clone();
+                        let outcome: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>> =
+                            std::sync::Arc::new(std::sync::Mutex::new(None));
+                        let outcome_done = outcome.clone();
+                        let site_info_done = site_info.clone();
                         let host_done = target_host.clone();
+                        let mut ticks = 0u16;
+                        glib::timeout_add_local(std::time::Duration::from_millis(20), move || {
+                            ticks = ticks.saturating_add(1);
+                            if let Some(result) =
+                                outcome_done.lock().ok().and_then(|mut guard| guard.take())
+                            {
+                                match result {
+                                    Ok(()) => site_info_done.set_cleared(&host_done),
+                                    Err(error) => {
+                                        eprintln!("pane: failed to clear site data: {error}")
+                                    }
+                                }
+                                return glib::ControlFlow::Break;
+                            }
+                            if ticks >= 500 {
+                                return glib::ControlFlow::Break;
+                            }
+                            glib::ControlFlow::Continue
+                        });
                         manager_for_remove.remove(
                             WebsiteDataTypes::ALL,
                             &matches,
                             None::<&gtk4::gio::Cancellable>,
-                            move |result| match result {
-                                Ok(()) => site_info.set_cleared(&host_done),
-                                Err(error) => eprintln!("pane: failed to clear site data: {error}"),
+                            move |result| {
+                                if let Ok(mut guard) = outcome.lock() {
+                                    *guard = Some(result.map_err(|error| error.to_string()));
+                                }
                             },
                         );
                     } else {
@@ -3261,13 +3285,13 @@ impl BrowserController {
             }
         });
         let weak = self.self_weak.clone();
-        let on_backup_export = Rc::new(move |passphrase, path| {
+        let on_backup_export = Rc::new(move |passphrase: String, path: std::path::PathBuf| {
             weak.upgrade()
                 .ok_or_else(|| "Browser window is no longer available.".to_string())?
                 .export_backup(&passphrase, &path)
         });
         let weak = self.self_weak.clone();
-        let on_backup_import = Rc::new(move |passphrase, path| {
+        let on_backup_import = Rc::new(move |passphrase: String, path: std::path::PathBuf| {
             weak.upgrade()
                 .ok_or_else(|| "Browser window is no longer available.".to_string())?
                 .import_backup(&passphrase, &path)

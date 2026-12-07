@@ -220,7 +220,8 @@ fn welcome_step(draft: &Draft, changed: Change, on_backup_import: BackupImport) 
             let parent = button
                 .root()
                 .and_then(|root| root.downcast::<gtk4::Window>().ok());
-            dialog.open(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
+            let dialog_parent = parent.clone();
+            dialog.open(dialog_parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
                 let draft = draft.clone();
                 let changed = changed.clone();
                 let callback = callback.clone();

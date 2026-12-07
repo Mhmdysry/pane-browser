@@ -481,7 +481,8 @@ fn append_backup(
             let parent = button
                 .root()
                 .and_then(|root| root.downcast::<gtk4::Window>().ok());
-            dialog.save(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
+            let dialog_parent = parent.clone();
+            dialog.save(dialog_parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
                 let callback = callback.clone();
                 let status = status.clone();
                 move |result| {
@@ -514,7 +515,8 @@ fn append_backup(
             let parent = button
                 .root()
                 .and_then(|root| root.downcast::<gtk4::Window>().ok());
-            dialog.open(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
+            let dialog_parent = parent.clone();
+            dialog.open(dialog_parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
                 let callback = callback.clone();
                 let status = status.clone();
                 move |result| {
