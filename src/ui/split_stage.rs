@@ -16,6 +16,7 @@ use crate::ui::icons::icon_button;
 pub enum PaneContent {
     WebView(WebKitWebView),
     NewTab(GtkBox),
+    Internal(GtkBox),
 }
 
 pub struct SplitPaneSlot {
@@ -139,6 +140,24 @@ impl SplitStage {
             .retain(|(mounted_id, _, _)| *mounted_id != tab_id);
     }
 
+    pub fn remove_internal(&self, tab_id: Uuid, page: &GtkBox) {
+        let mounted = self
+            .inner
+            .borrow()
+            .mounted
+            .iter()
+            .any(|(mounted_id, _, _)| *mounted_id == tab_id);
+        if mounted {
+            self.unmount_all();
+        }
+        detach_from_parent(page);
+        let mut inner = self.inner.borrow_mut();
+        inner.cards_by_tab.remove(&tab_id);
+        inner
+            .mounted
+            .retain(|(mounted_id, _, _)| *mounted_id != tab_id);
+    }
+
     pub fn show_single(&self, tab_id: Uuid, content: PaneContent) {
         self.unmount_all();
         let stage_box = {
@@ -157,6 +176,11 @@ impl SplitStage {
                 Some(webview)
             }
             PaneContent::NewTab(page) => {
+                detach_from_parent(&page);
+                card.append(&page);
+                None
+            }
+            PaneContent::Internal(page) => {
                 detach_from_parent(&page);
                 card.append(&page);
                 None
@@ -226,6 +250,11 @@ impl SplitStage {
                     Some(webview)
                 }
                 PaneContent::NewTab(page) => {
+                    detach_from_parent(&page);
+                    overlay.set_child(Some(&page));
+                    None
+                }
+                PaneContent::Internal(page) => {
                     detach_from_parent(&page);
                     overlay.set_child(Some(&page));
                     None

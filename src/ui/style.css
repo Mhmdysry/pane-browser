@@ -1,4 +1,5 @@
 .pane-window {
+    background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
 }
 
@@ -7,7 +8,17 @@
     padding: 2px 8px;
     box-shadow: none;
     border-bottom: none;
+    background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+}
+
+.pane-headerbar.compact {
+    min-height: 32px;
+    padding: 0 4px;
+}
+
+.pane-toolbar {
+    padding: 0 4px;
 }
 
 .pane-toolbar-sep {
@@ -51,7 +62,7 @@
 }
 
 .pane-sidebar {
-    background-color: alpha(@window_fg_color, 0.025);
+    background-color: @pane_sidebar_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     border-right: none;
     padding: 6px 8px 8px;
@@ -453,6 +464,7 @@ entry.pane-find-entry image.left {
 
 .pane-stage {
     padding: 4px 8px 8px 4px;
+    background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
 }
 
@@ -464,12 +476,181 @@ entry.pane-find-entry image.left {
     min-width: 120px;
     min-height: 100px;
     border-radius: 11px;
-    border: 1px solid alpha(@window_fg_color, 0.14);
-    background-color: shade(@window_bg_color, 0.88);
+    border: 1px solid @pane_card_border;
+    background-color: @pane_card_bg;
 }
 
 .pane-card.focused {
     border: 2px solid @pane_space_ring;
+}
+
+.pane-internal-page,
+.pane-settings-page,
+.pane-welcome-page {
+    color: @window_fg_color;
+    background-color: @pane_card_bg;
+    background-image: none;
+}
+
+.pane-internal-title,
+.pane-settings-title,
+.pane-welcome-title {
+    font-size: 24px;
+    font-weight: 650;
+}
+
+.pane-internal-caption,
+.pane-settings-caption,
+.pane-welcome-caption {
+    font-size: 12px;
+    opacity: 0.72;
+}
+
+.pane-settings-rail {
+    min-width: 200px;
+    padding: 16px 12px;
+    background-color: @pane_sidebar_bg;
+    border-right: 1px solid @pane_card_border;
+}
+
+.pane-settings-content,
+.pane-welcome-content {
+    padding: 24px;
+}
+
+.pane-settings-section,
+.pane-welcome-section,
+.pane-theme-preview-card {
+    padding: 16px;
+    border-radius: 12px;
+    border: 1px solid @pane_card_border;
+    background-color: @pane_card_bg;
+}
+
+.pane-settings-action,
+.pane-welcome-action,
+.pane-theme-choice,
+.pane-accent-choice {
+    background-image: none;
+    box-shadow: none;
+}
+
+button.pane-settings-action,
+button.pane-welcome-action,
+button.pane-theme-choice,
+button.pane-accent-choice {
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    border-radius: 8px;
+    padding: 8px 12px;
+}
+
+button.pane-settings-action:hover,
+button.pane-welcome-action:hover,
+button.pane-theme-choice:hover,
+button.pane-accent-choice:hover {
+    border-color: @pane_accent;
+}
+
+button.pane-settings-action:focus,
+button.pane-welcome-action:focus,
+button.pane-theme-choice:focus,
+button.pane-accent-choice:focus {
+    border-color: @pane_space_ring;
+}
+
+.pane-settings-content entry,
+.pane-welcome-content entry {
+    background-image: none;
+    background-color: alpha(@window_fg_color, 0.06);
+    border: 1px solid @pane_card_border;
+    border-radius: 8px;
+    box-shadow: none;
+    padding: 8px;
+}
+
+button.pane-theme-choice.selected,
+button.pane-accent-choice.selected {
+    background-color: @pane_accent_soft;
+    border-color: @pane_accent;
+}
+
+.pane-theme-preview-window {
+    min-height: 100px;
+    border-radius: 8px;
+    border: 1px solid @pane_card_border;
+    background-color: @pane_window_bg;
+}
+
+.pane-theme-preview-sidebar {
+    min-width: 36px;
+    background-color: @pane_sidebar_bg;
+}
+
+.pane-theme-preview-stage {
+    padding: 12px;
+    background-color: @pane_window_bg;
+}
+
+.pane-theme-preview-card {
+    min-height: 44px;
+    border-color: @pane_card_border;
+}
+
+.pane-welcome-dots {
+    padding: 8px;
+}
+
+.pane-welcome-dot {
+    min-width: 8px;
+    min-height: 8px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.2);
+}
+
+.pane-welcome-dot.active {
+    background-color: @pane_accent;
+}
+
+.pane-welcome-banner {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background-color: @pane_accent_soft;
+}
+
+.pane-newtab-wallpaper {
+    background-color: @pane_window_bg;
+}
+
+.pane-newtab-wallpaper-scrim {
+    background-color: #000000;
+    background-image: none;
+}
+
+.pane-custom-tile {
+    min-width: 88px;
+    min-height: 72px;
+    padding: 12px;
+    border-radius: 10px;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    background-image: none;
+    box-shadow: none;
+}
+
+button.pane-accent-choice {
+    border-radius: 999px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 2px;
+    background-color: transparent;
+    background-image: none;
+    border: 2px solid alpha(@window_fg_color, 0.20);
+    box-shadow: none;
+}
+
+button.pane-accent-choice.selected {
+    border-color: @window_fg_color;
 }
 
 button.pane-fav-tile {

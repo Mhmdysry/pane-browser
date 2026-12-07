@@ -1,14 +1,17 @@
 use gtk4::{gdk, CssProvider};
 
 use crate::core::spaces::SpaceAccent;
+use crate::core::theme_model::{resolve_palette, ThemeSettings};
 
 #[derive(Clone)]
 pub struct SpaceThemeProvider {
     provider: CssProvider,
+    system_is_dark: bool,
 }
 
 impl SpaceThemeProvider {
     pub fn new() -> Self {
+        let system_is_dark = is_dark_theme();
         let provider = CssProvider::new();
         if let Some(display) = gdk::Display::default() {
             gtk4::style_context_add_provider_for_display(
@@ -17,15 +20,29 @@ impl SpaceThemeProvider {
                 gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
             );
         }
-        Self { provider }
+        Self {
+            provider,
+            system_is_dark,
+        }
     }
 
-    pub fn apply(&self, accent: SpaceAccent, dark: bool) {
+    pub fn apply(&self, theme: &ThemeSettings, accent: SpaceAccent) {
+        let palette = resolve_palette(theme, accent, self.system_is_dark);
+        if let Some(settings) = gtk4::Settings::default() {
+            settings.set_gtk_application_prefer_dark_theme(palette.is_dark);
+        }
         let css = format!(
-            "@define-color pane_space_wash {};\n@define-color pane_space_ring {};\n@define-color pane_space_swatch {};\n{}",
-            accent.wash_rgba(dark),
-            accent.ring_rgba(),
-            accent.swatch_css(),
+            "@define-color pane_window_bg {};\n@define-color pane_sidebar_bg {};\n@define-color pane_card_bg {};\n@define-color pane_card_border {};\n@define-color pane_space_wash {};\n@define-color pane_space_ring {};\n@define-color pane_space_swatch {};\n@define-color pane_accent {};\n@define-color pane_accent_soft {};\n@define-color pane_accent_fg {};\n{}",
+            palette.window_bg,
+            palette.sidebar_bg,
+            palette.card_bg,
+            palette.card_border,
+            palette.space_wash,
+            palette.accent_ring,
+            palette.space_swatch,
+            palette.accent,
+            palette.accent_soft,
+            palette.accent_fg,
             include_str!("style.css")
         );
         self.provider.load_from_string(&css);

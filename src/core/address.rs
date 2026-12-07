@@ -1,5 +1,6 @@
 use url::Url;
 
+use crate::core::internal_url::InternalRoute;
 use crate::core::settings::SearchEngine;
 
 /// Resolves raw user input from the unified address bar into a navigable URL.
@@ -17,6 +18,9 @@ pub fn resolve_input_with_engine(raw: &str, engine: &SearchEngine) -> Option<Str
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
+    }
+    if let Some(route) = InternalRoute::parse(trimmed) {
+        return Some(route.url().to_string());
     }
 
     // Explicit supported schemes pass straight through if parseable.
@@ -64,6 +68,9 @@ pub fn fallback_title(raw_url: &str) -> String {
     if raw_url.is_empty() {
         return "New Tab".to_string();
     }
+    if let Some(route) = InternalRoute::parse(raw_url) {
+        return route.title().to_string();
+    }
     if let Some(host) = normalized_host(raw_url) {
         return host;
     }
@@ -80,6 +87,7 @@ fn resolve_bang(input: &str) -> Option<(SearchEngine, &str)> {
         }
         "!kagi" => SearchEngine::Kagi,
         "!brave" => SearchEngine::Brave,
+        "!e" => SearchEngine::Ecosia,
         _ => return None,
     };
     Some((engine, query.trim()))
@@ -194,6 +202,7 @@ mod tests {
             ),
             ("!kagi rust", "https://kagi.com/search?q=rust"),
             ("!brave rust", "https://search.brave.com/search?q=rust"),
+            ("!e rust", "https://www.ecosia.org/search?q=rust"),
         ] {
             assert_eq!(resolve_input(input).as_deref(), Some(expected));
         }
@@ -217,6 +226,19 @@ mod tests {
     #[test]
     fn ignores_empty_input() {
         assert_eq!(resolve_input("   "), None);
+    }
+
+    #[test]
+    fn resolves_pane_routes_and_uses_route_titles() {
+        assert_eq!(
+            resolve_input(" PANE://SETTINGS/ "),
+            Some("pane://settings".to_string())
+        );
+        assert_eq!(fallback_title("pane://settings/appearance"), "Appearance");
+        assert_eq!(
+            resolve_input("pane://unknown"),
+            Some("https://www.google.com/search?q=pane%3A%2F%2Funknown".to_string())
+        );
     }
 
     #[test]

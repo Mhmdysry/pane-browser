@@ -6,13 +6,14 @@ use gtk4::prelude::*;
 use uuid::Uuid;
 use webkit6::prelude::*;
 use webkit6::{
-    HardwareAccelerationPolicy, LoadEvent, NavigationPolicyDecision, NetworkSession,
-    PolicyDecisionType, Settings, UserContentManager, WebView,
+    CookieAcceptPolicy, HardwareAccelerationPolicy, LoadEvent, NavigationPolicyDecision,
+    NetworkSession, PolicyDecisionType, Settings, UserContentManager, WebView,
 };
 
 use crate::core::address::normalized_host;
 use crate::core::ids::PERSONAL_SPACE_ID;
 use crate::core::session::{cache_dir, data_dir};
+use crate::core::settings::PrivacySettings;
 use crate::ui::shield::ShieldManager;
 
 /// Callbacks bridging WebKitGTK page events back to the browser window controller.
@@ -63,19 +64,33 @@ pub fn build_session_for_space(space_id: Uuid, is_personal: bool) -> NetworkSess
     session
 }
 
+pub fn apply_session_privacy(session: &NetworkSession, privacy: &PrivacySettings) {
+    if let Some(manager) = session.website_data_manager() {
+        manager
+            .cookie_manager()
+            .set_accept_policy(if privacy.block_third_party_cookies {
+                CookieAcceptPolicy::NoThirdParty
+            } else {
+                CookieAcceptPolicy::Always
+            });
+    }
+}
+
 /// Builds a lazily instantiated `webkit6::WebView` with modern web-app settings and Shield attached.
 pub fn build_webview(
     tab_id: Uuid,
     initial_url: &str,
     initial_zoom: f64,
     session: &NetworkSession,
+    privacy: &PrivacySettings,
     shield: &ShieldManager,
     callbacks: WebViewCallbacks,
 ) -> WebView {
     let settings = Settings::new();
     settings.set_enable_developer_extras(true);
     settings.set_enable_smooth_scrolling(true);
-    settings.set_enable_webrtc(true);
+    settings.set_enable_webrtc(!privacy.webrtc_protection);
+    apply_session_privacy(session, privacy);
     settings.set_enable_media_stream(true);
     settings.set_enable_mediasource(true);
     settings.set_enable_encrypted_media(true);

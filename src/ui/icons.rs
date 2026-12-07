@@ -6,7 +6,7 @@ use gtk4::{Button, Image};
 
 use crate::core::session::cache_dir;
 
-const ICON_CACHE_VERSION: &str = "m2b-v4";
+const ICON_CACHE_VERSION: &str = "m2b-v5";
 
 const SYMBOLS: &[(&str, &str)] = &[
     (
@@ -138,6 +138,57 @@ const SYMBOLS: &[(&str, &str)] = &[
         "space-shopping",
         r#"<path d="M5 8h14l-1.2 11.5a1.5 1.5 0 0 1-1.5 1.3H7.7a1.5 1.5 0 0 1-1.5-1.3z"/><path d="M8.5 8V6.5a3.5 3.5 0 0 1 7 0V8"/>"#,
     ),
+    (
+        "palette",
+        r#"<path d="M12 3.5a8.5 8.5 0 1 0 0 17h1.2a2.1 2.1 0 0 0 1.5-3.6 1.8 1.8 0 0 1 1.3-3.1h1.3a3.2 3.2 0 0 0 3.2-3.2A8.5 8.5 0 0 0 12 3.5z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/>"#,
+    ),
+    (
+        "layout",
+        r#"<rect x="3.5" y="4" width="17" height="16" rx="2.5"/><path d="M9 4v16M12.5 9h5M12.5 12h5M12.5 15h3"/>"#,
+    ),
+    (
+        "sun",
+        r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.8v2M12 19.2v2M21.2 12h-2M4.8 12h-2m15.7-6.5-1.4 1.4M6.9 17.1l-1.4 1.4m13 0-1.4-1.4M6.9 6.9 5.5 5.5"/>"#,
+    ),
+    (
+        "moon",
+        r#"<path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8.5 8.5 0 1 0 9.7 9.7z"/>"#,
+    ),
+    (
+        "monitor",
+        r#"<rect x="3.5" y="4" width="17" height="13" rx="2"/><path d="M8.5 21h7M12 17v4"/>"#,
+    ),
+    ("check", r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#),
+    (
+        "sparkles",
+        r#"<path d="m12 3 1.6 5.4L19 10l-5.4 1.6L12 17l-1.6-5.4L5 10l5.4-1.6L12 3zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/>"#,
+    ),
+    (
+        "image",
+        r#"<rect x="3.5" y="4" width="17" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-5 3.5 3.5 2.5-2.5 5 5"/>"#,
+    ),
+    (
+        "restore",
+        r#"<path d="M4.5 8.5A8 8 0 1 1 4 12"/><path d="M4.5 4.5v4h4M12 7v5l3 2"/>"#,
+    ),
+    (
+        "sliders",
+        r#"<path d="M4 6h7m4 0h5M4 12h3m4 0h9M4 18h9m4 0h3"/><circle cx="13" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>"#,
+    ),
+    (
+        "edit",
+        r#"<path d="m4 16.5-.8 4.3 4.3-.8L19 8.5 15.5 5 4 16.5zM13.5 7 17 10.5"/>"#,
+    ),
+    (
+        "trash",
+        r#"<path d="M4.5 7h15M10 11v6m4-6v6M6.5 7l1 13h9l1-13M9 7V4h6v3"/>"#,
+    ),
+    ("arrow-right", r#"<path d="M4 12h15m-6-6 6 6-6 6"/>"#),
+    ("arrow-left", r#"<path d="M20 12H5m6 6-6-6 6-6"/>"#),
+    (
+        "external-link",
+        r#"<path d="M13 5h6v6M19 5l-9 9"/><path d="M18 13v5a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 18V7.5A1.5 1.5 0 0 1 6.5 6H12"/>"#,
+    ),
 ];
 
 pub fn register_icon_theme() -> io::Result<()> {
@@ -202,7 +253,7 @@ fn symbolic_svg(name: &str, body: &str) -> String {
     svg_body.push_str(remaining);
 
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:gpa="https://www.gtk.org/grappa" gpa:state="0" gpa:version="1" width="16" height="16" viewBox="0 0 24 24">{svg_body}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:gpa="https://www.gtk.org/grappa" gpa:state="0" gpa:version="1" width="24" height="24" viewBox="0 0 24 24">{svg_body}</svg>"##
     )
 }
 

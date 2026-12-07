@@ -19,32 +19,41 @@ use crate::core::address::{
     fallback_title, normalized_host, resolve_input, resolve_input_with_engine,
 };
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
+use crate::core::internal_url::InternalRoute;
 use crate::core::pins::PinStore;
 use crate::core::session::{
     clamp_sidebar_width, data_dir, load_session, save_session, session_path, SessionData,
     SessionSnapshot, SESSION_VERSION, SIDEBAR_MIN_WIDTH,
 };
-use crate::core::settings::{load_settings, save_settings, settings_path, SearchEngine, Settings};
+use crate::core::settings::{
+    load_settings, save_settings, settings_path, SearchEngine, Settings, SidebarSide, ToolbarItem,
+    CURRENT_ONBOARDING_VERSION,
+};
 use crate::core::spaces::{Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
 use crate::core::splits::{SplitAxis, SplitStore};
 use crate::core::tab_model::{TabEntry, TabList};
+use crate::core::theme_model::ThemeMode;
 use crate::ui::downloads::DownloadManager;
 use crate::ui::find_bar::FindBar;
 use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_icon};
 use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
+use crate::ui::settings_page::{build_settings_page, SettingsPageCallbacks};
 use crate::ui::shield::ShieldManager;
 use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
 use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
-use crate::ui::theme::{is_dark_theme, SpaceThemeProvider};
+use crate::ui::theme::SpaceThemeProvider;
 use crate::ui::webview::{
     build_persistent_session, build_session_for_space, build_webview, WebViewCallbacks,
 };
+use crate::ui::welcome::build_welcome_page;
 
 struct WindowInner {
     tabs: TabList,
     webviews: HashMap<Uuid, WebView>,
     new_tab_views: HashMap<Uuid, GtkBox>,
     new_tab_compact: HashMap<Uuid, bool>,
+    internal_views: HashMap<Uuid, GtkBox>,
+    internal_routes: HashMap<Uuid, InternalRoute>,
     favicons: HashMap<Uuid, gdk::Texture>,
     history: HistoryStore,
     settings: Settings,
@@ -65,7 +74,12 @@ struct BrowserController {
     inner: Rc<RefCell<WindowInner>>,
     shield: ShieldManager,
     window: ApplicationWindow,
+    window_stack: gtk4::Stack,
+    header_controls: Vec<(ToolbarItem, gtk4::Widget)>,
+    toolbar_box: GtkBox,
+    header_bar: HeaderBar,
     root_paned: Paned,
+    main_col: GtkBox,
     sidebar: GtkBox,
     sidebar_view: Rc<RefCell<Option<SidebarView>>>,
     sidebar_save_timer: Rc<RefCell<Option<glib::SourceId>>>,
@@ -110,7 +124,7 @@ pub fn build_and_present(app: &Application) {
     let active_accent = spaces
         .get(active_space_id)
         .map_or(SpaceAccent::None, |space| space.accent);
-    space_theme.apply(active_accent, is_dark_theme());
+    space_theme.apply(&settings.theme, active_accent);
     let pins = PinStore::load(&PinStore::pins_path());
     let shield = ShieldManager::new(
         restored_session.shield_enabled,
@@ -191,16 +205,6 @@ pub fn build_and_present(app: &Application) {
 
     let reload_btn = icon_button("pane-reload-symbolic", "Reload (Ctrl+R)");
 
-    let nav_group = GtkBox::new(Orientation::Horizontal, 1);
-    nav_group.add_css_class("pane-nav-group");
-    nav_group.append(&back_btn);
-    nav_group.append(&forward_btn);
-    nav_group.append(&reload_btn);
-
-    let toolbar_sep = GtkBox::new(Orientation::Vertical, 0);
-    toolbar_sep.add_css_class("pane-toolbar-sep");
-    toolbar_sep.set_valign(Align::Center);
-
     let address_entry = Entry::new();
     address_entry.add_css_class("pane-address");
     address_entry.set_hexpand(true);
@@ -235,6 +239,7 @@ pub fn build_and_present(app: &Application) {
         preset_names[1],
         preset_names[2],
         preset_names[3],
+        preset_names[4],
         "Custom",
     ]);
     search_engine_dropdown.add_css_class("pane-settings-dropdown");
@@ -277,11 +282,35 @@ pub fn build_and_present(app: &Application) {
     settings_content.append(&settings_shield_btn);
     settings_content.append(&clear_history_btn);
 
+    let quick_theme_label = Label::new(Some("Theme"));
+    quick_theme_label.add_css_class("pane-section-label");
+    quick_theme_label.set_halign(Align::Start);
+    let quick_theme_row = GtkBox::new(Orientation::Horizontal, 4);
+    let mut quick_theme_buttons = Vec::new();
+    for (title, mode) in [
+        ("System", ThemeMode::System),
+        ("Light", ThemeMode::Light),
+        ("Dark", ThemeMode::Dark),
+    ] {
+        let button = Button::with_label(title);
+        button.add_css_class("flat");
+        button.add_css_class("pane-settings-action");
+        quick_theme_buttons.push(button.clone());
+        quick_theme_row.append(&button);
+    }
+    let open_settings_btn =
+        left_aligned_flat_button("Open Full Settings (Ctrl+,)", "pane-settings-action");
+    let run_welcome_btn = left_aligned_flat_button("Run Welcome Setup", "pane-settings-action");
+    settings_content.append(&quick_theme_label);
+    settings_content.append(&quick_theme_row);
+    settings_content.append(&open_settings_btn);
+    settings_content.append(&run_welcome_btn);
+
     let settings_popover = Popover::new();
     settings_popover.set_child(Some(&settings_content));
     let settings_btn = MenuButton::new();
     settings_btn.set_child(Some(&icon_image("pane-settings-symbolic", 16)));
-    settings_btn.set_tooltip_text(Some("Settings"));
+    settings_btn.set_tooltip_text(Some("Quick Settings"));
     settings_btn.add_css_class("flat");
     settings_btn.add_css_class("pane-nav-btn");
     settings_btn.set_popover(Some(&settings_popover));
@@ -307,15 +336,23 @@ pub fn build_and_present(app: &Application) {
 
     let downloads = DownloadManager::new(&network_session);
 
-    header_bar.pack_start(&toggle_sidebar_btn);
-    header_bar.pack_start(&toolbar_sep);
-    header_bar.pack_start(&nav_group);
+    let toolbar_box = GtkBox::new(Orientation::Horizontal, 2);
+    toolbar_box.add_css_class("pane-toolbar");
+    for widget in [
+        toggle_sidebar_btn.clone().upcast::<gtk4::Widget>(),
+        back_btn.clone().upcast(),
+        forward_btn.clone().upcast(),
+        reload_btn.clone().upcast(),
+        site_shield_btn.clone().upcast(),
+        downloads.button().upcast(),
+        inspector_btn.clone().upcast(),
+        split_btn.clone().upcast(),
+        settings_btn.clone().upcast(),
+    ] {
+        toolbar_box.append(&widget);
+    }
+    header_bar.pack_start(&toolbar_box);
     header_bar.set_title_widget(Some(&address_entry));
-    header_bar.pack_end(&site_shield_btn);
-    header_bar.pack_end(&downloads.button());
-    header_bar.pack_end(&inspector_btn);
-    header_bar.pack_end(&split_btn);
-    header_bar.pack_end(&settings_btn);
 
     let progress_bar = ProgressBar::new();
     progress_bar.add_css_class("pane-progress");
@@ -337,16 +374,30 @@ pub fn build_and_present(app: &Application) {
     autocomplete_popover.set_child(Some(&autocomplete_box));
     autocomplete_popover.set_parent(&address_entry);
 
-    root_paned.set_start_child(Some(&sidebar));
-    root_paned.set_end_child(Some(&main_col));
-    root_paned.set_resize_start_child(false);
-    root_paned.set_shrink_start_child(false);
-    root_paned.set_resize_end_child(true);
-    root_paned.set_shrink_end_child(false);
-    root_paned.set_position(restored_sidebar_width);
-    window.set_child(Some(&root_paned));
+    if settings.sidebar_side == SidebarSide::Left {
+        root_paned.set_start_child(Some(&sidebar));
+        root_paned.set_end_child(Some(&main_col));
+        root_paned.set_resize_start_child(false);
+        root_paned.set_shrink_start_child(false);
+        root_paned.set_resize_end_child(true);
+        root_paned.set_shrink_end_child(false);
+        root_paned.set_position(restored_sidebar_width);
+    } else {
+        root_paned.set_start_child(Some(&main_col));
+        root_paned.set_end_child(Some(&sidebar));
+        root_paned.set_resize_start_child(true);
+        root_paned.set_shrink_start_child(false);
+        root_paned.set_resize_end_child(false);
+        root_paned.set_shrink_end_child(false);
+    }
+    let window_stack = gtk4::Stack::new();
+    window_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+    window_stack.add_named(&root_paned, Some("browser"));
+    window_stack.set_visible_child_name("browser");
+    window.set_child(Some(&window_stack));
     window.set_titlebar(Some(&header_bar));
 
+    let initial_sidebar_side = settings.sidebar_side;
     let controller = Rc::new_cyclic(|weak| BrowserController {
         self_weak: weak.clone(),
         inner: Rc::new(RefCell::new(WindowInner {
@@ -354,6 +405,8 @@ pub fn build_and_present(app: &Application) {
             webviews: HashMap::new(),
             new_tab_views: HashMap::new(),
             new_tab_compact: HashMap::new(),
+            internal_views: HashMap::new(),
+            internal_routes: HashMap::new(),
             favicons: HashMap::new(),
             history,
             settings,
@@ -369,7 +422,25 @@ pub fn build_and_present(app: &Application) {
         })),
         shield,
         window: window.clone(),
+        window_stack: window_stack.clone(),
+        toolbar_box,
+        header_bar: header_bar.clone(),
+        header_controls: vec![
+            (
+                ToolbarItem::SidebarToggle,
+                toggle_sidebar_btn.clone().upcast(),
+            ),
+            (ToolbarItem::Back, back_btn.clone().upcast()),
+            (ToolbarItem::Forward, forward_btn.clone().upcast()),
+            (ToolbarItem::Reload, reload_btn.clone().upcast()),
+            (ToolbarItem::Shield, site_shield_btn.clone().upcast()),
+            (ToolbarItem::Downloads, downloads.button().clone().upcast()),
+            (ToolbarItem::Inspector, inspector_btn.clone().upcast()),
+            (ToolbarItem::Split, split_btn.clone().upcast()),
+            (ToolbarItem::Settings, settings_btn.clone().upcast()),
+        ],
         root_paned: root_paned.clone(),
+        main_col: main_col.clone(),
         sidebar,
         sidebar_view: Rc::new(RefCell::new(None)),
         sidebar_save_timer: Rc::new(RefCell::new(None)),
@@ -408,21 +479,57 @@ pub fn build_and_present(app: &Application) {
         clear_history_btn.clone(),
     ];
     controller.wire_controls(&toggle_sidebar_btn, &inspector_btn, &settings_controls);
+    for (button, mode) in
+        quick_theme_buttons
+            .into_iter()
+            .zip([ThemeMode::System, ThemeMode::Light, ThemeMode::Dark])
+    {
+        let ctrl = controller.clone();
+        button.connect_clicked(move |_| ctrl.set_theme_mode(mode));
+    }
+    {
+        let ctrl = controller.clone();
+        open_settings_btn.connect_clicked(move |_| {
+            ctrl.navigate_active("pane://settings");
+            settings_popover.popdown();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        run_welcome_btn.connect_clicked(move |_| ctrl.open_welcome_setup());
+    }
     controller.wire_shortcuts();
+    controller.apply_toolbar_settings();
+
+    let initial_settings = controller.inner.borrow().settings.clone();
+    if initial_settings.onboarding_completed_version < CURRENT_ONBOARDING_VERSION {
+        controller.open_welcome_setup();
+    }
 
     let initializing_sidebar_pos = Rc::new(Cell::new(true));
     {
         let ctrl = controller.clone();
         let initializing = initializing_sidebar_pos.clone();
         root_paned.connect_position_notify(move |paned| {
-            let sidebar_visible = ctrl.inner.borrow().sidebar_visible;
+            let (sidebar_visible, side) = {
+                let inner = ctrl.inner.borrow();
+                (inner.sidebar_visible, inner.settings.sidebar_side)
+            };
             if !sidebar_visible || initializing.get() {
                 return;
             }
             let pos = paned.position();
-            let clamped = clamp_sidebar_width(pos);
-            if pos != clamped {
-                paned.set_position(clamped);
+            let width = match side {
+                SidebarSide::Left => pos,
+                SidebarSide::Right => paned.width().saturating_sub(pos),
+            };
+            let clamped = clamp_sidebar_width(width);
+            let clamped_pos = match side {
+                SidebarSide::Left => clamped,
+                SidebarSide::Right => (paned.width() - clamped).max(320),
+            };
+            if pos != clamped_pos {
+                paned.set_position(clamped_pos);
                 return;
             }
             let changed = {
@@ -443,7 +550,11 @@ pub fn build_and_present(app: &Application) {
         let paned = root_paned.clone();
         let initializing = initializing_sidebar_pos.clone();
         glib::idle_add_local_once(move || {
-            paned.set_position(restored_sidebar_width);
+            let position = match initial_sidebar_side {
+                SidebarSide::Left => restored_sidebar_width,
+                SidebarSide::Right => (paned.width() - restored_sidebar_width).max(320),
+            };
+            paned.set_position(position);
             initializing.set(false);
         });
     }
@@ -769,8 +880,8 @@ impl BrowserController {
             self.search_engine_dropdown
                 .connect_selected_notify(move |dropdown| {
                     let selected = dropdown.selected();
-                    custom_entry.set_visible(selected == 4);
-                    if selected == 4 {
+                    custom_entry.set_visible(selected == 5);
+                    if selected == 5 {
                         ctrl.update_search_engine(SearchEngine::Custom(
                             custom_entry.text().to_string(),
                         ));
@@ -780,7 +891,7 @@ impl BrowserController {
                 });
             let ctrl = self.clone();
             entry.connect_changed(move |entry| {
-                if ctrl.search_engine_dropdown.selected() == 4 {
+                if ctrl.search_engine_dropdown.selected() == 5 {
                     ctrl.update_search_engine(SearchEngine::Custom(entry.text().to_string()));
                 }
             });
@@ -789,7 +900,8 @@ impl BrowserController {
                 SearchEngine::DuckDuckGo => 1,
                 SearchEngine::Kagi => 2,
                 SearchEngine::Brave => 3,
-                SearchEngine::Custom(_) => 4,
+                SearchEngine::Ecosia => 4,
+                SearchEngine::Custom(_) => 5,
             };
             self.search_engine_dropdown.set_selected(selected);
         }
@@ -875,6 +987,12 @@ impl BrowserController {
         }
     }
 
+    fn set_global_shield(&self, enabled: bool) {
+        if self.shield.is_enabled() != enabled {
+            self.toggle_global_shield();
+        }
+    }
+
     fn wire_shortcuts(&self) {
         let key_ctrl = EventControllerKey::new();
         key_ctrl.set_propagation_phase(PropagationPhase::Capture);
@@ -886,6 +1004,10 @@ impl BrowserController {
             let has_alt = modifier.contains(gdk::ModifierType::ALT_MASK);
 
             if has_ctrl && !has_alt {
+                if key.to_unicode() == Some(',') {
+                    ctrl.navigate_active("pane://settings");
+                    return glib::Propagation::Stop;
+                }
                 match key {
                     gdk::Key::l | gdk::Key::L => {
                         ctrl.focus_address_bar();
@@ -1279,19 +1401,219 @@ impl BrowserController {
         }
     }
 
+    fn apply_settings(&self, mut settings: Settings) {
+        settings
+            .new_tab
+            .set_wallpaper_dim(settings.new_tab.wallpaper_dim);
+        let (
+            space_id,
+            side_changed,
+            new_side,
+            new_tab_changed,
+            active_id,
+            active_is_blank,
+            sessions,
+            privacy,
+        ) = {
+            let mut inner = self.inner.borrow_mut();
+            let side_changed = inner.settings.sidebar_side != settings.sidebar_side;
+            let new_tab_changed = inner.settings.new_tab != settings.new_tab;
+            inner.settings = settings.clone();
+            (
+                inner.active_space_id,
+                side_changed,
+                settings.sidebar_side,
+                new_tab_changed,
+                inner.tabs.active_id(),
+                inner.tabs.active().is_some_and(|tab| tab.url.is_empty()),
+                inner.sessions.values().cloned().collect::<Vec<_>>(),
+                settings.privacy.clone(),
+            )
+        };
+        let accent = self
+            .inner
+            .borrow()
+            .spaces
+            .get(space_id)
+            .map_or(SpaceAccent::None, |space| space.accent);
+        self.space_theme.apply(&settings.theme, accent);
+        if settings.toolbar.compact_header {
+            self.header_bar.add_css_class("compact");
+        } else {
+            self.header_bar.remove_css_class("compact");
+        }
+        for session in sessions {
+            crate::ui::webview::apply_session_privacy(&session, &privacy);
+        }
+        let webviews = self
+            .inner
+            .borrow()
+            .webviews
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for webview in webviews {
+            webview
+                .settings()
+                .set_enable_webrtc(!privacy.webrtc_protection);
+        }
+        if side_changed {
+            self.reposition_sidebar(new_side);
+        }
+        self.apply_toolbar_settings();
+        self.persist_settings();
+        if new_tab_changed && active_is_blank {
+            if let Some(active_id) = active_id {
+                let compact = self
+                    .inner
+                    .borrow()
+                    .splits
+                    .split_for_tab(active_id)
+                    .is_some();
+                self.ensure_new_tab_view_with_compact(active_id, compact);
+                self.activate_tab(active_id, false);
+            }
+        }
+        self.refresh_ui();
+    }
+
+    fn apply_toolbar_settings(&self) {
+        let settings = self.inner.borrow().settings.clone();
+        let browser_visible = self.window_stack.visible_child_name().as_deref() == Some("browser");
+        if settings.toolbar.compact_header {
+            self.header_bar.add_css_class("compact");
+        } else {
+            self.header_bar.remove_css_class("compact");
+        }
+        for (item, widget) in &self.header_controls {
+            widget.set_visible(browser_visible && settings.toolbar.is_visible(*item));
+        }
+        self.address_entry.set_visible(browser_visible);
+        let mut order = settings.toolbar.visible_items.clone();
+        if !order.contains(&ToolbarItem::Settings) {
+            order.push(ToolbarItem::Settings);
+        }
+        for item in order {
+            if let Some((_, widget)) = self
+                .header_controls
+                .iter()
+                .find(|(candidate, _)| *candidate == item)
+            {
+                if widget.parent().is_some() {
+                    self.toolbar_box.remove(widget);
+                }
+                self.toolbar_box.append(widget);
+            }
+        }
+    }
+
+    fn reposition_sidebar(&self, side: SidebarSide) {
+        self.root_paned.set_start_child(None::<&gtk4::Widget>);
+        self.root_paned.set_end_child(None::<&gtk4::Widget>);
+        match side {
+            SidebarSide::Left => {
+                self.root_paned.set_start_child(Some(&self.sidebar));
+                self.root_paned.set_end_child(Some(&self.main_col));
+                self.root_paned.set_resize_start_child(false);
+                self.root_paned.set_shrink_start_child(false);
+                self.root_paned.set_resize_end_child(true);
+                self.root_paned.set_shrink_end_child(false);
+                let width = { clamp_sidebar_width(self.inner.borrow().sidebar_width) };
+                self.root_paned.set_position(width);
+            }
+            SidebarSide::Right => {
+                self.root_paned.set_start_child(Some(&self.main_col));
+                self.root_paned.set_end_child(Some(&self.sidebar));
+                self.root_paned.set_resize_start_child(true);
+                self.root_paned.set_shrink_start_child(false);
+                self.root_paned.set_resize_end_child(false);
+                self.root_paned.set_shrink_end_child(false);
+                let width = { clamp_sidebar_width(self.inner.borrow().sidebar_width) };
+                self.root_paned
+                    .set_position((self.root_paned.width() - width).max(320));
+            }
+        }
+    }
+
+    fn set_welcome_visible(&self, visible: bool) {
+        self.window_stack
+            .set_visible_child_name(if visible { "welcome" } else { "browser" });
+        self.apply_toolbar_settings();
+        self.window
+            .set_title(Some(if visible { "Welcome to Pane" } else { "Pane" }));
+    }
+
+    fn open_welcome_setup(&self) {
+        if let Some(old_page) = self.window_stack.child_by_name("welcome") {
+            self.window_stack.remove(&old_page);
+        }
+        let settings = self.inner.borrow().settings.clone();
+        let update_ctrl = self.clone();
+        let complete_ctrl = self.clone();
+        let page = build_welcome_page(
+            settings,
+            self.shield.is_enabled(),
+            Rc::new(move |settings| update_ctrl.apply_settings(settings)),
+            Rc::new(move |settings| {
+                complete_ctrl.apply_settings(settings);
+                complete_ctrl.set_welcome_visible(false);
+            }),
+            {
+                let controller = self.clone();
+                Rc::new(move |enabled| controller.set_global_shield(enabled))
+            },
+        );
+        self.window_stack.add_named(&page, Some("welcome"));
+        self.set_welcome_visible(true);
+    }
+
+    fn apply_theme_for_space(&self, space_id: Uuid) {
+        let (theme, accent) = {
+            let inner = self.inner.borrow();
+            (
+                inner.settings.theme.clone(),
+                inner
+                    .spaces
+                    .get(space_id)
+                    .map_or(SpaceAccent::None, |space| space.accent),
+            )
+        };
+        self.space_theme.apply(&theme, accent);
+    }
+
+    fn set_theme_mode(&self, mode: ThemeMode) {
+        let mut settings = self.inner.borrow().settings.clone();
+        settings.theme.mode = mode;
+        settings.theme.active_custom_theme_id = None;
+        self.apply_settings(settings);
+    }
+
+    fn clear_history(&self) {
+        self.inner.borrow_mut().history.clear();
+        if let Err(error) = self.inner.borrow().history.save(&self.history_path) {
+            eprintln!("pane: failed to clear browsing history: {error}");
+        }
+        self.update_autocomplete(&self.address_entry.text());
+    }
+
     fn toggle_sidebar(&self) {
-        let (visible, width) = {
+        let (visible, width, side) = {
             let mut inner = self.inner.borrow_mut();
             inner.sidebar_visible = !inner.sidebar_visible;
             (
                 inner.sidebar_visible,
                 clamp_sidebar_width(inner.sidebar_width),
+                inner.settings.sidebar_side,
             )
         };
         self.sidebar.set_visible(visible);
         if visible {
             self.root_paned.remove_css_class("sidebar-hidden");
-            self.root_paned.set_position(width);
+            let position = match side {
+                SidebarSide::Left => width,
+                SidebarSide::Right => (self.root_paned.width() - width).max(320),
+            };
+            self.root_paned.set_position(position);
         } else {
             self.root_paned.add_css_class("sidebar-hidden");
         }
@@ -1387,7 +1709,7 @@ impl BrowserController {
             self.stage.remove_webview(tab_id, &view);
         }
         if updated && self.inner.borrow().active_space_id == space_id {
-            self.space_theme.apply(accent, is_dark_theme());
+            self.apply_theme_for_space(space_id);
             if session_changed {
                 let active_id = { self.inner.borrow().tabs.active_id() };
                 if let Some(active_id) = active_id {
@@ -1403,7 +1725,7 @@ impl BrowserController {
         if space_id == PERSONAL_SPACE_ID {
             return;
         }
-        let (removed_webviews, removed_pages, switched) = {
+        let (removed_webviews, removed_pages, removed_internal, switched) = {
             let mut inner = self.inner.borrow_mut();
             if !inner.spaces.delete(space_id) {
                 return;
@@ -1421,6 +1743,13 @@ impl BrowserController {
                     inner.new_tab_views.remove(id).map(|view| (*id, view))
                 })
                 .collect::<Vec<_>>();
+            let removed_internal = removed_tabs
+                .iter()
+                .filter_map(|id| {
+                    inner.internal_routes.remove(id);
+                    inner.internal_views.remove(id).map(|view| (*id, view))
+                })
+                .collect::<Vec<_>>();
             for id in &removed_tabs {
                 inner.favicons.remove(id);
             }
@@ -1433,13 +1762,21 @@ impl BrowserController {
             }
             save_spaces(&inner.spaces);
             save_pins(&inner.pins);
-            (removed_webviews, removed_pages, was_active)
+            (
+                removed_webviews,
+                removed_pages,
+                removed_internal,
+                was_active,
+            )
         };
         for (tab_id, view) in removed_webviews {
             self.stage.remove_webview(tab_id, &view);
         }
         for (tab_id, view) in removed_pages {
             self.stage.remove_new_tab(tab_id, &view);
+        }
+        for (tab_id, view) in removed_internal {
+            self.stage.remove_internal(tab_id, &view);
         }
         if switched {
             let tab_id = self
@@ -1456,7 +1793,13 @@ impl BrowserController {
     }
 
     fn move_tab_to_space(&self, tab_id: Uuid, target_space_id: Uuid) {
-        let (removed_webview, removed_page, active_replacement, visible_split_changed) = {
+        let (
+            removed_webview,
+            removed_page,
+            removed_internal,
+            active_replacement,
+            visible_split_changed,
+        ) = {
             let mut inner = self.inner.borrow_mut();
             if inner.spaces.get(target_space_id).is_none() {
                 return;
@@ -1475,6 +1818,8 @@ impl BrowserController {
             let removed_webview = inner.webviews.remove(&tab_id);
             let removed_page = inner.new_tab_views.remove(&tab_id);
             inner.new_tab_compact.remove(&tab_id);
+            inner.internal_routes.remove(&tab_id);
+            let removed_internal = inner.internal_views.remove(&tab_id);
             inner.splits.remove_tab(tab_id);
             let active_replacement = inner
                 .tabs
@@ -1483,6 +1828,7 @@ impl BrowserController {
             (
                 removed_webview,
                 removed_page,
+                removed_internal,
                 active_replacement,
                 visible_split_changed,
             )
@@ -1492,6 +1838,9 @@ impl BrowserController {
         }
         if let Some(view) = removed_page {
             self.stage.remove_new_tab(tab_id, &view);
+        }
+        if let Some(view) = removed_internal {
+            self.stage.remove_internal(tab_id, &view);
         }
         if let Some(active_id) = active_replacement {
             self.activate_tab(active_id, true);
@@ -1855,7 +2204,14 @@ impl BrowserController {
     }
 
     fn close_tab(&self, id: Uuid) {
-        let (removed_wv, removed_new_tab, next_active, was_active, visible_split_changed) = {
+        let (
+            removed_wv,
+            removed_new_tab,
+            removed_internal,
+            next_active,
+            was_active,
+            visible_split_changed,
+        ) = {
             let mut inner = self.inner.borrow_mut();
             let Some(tab) = inner.tabs.get(id).cloned() else {
                 return;
@@ -1869,6 +2225,8 @@ impl BrowserController {
             let wv = inner.webviews.remove(&id);
             let new_tab = inner.new_tab_views.remove(&id);
             inner.new_tab_compact.remove(&id);
+            inner.internal_routes.remove(&id);
+            let internal = inner.internal_views.remove(&id);
             inner.splits.remove_tab(id);
             if tab.pin_id.is_some() {
                 if let Some(tab) = inner.tabs.get_mut(id) {
@@ -1901,7 +2259,14 @@ impl BrowserController {
                 inner.tabs.close_in_space(id);
             }
             let next = inner.tabs.active_id();
-            (wv, new_tab, next, was_active, visible_split_changed)
+            (
+                wv,
+                new_tab,
+                internal,
+                next,
+                was_active,
+                visible_split_changed,
+            )
         };
 
         if let Some(wv) = removed_wv {
@@ -1909,6 +2274,9 @@ impl BrowserController {
         }
         if let Some(new_tab) = removed_new_tab {
             self.stage.remove_new_tab(id, &new_tab);
+        }
+        if let Some(page) = removed_internal {
+            self.stage.remove_internal(id, &page);
         }
 
         if was_active || visible_split_changed {
@@ -1965,21 +2333,16 @@ impl BrowserController {
                 .get(id)
                 .map(|t| t.url.clone())
                 .unwrap_or_default();
-            let build_url = if !already_built && !url.is_empty() {
-                Some(url)
-            } else {
-                None
-            };
+            let build_url =
+                if !already_built && !url.is_empty() && InternalRoute::parse(&url).is_none() {
+                    Some(url)
+                } else {
+                    None
+                };
             (build_url, space_id, split)
         };
 
-        let accent = self
-            .inner
-            .borrow()
-            .spaces
-            .get(space_id)
-            .map_or(SpaceAccent::None, |space| space.accent);
-        self.space_theme.apply(accent, is_dark_theme());
+        self.apply_theme_for_space(space_id);
 
         if let Some(split) = split {
             let tabs = {
@@ -1992,7 +2355,10 @@ impl BrowserController {
             };
             let mut panes = Vec::with_capacity(tabs.len());
             for tab in tabs {
-                let content = if tab.url.is_empty() {
+                let content = if let Some(route) = InternalRoute::parse(&tab.url) {
+                    self.ensure_internal_view(tab.id, route)
+                        .map(PaneContent::Internal)
+                } else if tab.url.is_empty() {
                     self.ensure_new_tab_view_with_compact(tab.id, true);
                     self.inner
                         .borrow()
@@ -2058,9 +2424,19 @@ impl BrowserController {
                     .show_split(&split, panes, on_focus, on_unsplit, on_close, on_resize);
             }
         } else {
-            if let Some(url) = url_to_build {
+            let route = self
+                .inner
+                .borrow()
+                .tabs
+                .get(id)
+                .and_then(|tab| InternalRoute::parse(&tab.url));
+            if let Some(route) = route {
+                self.ensure_internal_view(id, route);
+            } else if let Some(url) = url_to_build {
                 self.ensure_webview(id, &url);
-            } else if !self.inner.borrow().webviews.contains_key(&id) {
+            } else if !self.inner.borrow().webviews.contains_key(&id)
+                && !self.inner.borrow().internal_views.contains_key(&id)
+            {
                 self.ensure_new_tab_view_with_compact(id, false);
             }
             let content = {
@@ -2070,6 +2446,13 @@ impl BrowserController {
                     .get(&id)
                     .cloned()
                     .map(PaneContent::WebView)
+                    .or_else(|| {
+                        inner
+                            .internal_views
+                            .get(&id)
+                            .cloned()
+                            .map(PaneContent::Internal)
+                    })
                     .or_else(|| {
                         inner
                             .new_tab_views
@@ -2137,18 +2520,115 @@ impl BrowserController {
                 engine_name: inner.settings.search_engine.display_name().to_string(),
                 top_sites: inner.history.top_sites(8),
                 compact,
+                settings: inner.settings.new_tab.clone(),
             }
         };
         let ctrl = self.clone();
         let on_submit = Rc::new(move |input: String| ctrl.submit_new_tab_input(input));
         let ctrl = self.clone();
         let on_open_url = Rc::new(move |url: String| ctrl.navigate_active(&url));
-        let page = build_new_tab_view(&config, on_submit, on_open_url);
+        let ctrl = self.clone();
+        let on_add_tile = Rc::new(move |title: String, url: String| {
+            let mut settings = ctrl.inner.borrow().settings.clone();
+            settings
+                .new_tab
+                .custom_tiles
+                .push(crate::core::settings::CustomTile {
+                    id: Uuid::new_v4(),
+                    title,
+                    url,
+                });
+            ctrl.apply_settings(settings);
+        });
+        let ctrl = self.clone();
+        let on_remove_tile = Rc::new(move |tile_id| {
+            let mut settings = ctrl.inner.borrow().settings.clone();
+            settings
+                .new_tab
+                .custom_tiles
+                .retain(|tile| tile.id != tile_id);
+            ctrl.apply_settings(settings);
+        });
+        let page = build_new_tab_view(&config, on_submit, on_open_url, on_add_tile, on_remove_tile);
         {
             let mut inner = self.inner.borrow_mut();
             inner.new_tab_views.insert(tab_id, page);
             inner.new_tab_compact.insert(tab_id, compact);
         }
+    }
+
+    fn ensure_internal_view(&self, tab_id: Uuid, route: InternalRoute) -> Option<GtkBox> {
+        let (existing, existing_route) = {
+            let inner = self.inner.borrow();
+            (
+                inner.internal_views.get(&tab_id).cloned(),
+                inner.internal_routes.get(&tab_id).copied(),
+            )
+        };
+        if existing_route == Some(route) {
+            return existing;
+        }
+        if let Some(page) = existing {
+            self.stage.remove_internal(tab_id, &page);
+        }
+        let settings = self.inner.borrow().settings.clone();
+        let weak = self.self_weak.clone();
+        let on_change = Rc::new(move |settings| {
+            if let Some(controller) = weak.upgrade() {
+                controller.apply_settings(settings);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_route = Rc::new(move |url: String| {
+            if let Some(controller) = weak.upgrade() {
+                controller.navigate_active(&url);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_welcome = Rc::new(move || {
+            if let Some(controller) = weak.upgrade() {
+                let mut settings = controller.inner.borrow().settings.clone();
+                settings.onboarding_completed_version = 0;
+                controller.apply_settings(settings);
+                controller.open_welcome_setup();
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_clear_history = Rc::new(move || {
+            if let Some(controller) = weak.upgrade() {
+                controller.clear_history();
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_shield_change = Rc::new(move |enabled| {
+            if let Some(controller) = weak.upgrade() {
+                controller.set_global_shield(enabled);
+            }
+        });
+        let page = build_settings_page(
+            route,
+            settings,
+            self.shield.is_enabled(),
+            SettingsPageCallbacks {
+                on_change,
+                on_route,
+                on_welcome,
+                on_clear_history,
+                on_shield_change,
+            },
+        );
+        let stale_new_tab = {
+            let mut inner = self.inner.borrow_mut();
+            inner.new_tab_compact.remove(&tab_id);
+            inner.new_tab_views.remove(&tab_id)
+        };
+        if let Some(stale) = stale_new_tab {
+            self.stage.remove_new_tab(tab_id, &stale);
+        }
+        let mut inner = self.inner.borrow_mut();
+        inner.internal_views.insert(tab_id, page.clone());
+        inner.internal_routes.insert(tab_id, route);
+        Some(page)
     }
 
     fn submit_new_tab_input(&self, raw: String) {
@@ -2174,6 +2654,32 @@ impl BrowserController {
         let Some(active_id) = active_id else {
             return;
         };
+
+        if InternalRoute::parse(url).is_some() {
+            let old_webview = {
+                let mut inner = self.inner.borrow_mut();
+                if let Some(tab) = inner.tabs.get_mut(active_id) {
+                    tab.url = url.to_string();
+                    tab.title = fallback_title(url);
+                    tab.is_built = false;
+                }
+                inner.webviews.remove(&active_id)
+            };
+            if let Some(webview) = old_webview {
+                self.stage.remove_webview(active_id, &webview);
+            }
+            self.activate_tab(active_id, true);
+            return;
+        }
+
+        let old_internal = {
+            let mut inner = self.inner.borrow_mut();
+            inner.internal_routes.remove(&active_id);
+            inner.internal_views.remove(&active_id)
+        };
+        if let Some(page) = old_internal {
+            self.stage.remove_internal(active_id, &page);
+        }
 
         let existing_wv = {
             let mut inner = self.inner.borrow_mut();
@@ -2337,11 +2843,13 @@ impl BrowserController {
             .map(|tab| tab.space_id)
             .unwrap_or(PERSONAL_SPACE_ID);
         let session = self.session_for_space(space_id);
+        let privacy = self.inner.borrow().settings.privacy.clone();
         let wv = build_webview(
             tab_id,
             initial_url,
             initial_zoom,
             &session,
+            &privacy,
             &self.shield,
             callbacks,
         );
@@ -2352,6 +2860,14 @@ impl BrowserController {
         };
         if let Some(new_tab_view) = new_tab_view {
             self.stage.remove_new_tab(tab_id, &new_tab_view);
+        }
+        let internal_view = {
+            let mut inner = self.inner.borrow_mut();
+            inner.internal_routes.remove(&tab_id);
+            inner.internal_views.remove(&tab_id)
+        };
+        if let Some(page) = internal_view {
+            self.stage.remove_internal(tab_id, &page);
         }
 
         {
@@ -2522,7 +3038,13 @@ impl BrowserController {
             if !self.address_entry.has_focus() && self.address_entry.text().as_str() != tab.url {
                 self.address_entry.set_text(&tab.url);
             }
-            if tab.url.starts_with("https://") {
+            if let Some(route) = InternalRoute::parse(&tab.url) {
+                self.address_entry
+                    .set_icon_from_icon_name(EntryIconPosition::Primary, Some(route.icon_name()));
+                self.address_entry
+                    .set_icon_tooltip_text(EntryIconPosition::Primary, Some(route.title()));
+                self.address_entry.remove_css_class("is-secure");
+            } else if tab.url.starts_with("https://") {
                 self.address_entry.set_icon_from_icon_name(
                     EntryIconPosition::Primary,
                     Some("pane-lock-symbolic"),
