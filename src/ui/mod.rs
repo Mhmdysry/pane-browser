@@ -1,11 +1,14 @@
 pub mod downloads;
 pub mod find_bar;
 pub mod icons;
+pub mod modals;
 pub mod motion;
 pub mod new_tab;
 pub mod settings_page;
 pub mod shield;
+pub mod shield_page;
 pub mod sidebar;
+pub mod site_info;
 pub mod split_stage;
 pub mod theme;
 pub mod webview;

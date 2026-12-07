@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::process::Command;
 use std::rc::Rc;
 
@@ -13,6 +14,7 @@ use crate::ui::icons::icon_image;
 
 pub type Draft = Rc<RefCell<Settings>>;
 pub type Change = Rc<dyn Fn(Settings)>;
+pub type BackupImport = Rc<dyn Fn(String, PathBuf) -> Result<Settings, String>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DefaultBrowserChoice {
@@ -32,6 +34,7 @@ pub fn build_all_steps(
     shield_enabled: bool,
     on_shield_change: Rc<dyn Fn(bool)>,
     on_advance: Rc<dyn Fn()>,
+    on_backup_import: BackupImport,
 ) -> BuiltSteps {
     let shield_state = Rc::new(Cell::new(shield_enabled));
     let on_shield = {
@@ -45,7 +48,7 @@ pub fn build_all_steps(
 
     let (ready_box, refresh_ready) = ready_step(draft, shield_state, default_choice.clone());
     let pages = vec![
-        wrap_scroll(welcome_step(draft, changed.clone())),
+        wrap_scroll(welcome_step(draft, changed.clone(), on_backup_import)),
         wrap_scroll(appearance_step(draft, changed.clone())),
         wrap_scroll(layout_step(draft, changed.clone())),
         wrap_scroll(search_step(draft, changed.clone())),
@@ -71,7 +74,7 @@ fn wrap_scroll(child: GtkBox) -> ScrolledWindow {
         .build()
 }
 
-fn welcome_step(draft: &Draft, changed: Change) -> GtkBox {
+fn welcome_step(draft: &Draft, changed: Change, on_backup_import: BackupImport) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 20);
     root.add_css_class("pane-welcome-content");
     root.add_css_class("pane-welcome-shell");
@@ -204,7 +207,55 @@ fn welcome_step(draft: &Draft, changed: Change) -> GtkBox {
             });
         }
     });
+    let encrypted_import = Button::with_label("Restore Encrypted Backup…");
+    encrypted_import.add_css_class("flat");
+    encrypted_import.add_css_class("pane-outlined-action");
+    encrypted_import.connect_clicked({
+        let draft = draft.clone();
+        let changed = changed.clone();
+        let callback = on_backup_import.clone();
+        let status = status.clone();
+        move |button| {
+            let dialog = FileDialog::new();
+            let parent = button
+                .root()
+                .and_then(|root| root.downcast::<gtk4::Window>().ok());
+            dialog.open(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
+                let draft = draft.clone();
+                let changed = changed.clone();
+                let callback = callback.clone();
+                let status = status.clone();
+                move |result| {
+                    if let Ok(file) = result {
+                        let Some(path) = file.path() else {
+                            status.set_visible(true);
+                            status.set_text("Restore failed: choose a local backup file.");
+                            return;
+                        };
+                        crate::ui::modals::prompt_passphrase(
+                            parent.as_ref(),
+                            "Restore encrypted backup",
+                            "Restore",
+                            move |passphrase| match callback(passphrase, path) {
+                                Ok(settings) => {
+                                    *draft.borrow_mut() = settings.clone();
+                                    changed(settings);
+                                    status.set_visible(true);
+                                    status.set_text("Encrypted backup restored.");
+                                }
+                                Err(error) => {
+                                    status.set_visible(true);
+                                    status.set_text(&format!("Restore failed: {error}"));
+                                }
+                            },
+                        );
+                    }
+                }
+            });
+        }
+    });
     restore_row.append(&import);
+    restore_row.append(&encrypted_import);
     root.append(&restore_row);
     root.append(&status);
     root

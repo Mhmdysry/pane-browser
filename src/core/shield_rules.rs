@@ -276,6 +276,20 @@ pub fn build_shield_rules() -> CompiledRuleSource {
     });
 
     let json = serde_json::to_string(&rules).expect("shield rules must serialize cleanly");
+    compiled_source(json)
+}
+
+pub fn build_shield_rules_with_extra(
+    extra_json: &str,
+) -> Result<CompiledRuleSource, serde_json::Error> {
+    let base = build_shield_rules();
+    let mut rules: Vec<serde_json::Value> = serde_json::from_str(&base.json)?;
+    let mut extra: Vec<serde_json::Value> = serde_json::from_str(extra_json)?;
+    rules.append(&mut extra);
+    Ok(compiled_source(serde_json::to_string(&rules)?))
+}
+
+fn compiled_source(json: String) -> CompiledRuleSource {
     let digest = Sha256::digest(json.as_bytes());
     let mut hex = String::with_capacity(64);
     for byte in digest {

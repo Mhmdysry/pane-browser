@@ -89,6 +89,14 @@ impl DownloadManager {
         }
     }
 
+    pub fn clear_finished(&self) {
+        self.inner
+            .borrow_mut()
+            .records
+            .retain(|record| matches!(&record.state, DownloadState::InProgress { .. }));
+        self.refresh();
+    }
+
     fn track(&self, download: &Download) {
         let this = self.clone();
         download.connect_decide_destination(move |download, suggested| {

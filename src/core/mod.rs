@@ -1,9 +1,12 @@
 pub mod address;
+pub mod backup;
+pub mod blocker;
 pub mod downloads;
 pub mod history;
 pub mod ids;
 pub mod internal_url;
 pub mod pins;
+pub mod privacy;
 pub mod session;
 pub mod settings;
 pub mod shield_rules;

@@ -32,7 +32,8 @@
   - Reuse `SettingsPageHandle::select_route` for smooth in-place crossfades between settings sections instead of tearing down and rebuilding the page.
 - **UI craft:** Use a 4px spacing scale, comfortable centered reading widths, natural concise copy, and explicit empty/loading/error/success states.
 
-## 4. Clean-Room MIT & Multi-Agent Handoff
+## 4. Clean-Room MIT, Graphify & Multi-Agent Handoff
+- **Graphify-first codebase analysis:** Whenever `graphify-out/graph.json` exists, always query the knowledge graph (`graphify` skill) first to locate modules, symbols, and call relationships before broad `grep`/`rg` or full-file reads, to minimize token usage. Refresh `graphify-out/` after architectural/feature milestones.
 - **Clean-room MIT:** Pane Browser is MIT licensed. Never copy GPL code, text, or third-party branding/assets. Preserve `LICENSE` and `THIRD-PARTY-NOTICES.md`.
 - **Handoff lock (`../HANDOFF.md`):**
   - Read `../HANDOFF.md` before starting any task.

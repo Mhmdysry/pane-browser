@@ -34,6 +34,7 @@ pub fn build_welcome_page(
     on_change: Rc<dyn Fn(Settings)>,
     on_complete: Rc<dyn Fn(Settings)>,
     on_shield_change: Rc<dyn Fn(bool)>,
+    on_backup_import: steps::BackupImport,
 ) -> GtkBox {
     let draft = Rc::new(RefCell::new(settings));
     let step = Rc::new(Cell::new(0_usize));
@@ -169,6 +170,7 @@ pub fn build_welcome_page(
         shield_enabled,
         on_shield_change,
         on_advance,
+        on_backup_import,
     );
     for (index, page) in built.pages.into_iter().enumerate() {
         stack.add_named(&page, Some(&format!("step-{index}")));

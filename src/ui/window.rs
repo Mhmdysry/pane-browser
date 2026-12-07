@@ -13,14 +13,17 @@ use gtk4::{
 };
 use uuid::Uuid;
 use webkit6::prelude::*;
-use webkit6::{NetworkSession, WebView};
+use webkit6::{NetworkSession, UserContentManager, WebView, WebsiteDataTypes};
 
 use crate::core::address::{
     fallback_title, normalized_host, resolve_input, resolve_input_with_engine,
 };
+use crate::core::backup::{export_encrypted_backup, import_encrypted_backup, BackupPayload};
+use crate::core::blocker::{BlockReason, ShieldLists, WebsiteBlocker};
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::internal_url::InternalRoute;
 use crate::core::pins::PinStore;
+use crate::core::privacy::{strip_tracking_params, ClearBrowsingDataOptions, HttpsBypassAllowlist};
 use crate::core::session::{
     clamp_sidebar_width, data_dir, load_session, save_session, session_path, SessionData,
     SessionSnapshot, SESSION_VERSION, SIDEBAR_MIN_WIDTH,
@@ -41,6 +44,7 @@ use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
 use crate::ui::settings_page::{build_settings_page, SettingsPageCallbacks, SettingsPageHandle};
 use crate::ui::shield::ShieldManager;
 use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
+use crate::ui::site_info::SiteInfoPopover;
 use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
 use crate::ui::theme::SpaceThemeProvider;
 use crate::ui::webview::{
@@ -51,6 +55,7 @@ use crate::ui::welcome::build_welcome_page;
 struct WindowInner {
     tabs: TabList,
     webviews: HashMap<Uuid, WebView>,
+    user_content_managers: HashMap<Uuid, UserContentManager>,
     new_tab_views: HashMap<Uuid, GtkBox>,
     new_tab_compact: HashMap<Uuid, bool>,
     internal_views: HashMap<Uuid, SettingsPageHandle>,
@@ -67,11 +72,19 @@ struct WindowInner {
     autocomplete_selected: Option<usize>,
     sidebar_visible: bool,
     sidebar_width: i32,
+    is_incognito: bool,
+    website_blocker: WebsiteBlocker,
+    shield_lists: ShieldLists,
+    https_bypass: HttpsBypassAllowlist,
+    pending_http: HashMap<Uuid, (String, String)>,
+    blocked_sites: HashMap<Uuid, (String, BlockReason, String)>,
+    pending_popup: Option<String>,
 }
 
 #[derive(Clone)]
 struct BrowserController {
     self_weak: Weak<BrowserController>,
+    app: Application,
     inner: Rc<RefCell<WindowInner>>,
     shield: ShieldManager,
     window: ApplicationWindow,
@@ -91,6 +104,10 @@ struct BrowserController {
     forward_btn: Button,
     reload_btn: Button,
     site_shield_btn: Button,
+    site_info: SiteInfoPopover,
+    popup_revealer: gtk4::Revealer,
+    popup_label: Label,
+    popup_allow_btn: Button,
     progress_bar: ProgressBar,
     history_path: std::path::PathBuf,
     search_engine_dropdown: DropDown,
@@ -109,17 +126,39 @@ struct BrowserController {
 }
 
 pub fn build_and_present(app: &Application) {
+    build_window(app, false);
+}
+
+pub fn build_incognito_and_present(app: &Application) {
+    build_window(app, true);
+}
+
+fn build_window(app: &Application, incognito: bool) {
     if let Err(error) = register_icon_theme() {
         eprintln!("pane: failed to register bundled icons: {error}");
     }
     let space_theme = SpaceThemeProvider::new();
 
-    let restored_session = load_session(&session_path());
+    let restored_session = if incognito {
+        SessionData::default()
+    } else {
+        load_session(&session_path())
+    };
     let restored_sidebar_width = clamp_sidebar_width(restored_session.sidebar_width);
     let settings = load_settings(&settings_path());
     let history_path = data_dir().join("history.json");
-    let history = HistoryStore::load(&history_path);
+    let history = if incognito {
+        HistoryStore::default()
+    } else {
+        HistoryStore::load(&history_path)
+    };
     let spaces = SpaceStore::load(&SpaceStore::spaces_path());
+    let website_blocker = WebsiteBlocker::load(&data_dir().join("website_blocker.json"));
+    let shield_lists = ShieldLists::load(&data_dir().join("shield_lists.json"));
+    let additional_rules_json = shield_lists.compile_json().unwrap_or_else(|error| {
+        eprintln!("pane: failed to compile saved Shield lists: {error}");
+        "[]".to_string()
+    });
     let active_space_id = spaces
         .get(restored_session.active_space_id)
         .map_or(PERSONAL_SPACE_ID, |space| space.id);
@@ -128,11 +167,16 @@ pub fn build_and_present(app: &Application) {
         .map_or(SpaceAccent::None, |space| space.accent);
     space_theme.apply(&settings.theme, active_accent);
     let pins = PinStore::load(&PinStore::pins_path());
-    let shield = ShieldManager::new(
+    let shield = ShieldManager::new_with_additional_rules(
         restored_session.shield_enabled,
         restored_session.shield_paused_hosts.clone(),
+        additional_rules_json,
     );
-    let network_session = build_persistent_session();
+    let network_session = if incognito {
+        NetworkSession::new_ephemeral()
+    } else {
+        build_persistent_session()
+    };
     let mut sessions = HashMap::new();
     sessions.insert(PERSONAL_SPACE_ID, network_session.clone());
     let mut restored_tabs = restored_session.to_lazy_tabs();
@@ -141,6 +185,7 @@ pub fn build_and_present(app: &Application) {
             tab.space_id = PERSONAL_SPACE_ID;
         }
     }
+
     let tab_list =
         if restored_session.version < SESSION_VERSION && active_space_id == PERSONAL_SPACE_ID {
             TabList::from_restored(restored_tabs, restored_session.active_tab_id)
@@ -213,7 +258,7 @@ pub fn build_and_present(app: &Application) {
     address_entry.set_placeholder_text(Some("Search or enter website"));
     address_entry.set_max_width_chars(68);
     address_entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("pane-search-symbolic"));
-    address_entry.set_icon_activatable(EntryIconPosition::Primary, false);
+    address_entry.set_icon_activatable(EntryIconPosition::Primary, true);
     address_entry
         .set_icon_tooltip_text(EntryIconPosition::Primary, Some("Search or enter website"));
 
@@ -299,10 +344,13 @@ pub fn build_and_present(app: &Application) {
     let open_settings_btn =
         left_aligned_flat_button("Open Full Settings (Ctrl+,)", "pane-settings-action");
     let run_welcome_btn = left_aligned_flat_button("Run Welcome Setup", "pane-settings-action");
+    let incognito_btn = left_aligned_flat_button("New Incognito Window", "pane-settings-action");
+    incognito_btn.set_tooltip_text(Some("New Incognito Window (Ctrl+Shift+N)"));
     settings_content.append(&quick_theme_label);
     settings_content.append(&quick_theme_row);
     settings_content.append(&open_settings_btn);
     settings_content.append(&run_welcome_btn);
+    settings_content.append(&incognito_btn);
 
     let settings_popover = Popover::new();
     settings_popover.set_child(Some(&settings_content));
@@ -346,6 +394,9 @@ pub fn build_and_present(app: &Application) {
     }
     let end_toolbar_box = GtkBox::new(Orientation::Horizontal, 2);
     end_toolbar_box.add_css_class("pane-toolbar");
+    let incognito_badge = Label::new(Some("Incognito"));
+    incognito_badge.add_css_class("pane-incognito-badge");
+    incognito_badge.set_visible(incognito);
     for widget in [
         site_shield_btn.clone().upcast::<gtk4::Widget>(),
         downloads.button().upcast(),
@@ -358,6 +409,9 @@ pub fn build_and_present(app: &Application) {
     header_bar.pack_start(&start_toolbar_box);
     header_bar.set_title_widget(Some(&address_entry));
     header_bar.pack_end(&end_toolbar_box);
+    if incognito {
+        header_bar.pack_end(&incognito_badge);
+    }
 
     let progress_bar = ProgressBar::new();
     progress_bar.add_css_class("pane-progress");
@@ -369,6 +423,26 @@ pub fn build_and_present(app: &Application) {
     let find_bar = FindBar::new();
     main_col.append(&progress_bar);
     main_col.append(&find_bar.widget());
+    let popup_revealer = gtk4::Revealer::new();
+    popup_revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
+    popup_revealer.set_transition_duration(STRUCTURAL_MS);
+    popup_revealer.set_reveal_child(false);
+    popup_revealer.add_css_class("pane-popup-notice");
+    let popup_row = GtkBox::new(Orientation::Horizontal, 8);
+    let popup_label = Label::new(Some(""));
+    popup_label.set_hexpand(true);
+    popup_label.set_halign(Align::Start);
+    let popup_allow_btn = Button::with_label("Allow once");
+    popup_allow_btn.add_css_class("flat");
+    popup_allow_btn.add_css_class("pane-settings-action");
+    let popup_dismiss_btn = Button::with_label("Dismiss");
+    popup_dismiss_btn.add_css_class("flat");
+    popup_dismiss_btn.add_css_class("pane-settings-action");
+    popup_row.append(&popup_label);
+    popup_row.append(&popup_allow_btn);
+    popup_row.append(&popup_dismiss_btn);
+    popup_revealer.set_child(Some(&popup_row));
+    main_col.append(&popup_revealer);
     main_col.append(&stage.widget());
 
     let autocomplete_box = GtkBox::new(Orientation::Vertical, 2);
@@ -406,9 +480,11 @@ pub fn build_and_present(app: &Application) {
     let initial_sidebar_side = settings.sidebar_side;
     let controller = Rc::new_cyclic(|weak| BrowserController {
         self_weak: weak.clone(),
+        app: app.clone(),
         inner: Rc::new(RefCell::new(WindowInner {
             tabs: tab_list,
             webviews: HashMap::new(),
+            user_content_managers: HashMap::new(),
             new_tab_views: HashMap::new(),
             new_tab_compact: HashMap::new(),
             internal_views: HashMap::new(),
@@ -425,6 +501,13 @@ pub fn build_and_present(app: &Application) {
             autocomplete_selected: None,
             sidebar_visible: restored_session.sidebar_visible,
             sidebar_width: restored_sidebar_width,
+            is_incognito: incognito,
+            website_blocker,
+            shield_lists,
+            https_bypass: HttpsBypassAllowlist::default(),
+            pending_http: HashMap::new(),
+            blocked_sites: HashMap::new(),
+            pending_popup: None,
         })),
         shield,
         window: window.clone(),
@@ -457,6 +540,28 @@ pub fn build_and_present(app: &Application) {
         forward_btn,
         reload_btn,
         site_shield_btn,
+        site_info: SiteInfoPopover::new(
+            &address_entry,
+            {
+                let weak = weak.clone();
+                move || {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.toggle_shield_for_active_site();
+                    }
+                }
+            },
+            {
+                let weak = weak.clone();
+                move || {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.clear_active_site_data();
+                    }
+                }
+            },
+        ),
+        popup_revealer,
+        popup_label,
+        popup_allow_btn,
         progress_bar,
         history_path,
         search_engine_dropdown,
@@ -509,11 +614,44 @@ pub fn build_and_present(app: &Application) {
             ctrl.open_welcome_setup();
         });
     }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        incognito_btn.connect_clicked(move |_| {
+            popover.popdown();
+            build_incognito_and_present(&ctrl.app);
+        });
+    }
+    {
+        let site_info = controller.site_info.clone();
+        address_entry.connect_icon_press(move |_, position| {
+            if position == EntryIconPosition::Primary {
+                site_info.show();
+            }
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        popup_allow_btn.connect_clicked(move |_| {
+            let url = ctrl.inner.borrow_mut().pending_popup.take();
+            ctrl.popup_revealer.set_reveal_child(false);
+            if let Some(url) = url {
+                ctrl.open_url_in_new_tab(url);
+            }
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        popup_dismiss_btn.connect_clicked(move |_| {
+            ctrl.inner.borrow_mut().pending_popup = None;
+            ctrl.popup_revealer.set_reveal_child(false);
+        });
+    }
     controller.wire_shortcuts();
     controller.apply_toolbar_settings();
 
     let initial_settings = controller.inner.borrow().settings.clone();
-    if initial_settings.onboarding_completed_version < CURRENT_ONBOARDING_VERSION {
+    if !incognito && initial_settings.onboarding_completed_version < CURRENT_ONBOARDING_VERSION {
         controller.open_welcome_setup();
     }
 
@@ -586,6 +724,18 @@ pub fn build_and_present(app: &Application) {
                 source_id.remove();
             }
             ctrl.persist_session();
+            let clear_on_exit = {
+                let inner = ctrl.inner.borrow();
+                !inner.is_incognito && inner.settings.privacy.clear_on_exit
+            };
+            if clear_on_exit {
+                ctrl.clear_browsing_data(ClearBrowsingDataOptions {
+                    history: true,
+                    cookies_and_site_data: true,
+                    cache: true,
+                    downloads: false,
+                });
+            }
             glib::Propagation::Proceed
         });
     }
@@ -938,11 +1088,7 @@ impl BrowserController {
         {
             let ctrl = self.clone();
             clear_history_btn.connect_clicked(move |_| {
-                ctrl.inner.borrow_mut().history.clear();
-                if let Err(error) = ctrl.inner.borrow().history.save(&ctrl.history_path) {
-                    eprintln!("pane: failed to clear browsing history: {error}");
-                }
-                ctrl.update_autocomplete(&ctrl.address_entry.text());
+                ctrl.clear_history();
             });
         }
 
@@ -1004,6 +1150,130 @@ impl BrowserController {
         }
     }
 
+    fn set_shield_data(&self, blocker: WebsiteBlocker, lists: ShieldLists) {
+        let rules = match lists.compile_json() {
+            Ok(rules) => rules,
+            Err(error) => {
+                eprintln!("pane: failed to compile Shield lists: {error}");
+                return;
+            }
+        };
+        if let Err(error) = blocker.save(&data_dir().join("website_blocker.json")) {
+            eprintln!("pane: failed to save Website Blocker settings: {error}");
+            return;
+        }
+        if let Err(error) = lists.save(&data_dir().join("shield_lists.json")) {
+            eprintln!("pane: failed to save Shield list settings: {error}");
+            return;
+        }
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.website_blocker = blocker;
+            inner.shield_lists = lists;
+        }
+        self.shield.set_additional_rules(rules);
+        let webviews = self
+            .inner
+            .borrow()
+            .webviews
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for webview in webviews {
+            webview.reload();
+        }
+        self.refresh_ui();
+    }
+
+    fn export_backup(&self, passphrase: &str, path: &std::path::Path) -> Result<(), String> {
+        let (settings, blocker, lists) = {
+            let inner = self.inner.borrow();
+            (
+                inner
+                    .settings
+                    .export_settings_json()
+                    .map_err(|error| error.to_string())?,
+                serde_json::to_string_pretty(&inner.website_blocker)
+                    .map_err(|error| error.to_string())?,
+                serde_json::to_string_pretty(&inner.shield_lists)
+                    .map_err(|error| error.to_string())?,
+            )
+        };
+        let read_or_default =
+            |path: &std::path::Path, fallback: &str| match std::fs::read_to_string(path) {
+                Ok(contents) => Ok(contents),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    Ok(fallback.to_string())
+                }
+                Err(error) => Err(error.to_string()),
+            };
+        let spaces = read_or_default(
+            &SpaceStore::spaces_path(),
+            &serde_json::to_string(&SpaceStore::default()).map_err(|error| error.to_string())?,
+        )?;
+        let pins = read_or_default(
+            &PinStore::pins_path(),
+            &serde_json::to_string(&PinStore::default()).map_err(|error| error.to_string())?,
+        )?;
+        let payload = BackupPayload {
+            settings_json: settings,
+            spaces_json: spaces,
+            pins_json: pins,
+            website_blocker_json: blocker,
+            shield_lists_json: lists,
+        };
+        let encrypted =
+            export_encrypted_backup(passphrase, &payload).map_err(|error| error.to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(path, encrypted).map_err(|error| error.to_string())
+    }
+
+    fn import_backup(&self, passphrase: &str, path: &std::path::Path) -> Result<Settings, String> {
+        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        let payload =
+            import_encrypted_backup(passphrase, &bytes).map_err(|error| error.to_string())?;
+        let settings = Settings::import_settings_json(&payload.settings_json)
+            .map_err(|error| error.to_string())?;
+        let spaces: SpaceStore =
+            serde_json::from_str(&payload.spaces_json).map_err(|error| error.to_string())?;
+        let pins: PinStore =
+            serde_json::from_str(&payload.pins_json).map_err(|error| error.to_string())?;
+        let blocker: WebsiteBlocker = serde_json::from_str(&payload.website_blocker_json)
+            .map_err(|error| error.to_string())?;
+        let lists: ShieldLists =
+            serde_json::from_str(&payload.shield_lists_json).map_err(|error| error.to_string())?;
+
+        save_settings(&settings_path(), &settings).map_err(|error| error.to_string())?;
+        spaces
+            .save(&SpaceStore::spaces_path())
+            .map_err(|error| error.to_string())?;
+        pins.save(&PinStore::pins_path())
+            .map_err(|error| error.to_string())?;
+        blocker
+            .save(&data_dir().join("website_blocker.json"))
+            .map_err(|error| error.to_string())?;
+        lists
+            .save(&data_dir().join("shield_lists.json"))
+            .map_err(|error| error.to_string())?;
+
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.spaces = spaces;
+            inner.pins = pins;
+            inner.website_blocker = blocker.clone();
+            inner.shield_lists = lists.clone();
+            if inner.spaces.get(inner.active_space_id).is_none() {
+                inner.active_space_id = PERSONAL_SPACE_ID;
+            }
+        }
+        self.set_shield_data(blocker, lists);
+        self.apply_settings(settings);
+        self.refresh_ui();
+        Ok(self.inner.borrow().settings.clone())
+    }
+
     fn wire_shortcuts(&self) {
         let key_ctrl = EventControllerKey::new();
         key_ctrl.set_propagation_phase(PropagationPhase::Capture);
@@ -1020,6 +1290,10 @@ impl BrowserController {
                     return glib::Propagation::Stop;
                 }
                 match key {
+                    gdk::Key::n | gdk::Key::N if has_shift => {
+                        build_incognito_and_present(&ctrl.app);
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::l | gdk::Key::L => {
                         ctrl.focus_address_bar();
                         return glib::Propagation::Stop;
@@ -1422,11 +1696,14 @@ impl BrowserController {
             active_id,
             active_is_blank,
             sessions,
+            content_managers,
+            privacy_changed,
             privacy,
         ) = {
             let mut inner = self.inner.borrow_mut();
             let side_changed = inner.settings.sidebar_side != settings.sidebar_side;
             let new_tab_changed = inner.settings.new_tab != settings.new_tab;
+            let privacy_changed = inner.settings.privacy != settings.privacy;
             inner.settings = settings.clone();
             (
                 inner.active_space_id,
@@ -1436,6 +1713,12 @@ impl BrowserController {
                 inner.tabs.active_id(),
                 inner.tabs.active().is_some_and(|tab| tab.url.is_empty()),
                 inner.sessions.values().cloned().collect::<Vec<_>>(),
+                inner
+                    .user_content_managers
+                    .values()
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                privacy_changed,
                 settings.privacy.clone(),
             )
         };
@@ -1454,6 +1737,9 @@ impl BrowserController {
         for session in sessions {
             crate::ui::webview::apply_session_privacy(&session, &privacy);
         }
+        for manager in content_managers {
+            crate::ui::webview::apply_privacy_scripts(&manager, &privacy);
+        }
         let webviews = self
             .inner
             .borrow()
@@ -1464,6 +1750,18 @@ impl BrowserController {
         for webview in webviews {
             if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
                 settings.set_enable_webrtc(!privacy.webrtc_protection);
+            }
+        }
+        if privacy_changed {
+            let webviews = self
+                .inner
+                .borrow()
+                .webviews
+                .values()
+                .cloned()
+                .collect::<Vec<_>>();
+            for webview in webviews {
+                webview.reload();
             }
         }
         if side_changed {
@@ -1582,6 +1880,7 @@ impl BrowserController {
         let settings = self.inner.borrow().settings.clone();
         let update_ctrl = self.clone();
         let complete_ctrl = self.clone();
+        let backup_ctrl = self.clone();
         let page = build_welcome_page(
             settings,
             self.shield.is_enabled(),
@@ -1594,6 +1893,7 @@ impl BrowserController {
                 let controller = self.clone();
                 Rc::new(move |enabled| controller.set_global_shield(enabled))
             },
+            Rc::new(move |passphrase, path| backup_ctrl.import_backup(&passphrase, &path)),
         );
         self.window_stack.add_named(&page, Some("welcome"));
         self.set_welcome_visible(true);
@@ -1621,11 +1921,183 @@ impl BrowserController {
     }
 
     fn clear_history(&self) {
-        self.inner.borrow_mut().history.clear();
-        if let Err(error) = self.inner.borrow().history.save(&self.history_path) {
-            eprintln!("pane: failed to clear browsing history: {error}");
+        self.clear_browsing_data(ClearBrowsingDataOptions {
+            history: true,
+            ..ClearBrowsingDataOptions::default()
+        });
+    }
+
+    fn clear_browsing_data(&self, options: ClearBrowsingDataOptions) {
+        if options.history {
+            self.inner.borrow_mut().history.clear();
+            if !self.inner.borrow().is_incognito {
+                if let Err(error) = self.inner.borrow().history.save(&self.history_path) {
+                    eprintln!("pane: failed to clear browsing history: {error}");
+                }
+            }
+            self.update_autocomplete(&self.address_entry.text());
         }
-        self.update_autocomplete(&self.address_entry.text());
+        let sessions = self
+            .inner
+            .borrow()
+            .sessions
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for session in sessions {
+            let Some(manager) = session.website_data_manager() else {
+                continue;
+            };
+            if options.cookies_and_site_data {
+                manager.clear(
+                    WebsiteDataTypes::ALL,
+                    gtk4::glib::TimeSpan::ZERO,
+                    None::<&gtk4::gio::Cancellable>,
+                    |result| {
+                        if let Err(error) = result {
+                            eprintln!("pane: failed to clear website data: {error}");
+                        }
+                    },
+                );
+            } else if options.cache {
+                manager.clear(
+                    WebsiteDataTypes::DISK_CACHE | WebsiteDataTypes::MEMORY_CACHE,
+                    gtk4::glib::TimeSpan::ZERO,
+                    None::<&gtk4::gio::Cancellable>,
+                    |result| {
+                        if let Err(error) = result {
+                            eprintln!("pane: failed to clear web cache: {error}");
+                        }
+                    },
+                );
+            }
+        }
+        if options.downloads {
+            self.downloads.clear_finished();
+        }
+    }
+
+    fn clear_active_site_data(&self) {
+        let (host, space_id) = {
+            let inner = self.inner.borrow();
+            let Some(tab) = inner.tabs.active() else {
+                return;
+            };
+            (web_host(&tab.url), tab.space_id)
+        };
+        let Some(host) = host else {
+            return;
+        };
+        let session = self.session_for_space(space_id);
+        let Some(manager) = session.website_data_manager() else {
+            return;
+        };
+        let target_host = host.clone();
+        let manager_for_remove = manager.clone();
+        let site_info = self.site_info.clone();
+        manager.fetch(
+            WebsiteDataTypes::ALL,
+            None::<&gtk4::gio::Cancellable>,
+            move |result| match result {
+                Ok(records) => {
+                    let matches = records
+                        .iter()
+                        .filter(|record| {
+                            record.name().is_some_and(|name| {
+                                let name = name.to_ascii_lowercase();
+                                name == target_host || name.ends_with(&format!(".{target_host}"))
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    if !matches.is_empty() {
+                        let site_info = site_info.clone();
+                        let host_done = target_host.clone();
+                        manager_for_remove.remove(
+                            WebsiteDataTypes::ALL,
+                            &matches,
+                            None::<&gtk4::gio::Cancellable>,
+                            move |result| match result {
+                                Ok(()) => site_info.set_cleared(&host_done),
+                                Err(error) => eprintln!("pane: failed to clear site data: {error}"),
+                            },
+                        );
+                    } else {
+                        site_info.set_cleared(&target_host);
+                    }
+                }
+                Err(error) => eprintln!("pane: failed to inspect site data: {error}"),
+            },
+        );
+    }
+
+    fn show_popup_blocked(&self, url: String) {
+        let host = normalized_host(&url).unwrap_or_else(|| "this site".to_string());
+        self.popup_label
+            .set_text(&format!("Popup blocked from {host}"));
+        self.inner.borrow_mut().pending_popup = Some(url);
+        self.popup_revealer.set_reveal_child(true);
+    }
+
+    fn show_https_interstitial(&self, tab_id: Uuid, url: String) {
+        let (old_wv, old_internal) = {
+            let mut inner = self.inner.borrow_mut();
+            let previous = inner
+                .tabs
+                .get(tab_id)
+                .map(|tab| tab.url.clone())
+                .unwrap_or_default();
+            inner.blocked_sites.remove(&tab_id);
+            inner.pending_http.insert(tab_id, (url, previous));
+            if let Some(tab) = inner.tabs.get_mut(tab_id) {
+                tab.url = InternalRoute::SettingsPrivacy.url().to_string();
+                tab.title = "HTTPS-Only Warning".to_string();
+                tab.is_built = false;
+                tab.is_loading = false;
+            }
+            inner.internal_routes.remove(&tab_id);
+            (
+                inner.webviews.remove(&tab_id),
+                inner.internal_views.remove(&tab_id),
+            )
+        };
+        if let Some(wv) = old_wv {
+            self.detach_and_remove_webview(tab_id, wv);
+        }
+        if let Some(handle) = old_internal {
+            self.stage.remove_internal(tab_id, &handle.root);
+        }
+        self.activate_tab(tab_id, true);
+    }
+
+    fn show_blocked_site(&self, tab_id: Uuid, host: String, reason: BlockReason) {
+        let (old_wv, old_internal) = {
+            let mut inner = self.inner.borrow_mut();
+            let previous = inner
+                .tabs
+                .get(tab_id)
+                .map(|tab| tab.url.clone())
+                .unwrap_or_default();
+            inner.pending_http.remove(&tab_id);
+            inner.blocked_sites.insert(tab_id, (host, reason, previous));
+            if let Some(tab) = inner.tabs.get_mut(tab_id) {
+                tab.url = InternalRoute::Shield.url().to_string();
+                tab.title = "Website Blocked".to_string();
+                tab.is_built = false;
+                tab.is_loading = false;
+            }
+            inner.internal_routes.remove(&tab_id);
+            (
+                inner.webviews.remove(&tab_id),
+                inner.internal_views.remove(&tab_id),
+            )
+        };
+        if let Some(wv) = old_wv {
+            self.detach_and_remove_webview(tab_id, wv);
+        }
+        if let Some(handle) = old_internal {
+            self.stage.remove_internal(tab_id, &handle.root);
+        }
+        self.activate_tab(tab_id, true);
     }
 
     fn toggle_sidebar(&self) {
@@ -1784,6 +2256,9 @@ impl BrowserController {
                 .collect::<Vec<_>>();
             for id in &removed_tabs {
                 inner.favicons.remove(id);
+                inner.pending_http.remove(id);
+                inner.blocked_sites.remove(id);
+                inner.user_content_managers.remove(id);
             }
             inner.pins.remove_space(space_id);
             inner.splits.remove_space(space_id);
@@ -1847,6 +2322,8 @@ impl BrowserController {
             tab.is_built = false;
             tab.is_loading = false;
             inner.favicons.remove(&tab_id);
+            inner.pending_http.remove(&tab_id);
+            inner.blocked_sites.remove(&tab_id);
             let removed_webview = inner.webviews.remove(&tab_id);
             let removed_page = inner.new_tab_views.remove(&tab_id);
             inner.new_tab_compact.remove(&tab_id);
@@ -2260,7 +2737,42 @@ impl BrowserController {
 
     fn detach_and_remove_webview(&self, tab_id: Uuid, webview: WebView) {
         self.find_bar.detach_webview(&webview);
+        self.inner
+            .borrow_mut()
+            .user_content_managers
+            .remove(&tab_id);
         self.stage.remove_webview(tab_id, &webview);
+    }
+
+    fn return_from_interstitial(&self, tab_id: Uuid, previous_url: &str, blocked_target: &str) {
+        let (prev_to_load, old_handle) = {
+            let mut inner = self.inner.borrow_mut();
+            inner.pending_http.remove(&tab_id);
+            inner.blocked_sites.remove(&tab_id);
+            inner.tabs.select(tab_id);
+            if !previous_url.is_empty()
+                && previous_url != blocked_target
+                && InternalRoute::parse(previous_url).is_none()
+            {
+                (Some(previous_url.to_string()), None)
+            } else {
+                inner.internal_routes.remove(&tab_id);
+                if let Some(tab) = inner.tabs.get_mut(tab_id) {
+                    tab.url.clear();
+                    tab.title = "New Tab".to_string();
+                    tab.is_built = false;
+                }
+                (None, inner.internal_views.remove(&tab_id))
+            }
+        };
+        if let Some(handle) = old_handle {
+            self.stage.remove_internal(tab_id, &handle.root);
+        }
+        if let Some(prev) = prev_to_load {
+            self.navigate_active(&prev);
+        } else {
+            self.activate_tab(tab_id, true);
+        }
     }
 
     fn close_active_tab(&self) {
@@ -2289,6 +2801,8 @@ impl BrowserController {
                 .split_for_tab(id)
                 .is_some_and(|split| self.stage.is_showing_split(split.id));
             inner.favicons.remove(&id);
+            inner.pending_http.remove(&id);
+            inner.blocked_sites.remove(&id);
             let wv = inner.webviews.remove(&id);
             let new_tab = inner.new_tab_views.remove(&id);
             inner.new_tab_compact.remove(&id);
@@ -2619,18 +3133,68 @@ impl BrowserController {
     }
 
     fn ensure_internal_view(&self, tab_id: Uuid, route: InternalRoute) -> Option<GtkBox> {
-        let (existing, existing_route) = {
+        let (existing, existing_route, pending_http) = {
             let inner = self.inner.borrow();
             (
                 inner.internal_views.get(&tab_id).cloned(),
                 inner.internal_routes.get(&tab_id).copied(),
+                inner.pending_http.get(&tab_id).cloned(),
             )
         };
-        if existing_route == Some(route) {
+        if route == InternalRoute::SettingsPrivacy {
+            if let Some((target_url, previous_url)) = pending_http {
+                if let Some(handle) = existing.clone() {
+                    self.stage.remove_internal(tab_id, &handle.root);
+                }
+                let weak = self.self_weak.clone();
+                let continue_url = target_url.clone();
+                let target_for_back = target_url.clone();
+                let root = build_https_interstitial(
+                    &target_url,
+                    Rc::new(move || {
+                        if let Some(controller) = weak.upgrade() {
+                            {
+                                let mut inner = controller.inner.borrow_mut();
+                                inner.pending_http.remove(&tab_id);
+                                if let Some(host) = normalized_host(&continue_url) {
+                                    inner.https_bypass.allow_for_session(&host);
+                                }
+                                inner.tabs.select(tab_id);
+                            }
+                            controller.navigate_active(&continue_url);
+                        }
+                    }),
+                    {
+                        let weak = self.self_weak.clone();
+                        Rc::new(move || {
+                            if let Some(controller) = weak.upgrade() {
+                                controller.return_from_interstitial(
+                                    tab_id,
+                                    &previous_url,
+                                    &target_for_back,
+                                );
+                            }
+                        })
+                    },
+                );
+                let handle = SettingsPageHandle::from_root(root);
+                let root = handle.root.clone();
+                let mut inner = self.inner.borrow_mut();
+                inner.internal_views.insert(tab_id, handle);
+                inner.internal_routes.insert(tab_id, route);
+                return Some(root);
+            }
+        }
+        let blocked_entry = if route == InternalRoute::Shield {
+            self.inner.borrow().blocked_sites.get(&tab_id).cloned()
+        } else {
+            None
+        };
+        if existing_route == Some(route) && blocked_entry.is_none() {
             return existing.map(|handle| handle.root);
         }
         if let Some(handle) = existing {
-            if handle.select_route(route) {
+            if blocked_entry.is_none() && handle.select_route(route) {
                 self.inner
                     .borrow_mut()
                     .internal_routes
@@ -2653,6 +3217,23 @@ impl BrowserController {
             }
         });
         let weak = self.self_weak.clone();
+        let blocked_for_back = blocked_entry.clone();
+        let on_back = Rc::new(move || {
+            if let Some(controller) = weak.upgrade() {
+                if let Some((host, _, previous_url)) = blocked_for_back.as_ref() {
+                    controller.return_from_interstitial(tab_id, previous_url, host);
+                } else if let Some(webview) = controller.active_webview() {
+                    if webview.can_go_back() {
+                        webview.go_back();
+                    } else {
+                        controller.return_from_interstitial(tab_id, "", "");
+                    }
+                } else {
+                    controller.return_from_interstitial(tab_id, "", "");
+                }
+            }
+        });
+        let weak = self.self_weak.clone();
         let on_welcome = Rc::new(move || {
             if let Some(controller) = weak.upgrade() {
                 let mut settings = controller.inner.borrow().settings.clone();
@@ -2662,9 +3243,9 @@ impl BrowserController {
             }
         });
         let weak = self.self_weak.clone();
-        let on_clear_history = Rc::new(move || {
+        let on_clear_data = Rc::new(move |options| {
             if let Some(controller) = weak.upgrade() {
-                controller.clear_history();
+                controller.clear_browsing_data(options);
             }
         });
         let weak = self.self_weak.clone();
@@ -2673,6 +3254,43 @@ impl BrowserController {
                 controller.set_global_shield(enabled);
             }
         });
+        let weak = self.self_weak.clone();
+        let on_shield_data_change = Rc::new(move |blocker, lists| {
+            if let Some(controller) = weak.upgrade() {
+                controller.set_shield_data(blocker, lists);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_backup_export = Rc::new(move |passphrase, path| {
+            weak.upgrade()
+                .ok_or_else(|| "Browser window is no longer available.".to_string())?
+                .export_backup(&passphrase, &path)
+        });
+        let weak = self.self_weak.clone();
+        let on_backup_import = Rc::new(move |passphrase, path| {
+            weak.upgrade()
+                .ok_or_else(|| "Browser window is no longer available.".to_string())?
+                .import_backup(&passphrase, &path)
+                .map(|_| ())
+        });
+        let (website_blocker, shield_lists, blocked_count, blocked_site) = {
+            let inner = self.inner.borrow();
+            let blocked_count = inner
+                .shield_lists
+                .lists
+                .iter()
+                .chain(&inner.shield_lists.custom_subscriptions)
+                .filter(|list| list.enabled)
+                .map(|list| list.domains.len())
+                .sum::<usize>()
+                + inner.website_blocker.custom_blocked_domains.len();
+            (
+                inner.website_blocker.clone(),
+                inner.shield_lists.clone(),
+                blocked_count,
+                blocked_entry.map(|(host, reason, _)| (host, reason)),
+            )
+        };
         let handle = build_settings_page(
             route,
             settings,
@@ -2680,9 +3298,17 @@ impl BrowserController {
             SettingsPageCallbacks {
                 on_change,
                 on_route,
+                on_back,
                 on_welcome,
-                on_clear_history,
+                on_clear_data,
                 on_shield_change,
+                on_shield_data_change,
+                on_backup_export,
+                on_backup_import,
+                website_blocker,
+                shield_lists,
+                blocked_count,
+                blocked_site,
             },
         );
         let stale_new_tab = {
@@ -2719,23 +3345,43 @@ impl BrowserController {
     }
 
     fn navigate_active(&self, url: &str) {
+        let sanitized = {
+            let inner = self.inner.borrow();
+            if inner.settings.privacy.strip_tracking_params {
+                strip_tracking_params(url)
+            } else {
+                url.to_string()
+            }
+        };
+        let url = sanitized.as_str();
         let active_id = { self.inner.borrow().tabs.active_id() };
         let Some(active_id) = active_id else {
             return;
         };
 
-        if InternalRoute::parse(url).is_some() {
-            let old_webview = {
+        if let Some(route) = InternalRoute::parse(url) {
+            let (old_webview, stale_internal) = {
                 let mut inner = self.inner.borrow_mut();
+                inner.pending_http.remove(&active_id);
+                let cleared_block = inner.blocked_sites.remove(&active_id).is_some();
+                let stale_internal = if route == InternalRoute::Shield && cleared_block {
+                    inner.internal_routes.remove(&active_id);
+                    inner.internal_views.remove(&active_id)
+                } else {
+                    None
+                };
                 if let Some(tab) = inner.tabs.get_mut(active_id) {
                     tab.url = url.to_string();
                     tab.title = fallback_title(url);
                     tab.is_built = false;
                 }
-                inner.webviews.remove(&active_id)
+                (inner.webviews.remove(&active_id), stale_internal)
             };
             if let Some(webview) = old_webview {
                 self.detach_and_remove_webview(active_id, webview);
+            }
+            if let Some(handle) = stale_internal {
+                self.stage.remove_internal(active_id, &handle.root);
             }
             self.activate_tab(active_id, true);
             return;
@@ -2743,6 +3389,8 @@ impl BrowserController {
 
         let old_internal = {
             let mut inner = self.inner.borrow_mut();
+            inner.pending_http.remove(&active_id);
+            inner.blocked_sites.remove(&active_id);
             inner.internal_routes.remove(&active_id);
             inner.internal_views.remove(&active_id)
         };
@@ -2777,6 +3425,13 @@ impl BrowserController {
     fn session_for_space(&self, space_id: Uuid) -> NetworkSession {
         let session = {
             let inner = self.inner.borrow();
+            if inner.is_incognito {
+                return inner
+                    .sessions
+                    .get(&PERSONAL_SPACE_ID)
+                    .expect("incognito session is initialized")
+                    .clone();
+            }
             let space = inner
                 .spaces
                 .get(space_id)
@@ -2820,6 +3475,11 @@ impl BrowserController {
             let ctrl_new_tab = self.clone();
             let ctrl_finished = self.clone();
             let ctrl_favicon = self.clone();
+            let ctrl_popup = self.clone();
+            let ctrl_http = self.clone();
+            let ctrl_blocked = self.clone();
+            let ctrl_check_blocked = self.clone();
+            let ctrl_bypass = self.clone();
 
             WebViewCallbacks {
                 on_title_changed: Rc::new(move |id, title| {
@@ -2863,11 +3523,35 @@ impl BrowserController {
                 on_open_new_tab: Rc::new(move |url| {
                     ctrl_new_tab.open_url_in_new_tab(url);
                 }),
+                on_popup_blocked: Rc::new(move |url| ctrl_popup.show_popup_blocked(url)),
+                on_http_warning: Rc::new(move |url| ctrl_http.show_https_interstitial(tab_id, url)),
+                on_blocked_site: Rc::new(move |host, reason| {
+                    ctrl_blocked.show_blocked_site(tab_id, host, reason)
+                }),
+                check_blocked_site: Rc::new(move |host| {
+                    ctrl_check_blocked
+                        .inner
+                        .borrow()
+                        .website_blocker
+                        .check_host(host)
+                }),
+                is_https_bypassed: Rc::new(move |host| {
+                    ctrl_bypass.inner.borrow().https_bypass.is_allowed(host)
+                }),
+                is_strip_tracking: {
+                    let ctrl = self.clone();
+                    Rc::new(move || ctrl.inner.borrow().settings.privacy.strip_tracking_params)
+                },
+                is_https_only: {
+                    let ctrl = self.clone();
+                    Rc::new(move || ctrl.inner.borrow().settings.privacy.https_only)
+                },
                 on_load_finished: Rc::new(move |id, url, title| {
                     if url.is_empty() {
                         return;
                     }
-                    {
+                    let is_incognito = ctrl_finished.inner.borrow().is_incognito;
+                    if !is_incognito {
                         let mut inner = ctrl_finished.inner.borrow_mut();
                         let title = if title.trim().is_empty() {
                             fallback_title(&url)
@@ -2877,10 +3561,11 @@ impl BrowserController {
                         inner
                             .history
                             .record_visit(&url, &title, current_unix_time());
-                    }
-                    let history = ctrl_finished.inner.borrow().history.clone();
-                    if let Err(error) = history.save(&ctrl_finished.history_path) {
-                        eprintln!("pane: failed to save browsing history: {error}");
+                        let history = inner.history.clone();
+                        drop(inner);
+                        if let Err(error) = history.save(&ctrl_finished.history_path) {
+                            eprintln!("pane: failed to save browsing history: {error}");
+                        }
                     }
                     if ctrl_finished.inner.borrow().tabs.active_id() == Some(id)
                         && ctrl_finished.address_entry.has_focus()
@@ -2913,7 +3598,7 @@ impl BrowserController {
             .unwrap_or(PERSONAL_SPACE_ID);
         let session = self.session_for_space(space_id);
         let privacy = self.inner.borrow().settings.privacy.clone();
-        let wv = build_webview(
+        let (wv, content_manager) = build_webview(
             tab_id,
             initial_url,
             initial_zoom,
@@ -2932,6 +3617,8 @@ impl BrowserController {
         }
         let internal_view = {
             let mut inner = self.inner.borrow_mut();
+            inner.pending_http.remove(&tab_id);
+            inner.blocked_sites.remove(&tab_id);
             inner.internal_routes.remove(&tab_id);
             inner.internal_views.remove(&tab_id)
         };
@@ -2942,6 +3629,7 @@ impl BrowserController {
         {
             let mut inner = self.inner.borrow_mut();
             inner.webviews.insert(tab_id, wv.clone());
+            inner.user_content_managers.insert(tab_id, content_manager);
             if let Some(tab) = inner.tabs.get_mut(tab_id) {
                 tab.is_built = true;
             }
@@ -2957,7 +3645,7 @@ impl BrowserController {
             .borrow()
             .tabs
             .active()
-            .and_then(|t| normalized_host(&t.url));
+            .and_then(|tab| web_host(&tab.url));
         let Some(host) = host else {
             return;
         };
@@ -3097,10 +3785,15 @@ impl BrowserController {
         }
 
         if let Some(tab) = active_tab.as_ref() {
+            let incognito = self.inner.borrow().is_incognito;
             let title = if tab.url.is_empty() {
                 "Pane".to_string()
             } else {
-                format!("{} — Pane", tab.display_title())
+                format!(
+                    "{}{} — Pane",
+                    if incognito { "Incognito · " } else { "" },
+                    tab.display_title()
+                )
             };
             self.window.set_title(Some(&title));
 
@@ -3142,7 +3835,7 @@ impl BrowserController {
                 );
                 self.address_entry.remove_css_class("is-secure");
             }
-            let zoom = normalized_host(&tab.url)
+            let zoom = web_host(&tab.url)
                 .map(|host| self.inner.borrow().settings.zoom_for_host(&host))
                 .unwrap_or(1.0);
             self.zoom_label.set_text(&format!("{:.0}%", zoom * 100.0));
@@ -3170,7 +3863,7 @@ impl BrowserController {
             self.progress_bar.set_visible(false);
         }
 
-        let host = active_tab.as_ref().and_then(|t| normalized_host(&t.url));
+        let host = active_tab.as_ref().and_then(|tab| web_host(&tab.url));
         let global_on = self.shield.is_enabled();
         set_left_button_text(
             &self.settings_shield_btn,
@@ -3215,6 +3908,18 @@ impl BrowserController {
                     .set_tooltip_text(Some("Shield applies to web pages"));
             }
         }
+        let http_bypassed = host
+            .as_deref()
+            .is_some_and(|host| self.inner.borrow().https_bypass.is_allowed(host));
+        self.site_info.update(
+            host.as_deref(),
+            active_tab
+                .as_ref()
+                .is_some_and(|tab| tab.url.starts_with("https://")),
+            host.as_deref()
+                .is_some_and(|host| self.shield.is_active_for(Some(host))),
+            http_bypassed,
+        );
     }
 
     fn update_progress(&self, progress: f64) {
@@ -3241,6 +3946,9 @@ impl BrowserController {
     }
 
     fn persist_session(&self) {
+        if self.inner.borrow().is_incognito {
+            return;
+        }
         let data = {
             let inner = self.inner.borrow();
             let paused_hosts = self.shield.paused_hosts();
@@ -3260,6 +3968,53 @@ impl BrowserController {
             eprintln!("pane: failed to save session: {err}");
         }
     }
+}
+
+fn build_https_interstitial(url: &str, on_continue: Rc<dyn Fn()>, on_back: Rc<dyn Fn()>) -> GtkBox {
+    let page = GtkBox::new(Orientation::Vertical, 16);
+    page.add_css_class("pane-https-interstitial");
+    page.set_hexpand(true);
+    page.set_vexpand(true);
+    page.set_halign(Align::Center);
+    page.set_valign(Align::Center);
+    page.set_margin_top(32);
+    page.set_margin_bottom(32);
+    page.set_margin_start(32);
+    page.set_margin_end(32);
+
+    let icon = icon_image("pane-lock-symbolic", 32);
+    icon.set_halign(Align::Center);
+    let title = Label::new(Some("HTTPS-Only Protection"));
+    title.add_css_class("pane-settings-title");
+    title.set_halign(Align::Center);
+    let detail = Label::new(Some(&format!(
+        "Pane stopped an unencrypted connection to {}. Continue only if you trust this network.",
+        normalized_host(url).unwrap_or_else(|| "this address".to_string())
+    )));
+    detail.add_css_class("pane-settings-caption");
+    detail.set_halign(Align::Center);
+    detail.set_justify(gtk4::Justification::Center);
+    detail.set_wrap(true);
+    detail.set_max_width_chars(64);
+
+    let actions = GtkBox::new(Orientation::Horizontal, 8);
+    actions.set_halign(Align::Center);
+    let go_back = Button::with_label("Go Back");
+    go_back.add_css_class("flat");
+    go_back.add_css_class("pane-outlined-action");
+    go_back.connect_clicked(move |_| on_back());
+    let continue_http = Button::with_label("Continue to HTTP anyway");
+    continue_http.add_css_class("flat");
+    continue_http.add_css_class("pane-settings-danger");
+    continue_http.connect_clicked(move |_| on_continue());
+    actions.append(&go_back);
+    actions.append(&continue_http);
+
+    page.append(&icon);
+    page.append(&title);
+    page.append(&detail);
+    page.append(&actions);
+    page
 }
 
 fn left_aligned_flat_button(text: &str, css_class: &str) -> Button {
@@ -3292,6 +4047,13 @@ fn save_pins(pins: &PinStore) {
     if let Err(error) = pins.save(&PinStore::pins_path()) {
         eprintln!("pane: failed to save Pins: {error}");
     }
+}
+
+fn web_host(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    matches!(parsed.scheme(), "http" | "https")
+        .then(|| normalized_host(url))
+        .flatten()
 }
 
 fn preset_search_engine(index: u32) -> Option<SearchEngine> {

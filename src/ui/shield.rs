@@ -15,7 +15,7 @@ use gtk4::glib;
 use webkit6::{UserContentFilter, UserContentFilterStore, UserContentManager};
 
 use crate::core::session::cache_dir;
-use crate::core::shield_rules::build_shield_rules;
+use crate::core::shield_rules::build_shield_rules_with_extra;
 
 #[derive(Clone)]
 pub struct ShieldManager {
@@ -35,10 +35,19 @@ struct ShieldInner {
     enabled: bool,
     paused_hosts: HashSet<String>,
     tracked: Vec<TrackedManager>,
+    additional_rules_json: String,
 }
 
 impl ShieldManager {
     pub fn new(enabled: bool, paused_hosts: Vec<String>) -> Self {
+        Self::new_with_additional_rules(enabled, paused_hosts, "[]".to_string())
+    }
+
+    pub fn new_with_additional_rules(
+        enabled: bool,
+        paused_hosts: Vec<String>,
+        additional_rules_json: String,
+    ) -> Self {
         let filter_dir = cache_dir().join("content-filters");
         let _ = fs::create_dir_all(&filter_dir);
         let store = UserContentFilterStore::new(&filter_dir.to_string_lossy());
@@ -50,6 +59,7 @@ impl ShieldManager {
             enabled,
             paused_hosts: paused_hosts.into_iter().collect(),
             tracked: Vec::new(),
+            additional_rules_json,
         };
 
         let manager = Self {
@@ -61,13 +71,21 @@ impl ShieldManager {
 
     /// Loads the cached compiled filter for the current rule hash, or compiles and saves it.
     pub fn prepare(&self) {
-        let (store, compiled_source) = {
+        let (store, extra_rules) = {
             let mut inner = self.inner.borrow_mut();
             if inner.filter.is_some() || inner.preparing {
                 return;
             }
             inner.preparing = true;
-            (inner.store.clone(), build_shield_rules())
+            (inner.store.clone(), inner.additional_rules_json.clone())
+        };
+        let compiled_source = match build_shield_rules_with_extra(&extra_rules) {
+            Ok(source) => source,
+            Err(error) => {
+                self.inner.borrow_mut().preparing = false;
+                eprintln!("pane: invalid custom Shield rules: {error}");
+                return;
+            }
         };
 
         let identifier = compiled_source.identifier;
@@ -76,8 +94,10 @@ impl ShieldManager {
         let this = self.clone();
         let store_for_save = store.clone();
 
-        store.load(&identifier, None::<&gio::Cancellable>, move |result| {
-            match result {
+        store.load(
+            &identifier,
+            None::<&gio::Cancellable>,
+            move |result| match result {
                 Ok(filter) => {
                     this.on_filter_ready(filter);
                 }
@@ -98,8 +118,8 @@ impl ShieldManager {
                         },
                     );
                 }
-            }
-        });
+            },
+        );
     }
 
     fn on_filter_ready(&self, filter: UserContentFilter) {
@@ -123,6 +143,32 @@ impl ShieldManager {
 
     pub fn paused_hosts(&self) -> Vec<String> {
         self.inner.borrow().paused_hosts.iter().cloned().collect()
+    }
+
+    pub fn set_additional_rules(&self, rules_json: String) {
+        let changed = {
+            let mut inner = self.inner.borrow_mut();
+            if inner.additional_rules_json == rules_json {
+                false
+            } else {
+                if let Some(filter) = inner.filter.take() {
+                    for entry in &mut inner.tracked {
+                        if let Some(manager) = entry.ucm.upgrade() {
+                            if entry.applied {
+                                manager.remove_filter(&filter);
+                            }
+                            entry.applied = false;
+                        }
+                    }
+                }
+                inner.additional_rules_json = rules_json;
+                inner.preparing = false;
+                true
+            }
+        };
+        if changed {
+            self.prepare();
+        }
     }
 
     pub fn toggle_global(&self) -> bool {
@@ -149,8 +195,7 @@ impl ShieldManager {
         let mut inner = self.inner.borrow_mut();
         Self::prune_dead_locked(&mut inner);
 
-        let should_apply =
-            inner.enabled && host.is_none_or(|h| !inner.paused_hosts.contains(h));
+        let should_apply = inner.enabled && host.is_none_or(|h| !inner.paused_hosts.contains(h));
         let mut applied = false;
         if should_apply {
             if let Some(filter) = inner.filter.as_ref() {

@@ -7,11 +7,14 @@ use uuid::Uuid;
 use webkit6::prelude::*;
 use webkit6::{
     CookieAcceptPolicy, HardwareAccelerationPolicy, LoadEvent, NavigationPolicyDecision,
-    NetworkSession, PolicyDecisionType, Settings, UserContentManager, WebView,
+    NetworkSession, PolicyDecisionType, Settings, UserContentInjectedFrames, UserContentManager,
+    UserScript, UserScriptInjectionTime, WebView,
 };
 
 use crate::core::address::normalized_host;
+use crate::core::blocker::BlockReason;
 use crate::core::ids::PERSONAL_SPACE_ID;
+use crate::core::privacy::strip_tracking_params;
 use crate::core::session::{cache_dir, data_dir};
 use crate::core::settings::PrivacySettings;
 use crate::ui::shield::ShieldManager;
@@ -23,6 +26,13 @@ pub struct WebViewCallbacks {
     pub on_loading_changed: Rc<dyn Fn(Uuid, bool)>,
     pub on_progress_changed: Rc<dyn Fn(Uuid, f64)>,
     pub on_open_new_tab: Rc<dyn Fn(String)>,
+    pub on_popup_blocked: Rc<dyn Fn(String)>,
+    pub on_http_warning: Rc<dyn Fn(String)>,
+    pub on_blocked_site: Rc<dyn Fn(String, BlockReason)>,
+    pub check_blocked_site: Rc<dyn Fn(&str) -> Option<BlockReason>>,
+    pub is_https_bypassed: Rc<dyn Fn(&str) -> bool>,
+    pub is_strip_tracking: Rc<dyn Fn() -> bool>,
+    pub is_https_only: Rc<dyn Fn() -> bool>,
     pub on_load_finished: Rc<dyn Fn(Uuid, String, String)>,
     pub on_favicon_changed: Rc<dyn Fn(Uuid, Option<gdk::Texture>)>,
 }
@@ -74,6 +84,33 @@ pub fn apply_session_privacy(session: &NetworkSession, privacy: &PrivacySettings
     }
 }
 
+pub fn apply_privacy_scripts(manager: &UserContentManager, privacy: &PrivacySettings) {
+    manager.remove_all_scripts();
+    if !privacy.global_privacy_control && !privacy.do_not_track {
+        return;
+    }
+
+    let mut assignments = Vec::new();
+    if privacy.global_privacy_control {
+        assignments.push(
+            "Object.defineProperty(navigator,'globalPrivacyControl',{configurable:true,get:()=>true});",
+        );
+    }
+    if privacy.do_not_track {
+        assignments.push(
+            "Object.defineProperty(navigator,'doNotTrack',{configurable:true,get:()=>\"1\"});",
+        );
+    }
+    let script = UserScript::new(
+        &assignments.join(""),
+        UserContentInjectedFrames::AllFrames,
+        UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    );
+    manager.add_script(&script);
+}
+
 /// Builds a lazily instantiated `webkit6::WebView` with modern web-app settings and Shield attached.
 pub fn build_webview(
     tab_id: Uuid,
@@ -83,7 +120,7 @@ pub fn build_webview(
     privacy: &PrivacySettings,
     shield: &ShieldManager,
     callbacks: WebViewCallbacks,
-) -> WebView {
+) -> (WebView, UserContentManager) {
     let settings = Settings::new();
     settings.set_enable_developer_extras(true);
     settings.set_enable_smooth_scrolling(true);
@@ -99,6 +136,7 @@ pub fn build_webview(
     settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
 
     let ucm = UserContentManager::new();
+    apply_privacy_scripts(&ucm, privacy);
     let initial_host = normalized_host(initial_url);
     shield.attach(&ucm, initial_host.as_deref());
 
@@ -188,12 +226,43 @@ pub fn build_webview(
         let shield_clone = shield.clone();
         let ucm_clone = ucm.clone();
         let cb_new_tab = callbacks.on_open_new_tab.clone();
-        webview.connect_decide_policy(move |_wv, decision, decision_type| match decision_type {
+        let cb_http = callbacks.on_http_warning.clone();
+        let cb_blocked = callbacks.on_blocked_site.clone();
+        let check_blocked = callbacks.check_blocked_site.clone();
+        let bypass_check = callbacks.is_https_bypassed.clone();
+        let is_strip_tracking = callbacks.is_strip_tracking.clone();
+        let is_https_only = callbacks.is_https_only.clone();
+        webview.connect_decide_policy(move |wv, decision, decision_type| match decision_type {
             PolicyDecisionType::NavigationAction => {
                 if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
                     if let Some(action) = nav.navigation_action() {
                         if let Some(uri) = action.request().and_then(|req| req.uri()) {
-                            let host = normalized_host(uri.as_str());
+                            let uri = uri.to_string();
+                            let host = normalized_host(&uri);
+                            if let Some(host) = host.as_deref() {
+                                let block_reason = check_blocked(host);
+                                if let Some(reason) = block_reason {
+                                    decision.ignore();
+                                    cb_blocked(host.to_string(), reason);
+                                    return true;
+                                }
+                            }
+                            if is_https_only()
+                                && uri.starts_with("http://")
+                                && host.as_deref().is_some_and(|host| !bypass_check(host))
+                            {
+                                decision.ignore();
+                                cb_http(uri);
+                                return true;
+                            }
+                            if is_strip_tracking() {
+                                let clean_url = strip_tracking_params(&uri);
+                                if clean_url != uri {
+                                    decision.ignore();
+                                    wv.load_uri(&clean_url);
+                                    return true;
+                                }
+                            }
                             shield_clone.tune(&ucm_clone, host.as_deref());
                         }
                     }
@@ -218,10 +287,10 @@ pub fn build_webview(
 
     // Window.open / target="_blank" fallback via `create` signal
     {
-        let cb_new_tab = callbacks.on_open_new_tab;
+        let cb_popup = callbacks.on_popup_blocked;
         webview.connect_create(move |_wv, action| {
             if let Some(uri) = action.request().and_then(|req| req.uri()) {
-                cb_new_tab(uri.to_string());
+                cb_popup(uri.to_string());
             }
             None
         });
@@ -231,5 +300,5 @@ pub fn build_webview(
         webview.load_uri(initial_url);
     }
 
-    webview
+    (webview, ucm)
 }

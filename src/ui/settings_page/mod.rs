@@ -4,6 +4,7 @@ mod privacy_tab;
 
 use std::cell::RefCell;
 use std::fs;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -12,7 +13,9 @@ use gtk4::{
     StackTransitionType,
 };
 
+use crate::core::blocker::{BlockReason, ShieldLists, WebsiteBlocker};
 use crate::core::internal_url::InternalRoute;
+use crate::core::privacy::ClearBrowsingDataOptions;
 use crate::core::settings::{SearchEngine, Settings};
 use crate::ui::icons::icon_image;
 use crate::ui::motion::STRUCTURAL_MS;
@@ -24,9 +27,17 @@ pub(super) type RebuildSlot = Rc<RefCell<Option<RebuildCallback>>>;
 pub struct SettingsPageCallbacks {
     pub on_change: Rc<dyn Fn(Settings)>,
     pub on_route: Rc<dyn Fn(String)>,
+    pub on_back: Rc<dyn Fn()>,
     pub on_welcome: Rc<dyn Fn()>,
-    pub on_clear_history: Rc<dyn Fn()>,
+    pub on_clear_data: Rc<dyn Fn(ClearBrowsingDataOptions)>,
     pub on_shield_change: Rc<dyn Fn(bool)>,
+    pub on_shield_data_change: Rc<dyn Fn(WebsiteBlocker, ShieldLists)>,
+    pub on_backup_export: Rc<dyn Fn(String, PathBuf) -> Result<(), String>>,
+    pub on_backup_import: Rc<dyn Fn(String, PathBuf) -> Result<(), String>>,
+    pub website_blocker: WebsiteBlocker,
+    pub shield_lists: ShieldLists,
+    pub blocked_count: usize,
+    pub blocked_site: Option<(String, BlockReason)>,
 }
 
 #[derive(Clone)]
@@ -43,6 +54,13 @@ impl SettingsPageHandle {
             .as_ref()
             .is_some_and(|select| select(route))
     }
+
+    pub fn from_root(root: GtkBox) -> Self {
+        Self {
+            root,
+            select_section: None,
+        }
+    }
 }
 
 pub fn build_settings_page(
@@ -54,15 +72,43 @@ pub fn build_settings_page(
     let SettingsPageCallbacks {
         on_change,
         on_route,
+        on_back,
         on_welcome,
-        on_clear_history,
+        on_clear_data,
         on_shield_change,
+        on_shield_data_change,
+        on_backup_export,
+        on_backup_import,
+        website_blocker,
+        shield_lists,
+        blocked_count,
+        blocked_site,
     } = callbacks;
     let draft = Rc::new(RefCell::new(settings));
     let root = GtkBox::new(Orientation::Horizontal, 0);
     root.add_css_class("pane-internal-page");
     root.set_hexpand(true);
     root.set_vexpand(true);
+
+    if route == InternalRoute::Shield {
+        let root = crate::ui::shield_page::build(
+            website_blocker,
+            shield_lists,
+            shield_enabled,
+            blocked_count,
+            crate::ui::shield_page::ShieldPageCallbacks {
+                on_global_toggle: on_shield_change,
+                on_change: on_shield_data_change,
+                on_route,
+                on_back,
+            },
+            blocked_site,
+        );
+        return SettingsPageHandle {
+            root,
+            select_section: None,
+        };
+    }
 
     if route.settings_section().is_none() {
         let content = build_page_container(route.title());
@@ -169,12 +215,19 @@ pub fn build_settings_page(
         on_change.clone(),
         shield_enabled,
         on_shield_change,
-        on_clear_history,
+        on_clear_data,
     ));
     stack.add_named(&wrap_scroller(&privacy_content), Some("privacy"));
 
     let backup_content = build_page_container(InternalRoute::SettingsBackup.title());
-    append_backup(&backup_content, &draft, on_change, on_welcome);
+    append_backup(
+        &backup_content,
+        &draft,
+        on_change,
+        on_welcome,
+        on_backup_export,
+        on_backup_import,
+    );
     stack.add_named(&wrap_scroller(&backup_content), Some("backup"));
 
     stack.set_visible_child_name(route.settings_section().unwrap_or("search"));
@@ -325,6 +378,8 @@ fn append_backup(
     draft: &SettingsDraft,
     on_change: Rc<dyn Fn(Settings)>,
     on_welcome: Rc<dyn Fn()>,
+    on_backup_export: Rc<dyn Fn(String, PathBuf) -> Result<(), String>>,
+    on_backup_import: Rc<dyn Fn(String, PathBuf) -> Result<(), String>>,
 ) {
     let section = GtkBox::new(Orientation::Vertical, 12);
     section.add_css_class("pane-settings-section");
@@ -337,7 +392,15 @@ fn append_backup(
     let export = Button::with_label("Export Settings JSON…");
     let import = Button::with_label("Import Settings JSON…");
     let welcome = Button::with_label("Run Welcome Setup Again");
-    for button in [&export, &import, &welcome] {
+    let encrypted_export = Button::with_label("Export Encrypted Backup (.panebackup)…");
+    let encrypted_import = Button::with_label("Restore Encrypted Backup (.panebackup)…");
+    for button in [
+        &export,
+        &import,
+        &welcome,
+        &encrypted_export,
+        &encrypted_import,
+    ] {
         button.add_css_class("flat");
         button.add_css_class("pane-outlined-action");
     }
@@ -410,10 +473,78 @@ fn append_backup(
         }
     });
     welcome.connect_clicked(move |_| on_welcome());
+    encrypted_export.connect_clicked({
+        let callback = on_backup_export.clone();
+        let status = status.clone();
+        move |button| {
+            let dialog = FileDialog::new();
+            let parent = button
+                .root()
+                .and_then(|root| root.downcast::<gtk4::Window>().ok());
+            dialog.save(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
+                let callback = callback.clone();
+                let status = status.clone();
+                move |result| {
+                    if let Ok(file) = result {
+                        let Some(path) = file.path() else {
+                            status.set_text("Export failed: choose a local file path.");
+                            return;
+                        };
+                        crate::ui::modals::prompt_passphrase(
+                            parent.as_ref(),
+                            "Encrypt backup",
+                            "Export",
+                            move |passphrase| match callback(passphrase, path) {
+                                Ok(()) => status.set_text("Encrypted backup exported."),
+                                Err(error) => {
+                                    status.set_text(&format!("Encrypted export failed: {error}"))
+                                }
+                            },
+                        );
+                    }
+                }
+            });
+        }
+    });
+    encrypted_import.connect_clicked({
+        let callback = on_backup_import.clone();
+        let status = status.clone();
+        move |button| {
+            let dialog = FileDialog::new();
+            let parent = button
+                .root()
+                .and_then(|root| root.downcast::<gtk4::Window>().ok());
+            dialog.open(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
+                let callback = callback.clone();
+                let status = status.clone();
+                move |result| {
+                    if let Ok(file) = result {
+                        let Some(path) = file.path() else {
+                            status.set_text("Restore failed: choose a local backup file.");
+                            return;
+                        };
+                        crate::ui::modals::prompt_passphrase(
+                            parent.as_ref(),
+                            "Restore encrypted backup",
+                            "Restore",
+                            move |passphrase| match callback(passphrase, path) {
+                                Ok(()) => status.set_text("Encrypted backup restored."),
+                                Err(error) => status.set_text(&format!("Restore failed: {error}")),
+                            },
+                        );
+                    }
+                }
+            });
+        }
+    });
     actions.append(&export);
     actions.append(&import);
     actions.append(&welcome);
     section.append(&actions);
+    let encrypted_actions = GtkBox::new(Orientation::Horizontal, 8);
+    encrypted_actions.append(&encrypted_export);
+    encrypted_actions.append(&encrypted_import);
+    section.append(&encrypted_actions);
     section.append(&status);
     content.append(&section);
 }

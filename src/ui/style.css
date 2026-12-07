@@ -323,6 +323,72 @@ button.pane-tab-select {
     min-height: 26px;
 }
 
+.pane-site-info,
+.pane-site-info-popover {
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+}
+
+.pane-site-info-host {
+    font-weight: 650;
+    color: @pane_fg;
+}
+
+.pane-popup-notice {
+    padding: 8px 12px;
+    color: @pane_fg;
+    background-color: @pane_sidebar_bg;
+    border-bottom: 1px solid @pane_card_border;
+}
+
+.pane-incognito-badge {
+    padding: 4px 8px;
+    border-radius: 999px;
+    color: @pane_accent_fg;
+    background-color: @pane_accent;
+    font-size: 11px;
+    font-weight: 650;
+}
+
+.pane-shield-manager {
+    padding: 24px;
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+}
+
+.pane-modal-window,
+.pane-modal {
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+}
+
+.pane-shield-summary,
+.pane-blocked-notice,
+.pane-https-interstitial {
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    border-radius: 10px;
+    padding: 12px;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+.pane-https-interstitial {
+    border-color: @pane_space_ring;
+}
+
+button.pane-settings-danger {
+    color: rgb(196, 56, 68);
+    background: transparent;
+    background-image: none;
+    border: 1px solid @pane_card_border;
+    box-shadow: none;
+}
+
+button.pane-settings-danger:hover {
+    background-color: rgba(230, 84, 102, 0.14);
+}
+
 button.pane-tab-select:hover {
     background: transparent;
     background-image: none;

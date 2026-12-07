@@ -3,7 +3,9 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Orientation};
 
+use crate::core::privacy::ClearBrowsingDataOptions;
 use crate::core::settings::Settings;
+use crate::ui::modals::present_action_modal;
 
 use super::{edit, SettingsDraft};
 
@@ -12,7 +14,7 @@ pub(super) fn build(
     on_change: Rc<dyn Fn(Settings)>,
     shield_enabled: bool,
     on_shield_change: Rc<dyn Fn(bool)>,
-    on_clear_history: Rc<dyn Fn()>,
+    on_clear_data: Rc<dyn Fn(ClearBrowsingDataOptions)>,
 ) -> GtkBox {
     let settings = draft.borrow().clone();
     let section = GtkBox::new(Orientation::Vertical, 8);
@@ -66,7 +68,7 @@ pub(super) fn build(
         });
         section.append(&toggle);
     }
-    let clear_history = gtk4::Button::with_label("Clear Browsing History…");
+    let clear_history = gtk4::Button::with_label("Delete Browsing Data…");
     clear_history.add_css_class("flat");
     clear_history.add_css_class("pane-outlined-action");
     clear_history.add_css_class("pane-settings-danger");
@@ -76,19 +78,45 @@ pub(super) fn build(
     status.set_halign(gtk4::Align::Start);
     clear_history.connect_clicked({
         let status = status.clone();
-        let on_clear_history = on_clear_history.clone();
-        let confirmed = std::cell::Cell::new(false);
+        let on_clear_data = on_clear_data.clone();
         move |button| {
-            if confirmed.get() {
-                on_clear_history();
-                status.set_text("Browsing history cleared.");
-                confirmed.set(false);
-                button.set_label("Clear Browsing History…");
-            } else {
-                confirmed.set(true);
-                status.set_text("Click again to permanently clear browsing history.");
-                button.set_label("Confirm Clear History");
-            }
+            let parent = button
+                .root()
+                .and_then(|root| root.downcast::<gtk4::Window>().ok());
+            let body = GtkBox::new(Orientation::Vertical, 6);
+            let options = [
+                ("Browsing history", true),
+                ("Cookies and site data", true),
+                ("Cached files", true),
+                ("Download history", false),
+            ]
+            .into_iter()
+            .map(|(title, active)| {
+                let toggle = gtk4::CheckButton::with_label(title);
+                toggle.set_active(active);
+                body.append(&toggle);
+                toggle
+            })
+            .collect::<Vec<_>>();
+            let status = status.clone();
+            let on_clear_data = on_clear_data.clone();
+            present_action_modal(
+                parent.as_ref(),
+                "Delete Browsing Data",
+                Some("Choose which browsing data to erase across all Spaces."),
+                &body,
+                "Delete Selected",
+                true,
+                move || {
+                    on_clear_data(ClearBrowsingDataOptions {
+                        history: options[0].is_active(),
+                        cookies_and_site_data: options[1].is_active(),
+                        cache: options[2].is_active(),
+                        downloads: options[3].is_active(),
+                    });
+                    status.set_text("Selected browsing data was cleared.");
+                },
+            );
         }
     });
     section.append(&clear_history);
