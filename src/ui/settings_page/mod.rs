@@ -14,6 +14,8 @@ use crate::core::settings::{SearchEngine, Settings};
 use crate::ui::icons::icon_image;
 
 pub(super) type SettingsDraft = Rc<RefCell<Settings>>;
+pub(super) type RebuildCallback = Rc<dyn Fn()>;
+pub(super) type RebuildSlot = Rc<RefCell<Option<RebuildCallback>>>;
 
 pub struct SettingsPageCallbacks {
     pub on_change: Rc<dyn Fn(Settings)>,

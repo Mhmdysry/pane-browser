@@ -209,7 +209,7 @@ fn build_tiles(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> GtkBox
     section.append(&feedback);
 
     let tiles_list = GtkBox::new(Orientation::Vertical, 6);
-    let rebuild_tiles: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let rebuild_tiles: super::RebuildSlot = Rc::new(RefCell::new(None));
     {
         let rebuild_ref = rebuild_tiles.clone();
         let tiles_list = tiles_list.clone();
@@ -306,7 +306,7 @@ fn build_toolbar(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> GtkB
     section.append(&heading);
 
     let list_box = GtkBox::new(Orientation::Vertical, 4);
-    let rebuild_toolbar: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let rebuild_toolbar: super::RebuildSlot = Rc::new(RefCell::new(None));
     {
         let rebuild_ref = rebuild_toolbar.clone();
         let list_box = list_box.clone();

@@ -252,7 +252,7 @@ fn build_custom_theme_editor(
     let editing_id = Rc::new(Cell::new(None::<Uuid>));
 
     let themes_list = GtkBox::new(Orientation::Vertical, 6);
-    let rebuild_themes: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let rebuild_themes: super::RebuildSlot = Rc::new(RefCell::new(None));
     {
         let rebuild_ref = rebuild_themes.clone();
         let themes_list = themes_list.clone();
