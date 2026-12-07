@@ -1449,8 +1449,9 @@ impl BrowserController {
             .cloned()
             .collect::<Vec<_>>();
         for webview in webviews {
-            webkit6::prelude::WebViewExt::settings(&webview)
-                .set_enable_webrtc(!privacy.webrtc_protection);
+            if let Some(settings) = webkit6::prelude::WebViewExt::settings(&webview) {
+                settings.set_enable_webrtc(!privacy.webrtc_protection);
+            }
         }
         if side_changed {
             self.reposition_sidebar(new_side);
