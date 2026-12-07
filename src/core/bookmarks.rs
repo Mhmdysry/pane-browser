@@ -218,7 +218,7 @@ impl BookmarkStore {
                     || item.url.to_ascii_lowercase().contains(&q)
             })
             .collect();
-        results.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        results.sort_by_key(|item| std::cmp::Reverse(item.created_at));
         results
     }
 

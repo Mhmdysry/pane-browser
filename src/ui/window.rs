@@ -55,7 +55,7 @@ use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
 use crate::ui::settings_page::{build_settings_page, SettingsPageCallbacks, SettingsPageHandle};
 use crate::ui::shield::ShieldManager;
 use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
-use crate::ui::site_info::{SiteInfoCallbacks, SiteInfoPopover};
+use crate::ui::site_info::{SiteInfoCallbacks, SiteInfoPopover, SiteInfoState};
 use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
 use crate::ui::theme::SpaceThemeProvider;
 use crate::ui::translation_bar::{TranslationBar, TranslationBarCallbacks};
@@ -4344,18 +4344,19 @@ impl BrowserController {
         );
         self.quick_reopen_btn.set_sensitive(has_closed);
         self.quick_webapp_btn.set_sensitive(is_web_tab);
-        self.site_info.update(
-            host.as_deref(),
-            active_tab
+        self.site_info.update(SiteInfoState {
+            host: host.as_deref(),
+            is_https: active_tab
                 .as_ref()
                 .is_some_and(|tab| tab.url.starts_with("https://")),
-            host.as_deref()
+            shield_active: host
+                .as_deref()
                 .is_some_and(|host| self.shield.is_active_for(Some(host))),
             http_bypassed,
             is_bookmarked,
             dusk_global_on,
             dusk_excluded,
-        );
+        });
     }
 
     fn update_progress(&self, progress: f64) {
@@ -4606,8 +4607,8 @@ impl BrowserController {
                 let segment_count = segments.len();
                 bar.set_busy(true, &format!("Translating {segment_count} segments…"));
 
-                let outcome: Arc<Mutex<Option<Result<Vec<String>, String>>>> =
-                    Arc::new(Mutex::new(None));
+                type TranslationOutcome = Arc<Mutex<Option<Result<Vec<String>, String>>>>;
+                let outcome: TranslationOutcome = Arc::new(Mutex::new(None));
                 let outcome_worker = outcome.clone();
                 let target_clone = target_lang.clone();
                 std::thread::spawn(move || {

@@ -13,6 +13,16 @@ pub struct SiteInfoCallbacks {
     pub on_create_webapp: Rc<dyn Fn()>,
 }
 
+pub struct SiteInfoState<'a> {
+    pub host: Option<&'a str>,
+    pub is_https: bool,
+    pub shield_active: bool,
+    pub http_bypassed: bool,
+    pub is_bookmarked: bool,
+    pub dusk_global_on: bool,
+    pub dusk_excluded: bool,
+}
+
 #[derive(Clone)]
 pub struct SiteInfoPopover {
     pub popover: Popover,
@@ -140,19 +150,10 @@ impl SiteInfoPopover {
         }
     }
 
-    pub fn update(
-        &self,
-        host: Option<&str>,
-        is_https: bool,
-        shield_active: bool,
-        http_bypassed: bool,
-        is_bookmarked: bool,
-        dusk_global_on: bool,
-        dusk_excluded: bool,
-    ) {
+    pub fn update(&self, state: SiteInfoState<'_>) {
         self.status.set_visible(false);
         self.status.set_text("");
-        let Some(host) = host else {
+        let Some(host) = state.host else {
             self.host.set_text("No website");
             self.connection
                 .set_text("Connection details appear for websites.");
@@ -166,28 +167,28 @@ impl SiteInfoPopover {
             return;
         };
         self.host.set_text(host);
-        self.connection.set_text(if is_https {
+        self.connection.set_text(if state.is_https {
             "HTTPS connection · traffic is encrypted in transit."
         } else {
             "HTTP connection · traffic is not encrypted."
         });
-        self.permissions.set_text(if http_bypassed {
+        self.permissions.set_text(if state.http_bypassed {
             "Temporary grant: HTTP allowed for this session"
         } else {
             "Site permissions: standard defaults"
         });
-        self.shield.set_label(if shield_active {
+        self.shield.set_label(if state.shield_active {
             "Pause Shield on this site"
         } else {
             "Resume Shield on this site"
         });
-        self.bookmark.set_label(if is_bookmarked {
+        self.bookmark.set_label(if state.is_bookmarked {
             "Remove Bookmark (Ctrl+B)"
         } else {
             "Bookmark This Page (Ctrl+B)"
         });
-        self.dusk_site.set_visible(dusk_global_on);
-        self.dusk_site.set_label(if dusk_excluded {
+        self.dusk_site.set_visible(state.dusk_global_on);
+        self.dusk_site.set_label(if state.dusk_excluded {
             "Enable Dusk Dark Mode on this site"
         } else {
             "Pause Dusk Dark Mode on this site"
