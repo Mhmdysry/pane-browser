@@ -332,17 +332,25 @@ fn rebuild_folders(container: &GtkBox, state: &BookmarksState) {
                 body.append(&Label::new(Some("Folder name")));
                 body.append(&name_entry);
                 let state = state.clone();
-                present_action_modal(parent.as_ref(), "Rename Folder", body, "Save", move || {
-                    if state
-                        .store
-                        .borrow_mut()
-                        .rename_folder(folder_id, &name_entry.text())
-                    {
-                        state.status.set_visible(true);
-                        state.status.set_text("Renamed bookmark folder.");
-                        state.commit();
-                    }
-                });
+                present_action_modal(
+                    parent.as_ref(),
+                    "Rename Folder",
+                    None,
+                    &body,
+                    "Save",
+                    false,
+                    move || {
+                        if state
+                            .store
+                            .borrow_mut()
+                            .rename_folder(folder_id, &name_entry.text())
+                        {
+                            state.status.set_visible(true);
+                            state.status.set_text("Renamed bookmark folder.");
+                            state.commit();
+                        }
+                    },
+                );
             });
         }
         let del = Button::new();
@@ -540,8 +548,10 @@ fn open_bookmark_editor(
     present_action_modal(
         parent,
         title,
-        body,
+        None,
+        &body,
         if editing_id.is_some() { "Save" } else { "Add" },
+        false,
         move || {
             let title_val = title_entry.text().to_string();
             let url_val = url_entry.text().to_string();

@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gtk4::glib;
+use webkit6::prelude::*;
 use webkit6::{
     UserContentInjectedFrames, UserContentManager, UserStyleLevel, UserStyleSheet, WebView,
 };

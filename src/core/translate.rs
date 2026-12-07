@@ -201,10 +201,12 @@ fn post_json_translate(
     let resp = agent
         .post(endpoint)
         .set("Content-Type", "application/json")
-        .send_json(body)
+        .send_string(&body.to_string())
         .map_err(|err| format!("Translation request failed: {err}"))?;
-    let json: Value = resp
-        .into_json()
+    let raw = resp
+        .into_string()
+        .map_err(|err| format!("Could not read translation response: {err}"))?;
+    let json: Value = serde_json::from_str(&raw)
         .map_err(|err| format!("Invalid translation JSON response: {err}"))?;
     parse_libretranslate_response(&json)
 }
@@ -227,8 +229,10 @@ fn google_translate_text(
         .get(url.as_str())
         .call()
         .map_err(|err| format!("Google translation failed: {err}"))?;
-    let json: Value = resp
-        .into_json()
+    let raw = resp
+        .into_string()
+        .map_err(|err| format!("Could not read Google translation response: {err}"))?;
+    let json: Value = serde_json::from_str(&raw)
         .map_err(|err| format!("Invalid Google translation response: {err}"))?;
     parse_google_response(&json)
 }

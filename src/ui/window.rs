@@ -588,7 +588,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     window.set_titlebar(Some(&header_bar));
 
     let initial_sidebar_side = settings.sidebar_side;
-    let controller = Rc::new_cyclic(|weak| {
+    let controller = Rc::new_cyclic(|weak: &Weak<BrowserController>| {
         let translation_bar = TranslationBar::new(TranslationBarCallbacks {
             on_translate: {
                 let weak = weak.clone();
@@ -4682,25 +4682,19 @@ impl BrowserController {
         name_entry.set_text(&title);
         let url_entry = Entry::new();
         url_entry.set_text(&url);
-        let info = Label::new(Some(
-            "Creates a frameless desktop shortcut in your Linux application menu (--app).",
-        ));
-        info.add_css_class("pane-settings-caption");
-        info.set_wrap(true);
-        info.set_halign(Align::Start);
-
         body.append(&Label::new(Some("App Name")));
         body.append(&name_entry);
         body.append(&Label::new(Some("Start URL")));
         body.append(&url_entry);
-        body.append(&info);
 
         let site_info = self.site_info.clone();
         present_action_modal(
-            Some(&self.window),
+            Some(self.window.upcast_ref::<gtk4::Window>()),
             "Install Web App Shortcut",
-            body,
+            Some("Creates a frameless desktop shortcut in your Linux application menu (--app)."),
+            &body,
             "Create Shortcut",
+            false,
             move || match install_desktop_shortcut(&name_entry.text(), &url_entry.text()) {
                 Ok(path) => {
                     site_info.set_status_message(&format!(

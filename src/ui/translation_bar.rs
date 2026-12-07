@@ -100,9 +100,10 @@ impl TranslationBar {
         };
 
         {
+            let translate_btn = bar.translate_btn.clone();
             let bar = bar.clone();
             let on_translate = callbacks.on_translate.clone();
-            bar.translate_btn.connect_clicked(move |_| {
+            translate_btn.connect_clicked(move |_| {
                 if *bar.is_busy.borrow() {
                     return;
                 }
@@ -112,9 +113,10 @@ impl TranslationBar {
             });
         }
         {
+            let restore_btn = bar.restore_btn.clone();
             let bar = bar.clone();
             let on_restore = callbacks.on_restore.clone();
-            bar.restore_btn.connect_clicked(move |_| {
+            restore_btn.connect_clicked(move |_| {
                 on_restore();
                 bar.restore_btn.set_sensitive(false);
                 bar.set_status("Restored original page text.", false);
