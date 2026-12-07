@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::core::ids::PERSONAL_SPACE_ID;
+use crate::core::recently_closed::ClosedTabRecord;
 use crate::core::splits::TabSplit;
 use crate::core::tab_model::TabEntry;
 
@@ -49,6 +50,8 @@ pub struct SessionData {
     pub sidebar_visible: bool,
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: i32,
+    #[serde(default)]
+    pub recently_closed: Vec<ClosedTabRecord>,
 }
 
 pub struct SessionSnapshot<'a> {
@@ -61,6 +64,7 @@ pub struct SessionSnapshot<'a> {
     pub shield_paused_hosts: &'a [String],
     pub sidebar_visible: bool,
     pub sidebar_width: i32,
+    pub recently_closed: &'a [ClosedTabRecord],
 }
 
 fn default_personal_space_id() -> Uuid {
@@ -88,6 +92,7 @@ impl Default for SessionData {
             shield_paused_hosts: Vec::new(),
             sidebar_visible: true,
             sidebar_width: SIDEBAR_DEFAULT_WIDTH,
+            recently_closed: Vec::new(),
         }
     }
 }
@@ -135,6 +140,7 @@ impl SessionData {
             shield_paused_hosts,
             sidebar_visible: snapshot.sidebar_visible,
             sidebar_width: clamp_sidebar_width(snapshot.sidebar_width),
+            recently_closed: snapshot.recently_closed.to_vec(),
         }
     }
 }
@@ -206,6 +212,7 @@ mod tests {
             shield_paused_hosts: &paused_hosts,
             sidebar_visible: false,
             sidebar_width: 312,
+            recently_closed: &[],
         });
 
         save_session(&path, &saved).expect("save should succeed");
@@ -241,6 +248,7 @@ mod tests {
             shield_paused_hosts: &[],
             sidebar_visible: true,
             sidebar_width: 40,
+            recently_closed: &[],
         });
         assert_eq!(too_narrow.sidebar_width, SIDEBAR_MIN_WIDTH);
 

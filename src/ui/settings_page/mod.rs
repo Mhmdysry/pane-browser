@@ -14,9 +14,11 @@ use gtk4::{
 };
 
 use crate::core::blocker::{BlockReason, ShieldLists, WebsiteBlocker};
+use crate::core::bookmarks::BookmarkStore;
 use crate::core::internal_url::InternalRoute;
 use crate::core::privacy::ClearBrowsingDataOptions;
 use crate::core::settings::{SearchEngine, Settings};
+use crate::core::translate::{validate_endpoint_url, TranslationProvider, SUPPORTED_LANGUAGES};
 use crate::ui::icons::icon_image;
 use crate::ui::motion::STRUCTURAL_MS;
 
@@ -34,8 +36,11 @@ pub struct SettingsPageCallbacks {
     pub on_shield_data_change: Rc<dyn Fn(WebsiteBlocker, ShieldLists)>,
     pub on_backup_export: Rc<dyn Fn(String, PathBuf) -> Result<(), String>>,
     pub on_backup_import: Rc<dyn Fn(String, PathBuf) -> Result<(), String>>,
+    pub on_bookmarks_change: Rc<dyn Fn(BookmarkStore)>,
+    pub on_open_url: Rc<dyn Fn(String, bool)>,
     pub website_blocker: WebsiteBlocker,
     pub shield_lists: ShieldLists,
+    pub bookmark_store: BookmarkStore,
     pub blocked_count: usize,
     pub blocked_site: Option<(String, BlockReason)>,
 }
@@ -79,8 +84,11 @@ pub fn build_settings_page(
         on_shield_data_change,
         on_backup_export,
         on_backup_import,
+        on_bookmarks_change,
+        on_open_url,
         website_blocker,
         shield_lists,
+        bookmark_store,
         blocked_count,
         blocked_site,
     } = callbacks;
@@ -103,6 +111,20 @@ pub fn build_settings_page(
                 on_back,
             },
             blocked_site,
+        );
+        return SettingsPageHandle {
+            root,
+            select_section: None,
+        };
+    }
+
+    if route == InternalRoute::Bookmarks {
+        let root = crate::ui::bookmarks_page::build(
+            bookmark_store,
+            crate::ui::bookmarks_page::BookmarksPageCallbacks {
+                on_change: on_bookmarks_change,
+                on_open_url,
+            },
         );
         return SettingsPageHandle {
             root,
@@ -370,6 +392,138 @@ fn append_search(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn Fn(S
             }
         }
     });
+    content.append(&section);
+    append_translation(content, draft, on_change);
+}
+
+fn append_translation(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) {
+    let section = GtkBox::new(Orientation::Vertical, 10);
+    section.add_css_class("pane-settings-section");
+    let label = Label::new(Some("In-Page Translation (Opt-In)"));
+    label.add_css_class("pane-section-label");
+    label.set_halign(Align::Start);
+    section.append(&label);
+
+    let caption = Label::new(Some(
+        "Page text is never sent anywhere automatically; translation only runs when you click Translate.",
+    ));
+    caption.add_css_class("pane-settings-caption");
+    caption.set_halign(Align::Start);
+    caption.set_wrap(true);
+    section.append(&caption);
+
+    let settings = draft.borrow().clone();
+    let provider_names: Vec<&str> = TranslationProvider::all()
+        .iter()
+        .map(|p| p.display_name())
+        .collect();
+    let provider_dropdown = gtk4::DropDown::from_strings(&provider_names);
+    let selected_provider = TranslationProvider::all()
+        .iter()
+        .position(|p| *p == settings.translation.provider)
+        .unwrap_or(0);
+    provider_dropdown.set_selected(selected_provider as u32);
+    section.append(&provider_dropdown);
+
+    let endpoint_entry = gtk4::Entry::new();
+    endpoint_entry.set_placeholder_text(Some("https://libretranslate.com/translate"));
+    let active_endpoint = match settings.translation.provider {
+        TranslationProvider::LibreTranslate => settings.translation.libretranslate_url.clone(),
+        TranslationProvider::Custom => settings.translation.custom_endpoint_url.clone(),
+        TranslationProvider::Google => String::new(),
+    };
+    endpoint_entry.set_text(&active_endpoint);
+    endpoint_entry.set_visible(settings.translation.provider != TranslationProvider::Google);
+    section.append(&endpoint_entry);
+
+    let endpoint_error = Label::new(None);
+    endpoint_error.add_css_class("pane-settings-caption");
+    endpoint_error.set_halign(Align::Start);
+    endpoint_error.set_visible(false);
+    section.append(&endpoint_error);
+
+    let lang_names: Vec<&str> = SUPPORTED_LANGUAGES.iter().map(|(_, n)| *n).collect();
+    let lang_dropdown = gtk4::DropDown::from_strings(&lang_names);
+    let selected_lang = SUPPORTED_LANGUAGES
+        .iter()
+        .position(|(code, _)| *code == settings.translation.default_target_lang)
+        .unwrap_or(0);
+    lang_dropdown.set_selected(selected_lang as u32);
+    let lang_row = GtkBox::new(Orientation::Horizontal, 8);
+    let lang_label = Label::new(Some("Default target language"));
+    lang_label.set_halign(Align::Start);
+    lang_label.set_hexpand(true);
+    lang_row.append(&lang_label);
+    lang_row.append(&lang_dropdown);
+    section.append(&lang_row);
+
+    {
+        let draft = draft.clone();
+        let on_change = on_change.clone();
+        let endpoint_entry = endpoint_entry.clone();
+        let endpoint_error = endpoint_error.clone();
+        provider_dropdown.connect_selected_notify(move |dd| {
+            let provider = TranslationProvider::all()
+                .get(dd.selected() as usize)
+                .copied()
+                .unwrap_or(TranslationProvider::LibreTranslate);
+            endpoint_entry.set_visible(provider != TranslationProvider::Google);
+            endpoint_error.set_visible(false);
+            let current = draft.borrow().translation.clone();
+            match provider {
+                TranslationProvider::LibreTranslate => {
+                    endpoint_entry.set_text(&current.libretranslate_url)
+                }
+                TranslationProvider::Custom => {
+                    endpoint_entry.set_text(&current.custom_endpoint_url)
+                }
+                TranslationProvider::Google => {}
+            }
+            edit(&draft, &on_change, |next| {
+                next.translation.provider = provider;
+            });
+        });
+    }
+    {
+        let draft = draft.clone();
+        let on_change = on_change.clone();
+        let endpoint_error = endpoint_error.clone();
+        endpoint_entry.connect_changed(move |entry| {
+            let value = entry.text().to_string();
+            let provider = draft.borrow().translation.provider;
+            if provider == TranslationProvider::Google {
+                return;
+            }
+            match validate_endpoint_url(&value) {
+                Ok(clean) => {
+                    endpoint_error.set_visible(false);
+                    edit(&draft, &on_change, |next| match provider {
+                        TranslationProvider::LibreTranslate => {
+                            next.translation.libretranslate_url = clean.clone()
+                        }
+                        TranslationProvider::Custom => next.translation.custom_endpoint_url = clean,
+                        TranslationProvider::Google => {}
+                    });
+                }
+                Err(err) => {
+                    endpoint_error.set_text(err);
+                    endpoint_error.set_visible(true);
+                }
+            }
+        });
+    }
+    {
+        let draft = draft.clone();
+        let on_change = on_change.clone();
+        lang_dropdown.connect_selected_notify(move |dd| {
+            if let Some((code, _)) = SUPPORTED_LANGUAGES.get(dd.selected() as usize) {
+                edit(&draft, &on_change, |next| {
+                    next.translation.default_target_lang = (*code).to_string();
+                });
+            }
+        });
+    }
+
     content.append(&section);
 }
 

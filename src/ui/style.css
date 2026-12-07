@@ -1227,3 +1227,13 @@ button.pane-download-action {
 button.pane-download-action:hover {
     background-color: alpha(@window_fg_color, 0.14);
 }
+
+.pane-webapp-title {
+    font-weight: 600;
+    font-size: 13px;
+    color: @pane_fg;
+}
+
+entry.pane-address.pane-reader-active {
+    border-color: @pane_accent;
+}

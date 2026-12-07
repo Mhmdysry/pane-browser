@@ -17,6 +17,7 @@ use crate::core::ids::PERSONAL_SPACE_ID;
 use crate::core::privacy::strip_tracking_params;
 use crate::core::session::{cache_dir, data_dir};
 use crate::core::settings::PrivacySettings;
+use crate::ui::dusk::DuskManager;
 use crate::ui::shield::ShieldManager;
 
 pub type CheckBlockedSiteFn = Rc<dyn Fn(&str) -> Option<BlockReason>>;
@@ -35,6 +36,7 @@ pub struct WebViewCallbacks {
     pub is_https_bypassed: Rc<dyn Fn(&str) -> bool>,
     pub is_strip_tracking: Rc<dyn Fn() -> bool>,
     pub is_https_only: Rc<dyn Fn() -> bool>,
+    pub dusk: DuskManager,
     pub on_load_finished: Rc<dyn Fn(Uuid, String, String)>,
     pub on_favicon_changed: Rc<dyn Fn(Uuid, Option<gdk::Texture>)>,
 }
@@ -147,6 +149,8 @@ pub fn build_webview(
         .user_content_manager(&ucm)
         .settings(&settings)
         .build();
+    let dusk = callbacks.dusk.clone();
+    dusk.attach(&webview, &ucm, initial_url);
     webview.set_hexpand(true);
     webview.set_vexpand(true);
     if (initial_zoom - 1.0).abs() > f64::EPSILON {
@@ -196,10 +200,15 @@ pub fn build_webview(
         let cb_loading = callbacks.on_loading_changed.clone();
         let cb_uri = callbacks.on_uri_changed.clone();
         let cb_finished = callbacks.on_load_finished.clone();
+        let dusk_committed = dusk.clone();
         webview.connect_load_changed(move |wv, event| {
             if matches!(event, LoadEvent::Committed | LoadEvent::Finished) {
                 if let Some(uri) = wv.uri() {
-                    cb_uri(tab_id, uri.to_string());
+                    let uri = uri.to_string();
+                    if event == LoadEvent::Committed {
+                        dusk_committed.refresh_for_webview(wv, &uri);
+                    }
+                    cb_uri(tab_id, uri);
                 }
             }
             if event == LoadEvent::Finished {

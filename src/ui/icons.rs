@@ -6,7 +6,7 @@ use gtk4::{Button, Image};
 
 use crate::core::session::cache_dir;
 
-const ICON_CACHE_VERSION: &str = "m2b-v5";
+const ICON_CACHE_VERSION: &str = "m2b-v6";
 
 const SYMBOLS: &[(&str, &str)] = &[
     (
@@ -188,6 +188,26 @@ const SYMBOLS: &[(&str, &str)] = &[
     (
         "external-link",
         r#"<path d="M13 5h6v6M19 5l-9 9"/><path d="M18 13v5a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 18V7.5A1.5 1.5 0 0 1 6.5 6H12"/>"#,
+    ),
+    (
+        "book-open",
+        r#"<path d="M12 6.5c-2.5-1.8-5.5-2.3-8.5-1.5v13c3-.8 6-.3 8.5 1.5m0-13c2.5-1.8 5.5-2.3 8.5-1.5v13c-3-.8-6-.3-8.5 1.5m0-13v13"/>"#,
+    ),
+    (
+        "bookmark",
+        r#"<path d="M6.5 4.5h11a1.5 1.5 0 0 1 1.5 1.5v14l-7-4-7 4V6a1.5 1.5 0 0 1 1.5-1.5z"/>"#,
+    ),
+    (
+        "translate",
+        r#"<path d="M4.5 6.5h9M9 4.5v2m2.5 0c-.8 3.2-2.6 5.8-5.5 7.5"/><path d="M7.5 9.5c1 1.6 2.4 3 4 4M13.5 19.5l3.5-8.5 3.5 8.5M14.7 16.8h4.6"/>"#,
+    ),
+    (
+        "history",
+        r#"<path d="M4.5 9A7.8 7.8 0 1 1 4.2 13"/><path d="M4.5 4.8V9h4.2M12 8v4.2l2.8 1.8"/>"#,
+    ),
+    (
+        "webapp",
+        r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17M12 12v5m-2.5-2.5h5"/>"#,
     ),
 ];
 

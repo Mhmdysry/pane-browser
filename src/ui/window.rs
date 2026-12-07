@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{hash_map::Entry as HashEntry, HashMap, HashSet};
 use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gtk4::gdk;
@@ -20,10 +21,13 @@ use crate::core::address::{
 };
 use crate::core::backup::{export_encrypted_backup, import_encrypted_backup, BackupPayload};
 use crate::core::blocker::{BlockReason, ShieldLists, WebsiteBlocker};
+use crate::core::bookmarks::BookmarkStore;
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::internal_url::InternalRoute;
+use crate::core::page_tools::{is_dusk_active_for_host, READER_MODE_TOGGLE_JS};
 use crate::core::pins::PinStore;
 use crate::core::privacy::{strip_tracking_params, ClearBrowsingDataOptions, HttpsBypassAllowlist};
+use crate::core::recently_closed::RecentlyClosedStack;
 use crate::core::session::{
     clamp_sidebar_width, data_dir, load_session, save_session, session_path, SessionData,
     SessionSnapshot, SESSION_VERSION, SIDEBAR_MIN_WIDTH,
@@ -36,17 +40,25 @@ use crate::core::spaces::{Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
 use crate::core::splits::{SplitAxis, SplitStore};
 use crate::core::tab_model::{TabEntry, TabList};
 use crate::core::theme_model::ThemeMode;
+use crate::core::translate::{
+    build_apply_translation_js, translate_segments, COLLECT_TEXT_SEGMENTS_JS,
+    RESTORE_ORIGINAL_TEXTS_JS,
+};
+use crate::core::webapp::{install_desktop_shortcut, validate_webapp_url};
 use crate::ui::downloads::DownloadManager;
+use crate::ui::dusk::DuskManager;
 use crate::ui::find_bar::FindBar;
 use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_icon};
+use crate::ui::modals::present_action_modal;
 use crate::ui::motion::STRUCTURAL_MS;
 use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
 use crate::ui::settings_page::{build_settings_page, SettingsPageCallbacks, SettingsPageHandle};
 use crate::ui::shield::ShieldManager;
 use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
-use crate::ui::site_info::SiteInfoPopover;
+use crate::ui::site_info::{SiteInfoCallbacks, SiteInfoPopover};
 use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
 use crate::ui::theme::SpaceThemeProvider;
+use crate::ui::translation_bar::{TranslationBar, TranslationBarCallbacks};
 use crate::ui::webview::{
     build_persistent_session, build_session_for_space, build_webview, WebViewCallbacks,
 };
@@ -73,8 +85,12 @@ struct WindowInner {
     sidebar_visible: bool,
     sidebar_width: i32,
     is_incognito: bool,
+    is_webapp: bool,
     website_blocker: WebsiteBlocker,
     shield_lists: ShieldLists,
+    bookmarks: BookmarkStore,
+    recently_closed: RecentlyClosedStack,
+    reader_tabs: HashSet<Uuid>,
     https_bypass: HttpsBypassAllowlist,
     pending_http: HashMap<Uuid, (String, String)>,
     blocked_sites: HashMap<Uuid, (String, BlockReason, String)>,
@@ -87,6 +103,7 @@ struct BrowserController {
     app: Application,
     inner: Rc<RefCell<WindowInner>>,
     shield: ShieldManager,
+    dusk: DuskManager,
     window: ApplicationWindow,
     window_stack: gtk4::Stack,
     header_controls: Vec<(ToolbarItem, gtk4::Widget)>,
@@ -100,6 +117,7 @@ struct BrowserController {
     sidebar_save_timer: Rc<RefCell<Option<glib::SourceId>>>,
     stage: SplitStage,
     address_entry: Entry,
+    webapp_title_label: Label,
     back_btn: Button,
     forward_btn: Button,
     reload_btn: Button,
@@ -107,6 +125,7 @@ struct BrowserController {
     site_info: SiteInfoPopover,
     popup_revealer: gtk4::Revealer,
     popup_label: Label,
+    translation_bar: TranslationBar,
     progress_bar: ProgressBar,
     history_path: std::path::PathBuf,
     search_engine_dropdown: DropDown,
@@ -118,27 +137,58 @@ struct BrowserController {
     downloads: DownloadManager,
     space_theme: SpaceThemeProvider,
     settings_shield_btn: Button,
+    quick_reader_btn: Button,
+    quick_dusk_btn: Button,
+    quick_bookmark_btn: Button,
+    quick_reopen_btn: Button,
+    quick_webapp_btn: Button,
     split_btn: MenuButton,
     split_new_btn: Button,
     split_axis_btn: Button,
     split_unsplit_btn: Button,
 }
 
+#[derive(Clone)]
+enum WindowLaunchMode {
+    Normal,
+    Incognito,
+    WebApp(String),
+}
+
 pub fn build_and_present(app: &Application) {
-    build_window(app, false);
+    let _ = build_window(app, WindowLaunchMode::Normal);
 }
 
 pub fn build_incognito_and_present(app: &Application) {
-    build_window(app, true);
+    let _ = build_window(app, WindowLaunchMode::Incognito);
 }
 
-fn build_window(app: &Application, incognito: bool) {
+pub fn build_webapp_and_present(app: &Application, initial_url: String) {
+    match validate_webapp_url(&initial_url) {
+        Ok(valid_url) => {
+            let _ = build_window(app, WindowLaunchMode::WebApp(valid_url));
+        }
+        Err(err) => {
+            eprintln!("pane: ignoring invalid --app URL: {err}");
+            let _ = build_window(app, WindowLaunchMode::Normal);
+        }
+    }
+}
+
+fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserController> {
+    let incognito = matches!(mode, WindowLaunchMode::Incognito);
+    let webapp_url = match &mode {
+        WindowLaunchMode::WebApp(url) => Some(url.clone()),
+        _ => None,
+    };
+    let is_webapp = webapp_url.is_some();
+
     if let Err(error) = register_icon_theme() {
         eprintln!("pane: failed to register bundled icons: {error}");
     }
     let space_theme = SpaceThemeProvider::new();
 
-    let restored_session = if incognito {
+    let restored_session = if incognito || is_webapp {
         SessionData::default()
     } else {
         load_session(&session_path())
@@ -150,6 +200,10 @@ fn build_window(app: &Application, incognito: bool) {
         HistoryStore::default()
     } else {
         HistoryStore::load(&history_path)
+    };
+    let bookmarks = BookmarkStore::load(&BookmarkStore::bookmarks_path());
+    let recently_closed = RecentlyClosedStack {
+        entries: restored_session.recently_closed.iter().cloned().collect(),
     };
     let spaces = SpaceStore::load(&SpaceStore::spaces_path());
     let website_blocker = WebsiteBlocker::load(&data_dir().join("website_blocker.json"));
@@ -165,6 +219,9 @@ fn build_window(app: &Application, incognito: bool) {
         .get(active_space_id)
         .map_or(SpaceAccent::None, |space| space.accent);
     space_theme.apply(&settings.theme, active_accent);
+    let theme_is_dark =
+        gtk4::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
+    let dusk = DuskManager::new(settings.dusk.clone(), theme_is_dark);
     let pins = PinStore::load(&PinStore::pins_path());
     let shield = ShieldManager::new_with_additional_rules(
         restored_session.shield_enabled,
@@ -178,14 +235,17 @@ fn build_window(app: &Application, incognito: bool) {
     };
     let mut sessions = HashMap::new();
     sessions.insert(PERSONAL_SPACE_ID, network_session.clone());
-    let mut restored_tabs = restored_session.to_lazy_tabs();
-    for tab in &mut restored_tabs {
-        if spaces.get(tab.space_id).is_none() {
-            tab.space_id = PERSONAL_SPACE_ID;
+    let tab_list = if let Some(url) = webapp_url {
+        let tab = TabEntry::new_with_url(url, None, false);
+        let tab_id = tab.id;
+        TabList::from_restored(vec![tab], Some(tab_id))
+    } else {
+        let mut restored_tabs = restored_session.to_lazy_tabs();
+        for tab in &mut restored_tabs {
+            if spaces.get(tab.space_id).is_none() {
+                tab.space_id = PERSONAL_SPACE_ID;
+            }
         }
-    }
-
-    let tab_list =
         if restored_session.version < SESSION_VERSION && active_space_id == PERSONAL_SPACE_ID {
             TabList::from_restored(restored_tabs, restored_session.active_tab_id)
         } else {
@@ -195,35 +255,41 @@ fn build_window(app: &Application, incognito: bool) {
                 restored_session.active_tab_id,
                 restored_session.active_tab_by_space.clone(),
             )
-        };
+        }
+    };
     let valid_tabs: HashSet<_> = tab_list.tabs().iter().map(|tab| tab.id).collect();
-    let restored_splits = restored_session
-        .splits
-        .iter()
-        .filter(|split| {
-            spaces.get(split.space_id).is_some()
-                && split.tabs.iter().all(|tab_id| {
-                    tab_list
-                        .get(*tab_id)
-                        .is_some_and(|tab| tab.space_id == split.space_id)
-                })
-        })
-        .cloned()
-        .collect();
+    let restored_splits = if is_webapp {
+        Vec::new()
+    } else {
+        restored_session
+            .splits
+            .iter()
+            .filter(|split| {
+                spaces.get(split.space_id).is_some()
+                    && split.tabs.iter().all(|tab_id| {
+                        tab_list
+                            .get(*tab_id)
+                            .is_some_and(|tab| tab.space_id == split.space_id)
+                    })
+            })
+            .cloned()
+            .collect()
+    };
     let splits = SplitStore::from_restored(restored_splits, &valid_tabs);
 
     let window = ApplicationWindow::builder()
         .application(app)
         .title("Pane")
-        .default_width(1280)
-        .default_height(820)
+        .default_width(if is_webapp { 1080 } else { 1280 })
+        .default_height(if is_webapp { 740 } else { 820 })
         .build();
     window.set_icon_name(Some("app.pane.Browser"));
 
+    let sidebar_visible = !is_webapp && restored_session.sidebar_visible;
     let root_paned = Paned::new(Orientation::Horizontal);
     root_paned.add_css_class("pane-window");
     root_paned.add_css_class("pane-root-paned");
-    if !restored_session.sidebar_visible {
+    if !sidebar_visible {
         root_paned.add_css_class("sidebar-hidden");
     }
 
@@ -231,7 +297,7 @@ fn build_window(app: &Application, incognito: bool) {
     let sidebar = GtkBox::new(Orientation::Vertical, 0);
     sidebar.set_width_request(SIDEBAR_MIN_WIDTH);
     sidebar.set_overflow(gtk4::Overflow::Hidden);
-    sidebar.set_visible(restored_session.sidebar_visible);
+    sidebar.set_visible(sidebar_visible);
 
     // --- Right main stage ---
     let main_col = GtkBox::new(Orientation::Vertical, 0);
@@ -328,6 +394,34 @@ fn build_window(app: &Application, incognito: bool) {
     settings_content.append(&settings_shield_btn);
     settings_content.append(&clear_history_btn);
 
+    let tools_divider = GtkBox::new(Orientation::Horizontal, 0);
+    tools_divider.add_css_class("pane-section-divider");
+    let tools_label = Label::new(Some("Page Tools & Library"));
+    tools_label.add_css_class("pane-section-label");
+    tools_label.set_halign(Align::Start);
+    let quick_reader_btn =
+        left_aligned_flat_button("Reader Mode (Ctrl+Alt+R)", "pane-settings-action");
+    let quick_dusk_btn = left_aligned_flat_button("Dusk Dark Web: Off", "pane-settings-action");
+    let quick_translate_btn =
+        left_aligned_flat_button("Translate Page… (Ctrl+Shift+L)", "pane-settings-action");
+    let quick_bookmark_btn =
+        left_aligned_flat_button("Bookmark Page (Ctrl+B)", "pane-settings-action");
+    let quick_bookmarks_mgr_btn =
+        left_aligned_flat_button("Bookmarks (Ctrl+Shift+B)", "pane-settings-action");
+    let quick_reopen_btn =
+        left_aligned_flat_button("Reopen Closed Tab (Ctrl+Shift+T)", "pane-settings-action");
+    let quick_webapp_btn =
+        left_aligned_flat_button("Install Web App Shortcut…", "pane-settings-action");
+    settings_content.append(&tools_divider);
+    settings_content.append(&tools_label);
+    settings_content.append(&quick_reader_btn);
+    settings_content.append(&quick_dusk_btn);
+    settings_content.append(&quick_translate_btn);
+    settings_content.append(&quick_bookmark_btn);
+    settings_content.append(&quick_bookmarks_mgr_btn);
+    settings_content.append(&quick_reopen_btn);
+    settings_content.append(&quick_webapp_btn);
+
     let quick_theme_label = Label::new(Some("Theme"));
     quick_theme_label.add_css_class("pane-section-label");
     quick_theme_label.set_halign(Align::Start);
@@ -396,17 +490,35 @@ fn build_window(app: &Application, incognito: bool) {
     let incognito_badge = Label::new(Some("Incognito"));
     incognito_badge.add_css_class("pane-incognito-badge");
     incognito_badge.set_visible(incognito);
+    let webapp_open_full_btn = Button::with_label("Open in Pane");
+    webapp_open_full_btn.add_css_class("flat");
+    webapp_open_full_btn.add_css_class("pane-outlined-action");
+    webapp_open_full_btn.set_visible(is_webapp);
     for widget in [
         site_shield_btn.clone().upcast::<gtk4::Widget>(),
         downloads.button().upcast(),
         inspector_btn.clone().upcast(),
         split_btn.clone().upcast(),
+        webapp_open_full_btn.clone().upcast(),
         settings_btn.clone().upcast(),
     ] {
         end_toolbar_box.append(&widget);
     }
+    let webapp_title_label = Label::new(Some("Pane App"));
+    webapp_title_label.add_css_class("pane-webapp-title");
+    webapp_title_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+
     header_bar.pack_start(&start_toolbar_box);
-    header_bar.set_title_widget(Some(&address_entry));
+    if is_webapp {
+        header_bar.set_title_widget(Some(&webapp_title_label));
+        toggle_sidebar_btn.set_visible(false);
+        site_shield_btn.set_visible(false);
+        downloads.button().set_visible(false);
+        inspector_btn.set_visible(false);
+        split_btn.set_visible(false);
+    } else {
+        header_bar.set_title_widget(Some(&address_entry));
+    }
     header_bar.pack_end(&end_toolbar_box);
     if incognito {
         header_bar.pack_end(&incognito_badge);
@@ -417,7 +529,7 @@ fn build_window(app: &Application, incognito: bool) {
     progress_bar.set_visible(false);
 
     let stage = SplitStage::new();
-    stage.set_sidebar_visible(restored_session.sidebar_visible);
+    stage.set_sidebar_visible(sidebar_visible);
 
     let find_bar = FindBar::new();
     main_col.append(&progress_bar);
@@ -442,7 +554,6 @@ fn build_window(app: &Application, incognito: bool) {
     popup_row.append(&popup_dismiss_btn);
     popup_revealer.set_child(Some(&popup_row));
     main_col.append(&popup_revealer);
-    main_col.append(&stage.widget());
 
     let autocomplete_box = GtkBox::new(Orientation::Vertical, 2);
     autocomplete_box.add_css_class("pane-autocomplete");
@@ -477,105 +588,167 @@ fn build_window(app: &Application, incognito: bool) {
     window.set_titlebar(Some(&header_bar));
 
     let initial_sidebar_side = settings.sidebar_side;
-    let controller = Rc::new_cyclic(|weak| BrowserController {
-        self_weak: weak.clone(),
-        app: app.clone(),
-        inner: Rc::new(RefCell::new(WindowInner {
-            tabs: tab_list,
-            webviews: HashMap::new(),
-            user_content_managers: HashMap::new(),
-            new_tab_views: HashMap::new(),
-            new_tab_compact: HashMap::new(),
-            internal_views: HashMap::new(),
-            internal_routes: HashMap::new(),
-            favicons: HashMap::new(),
-            history,
-            settings,
-            spaces,
-            pins,
-            splits,
-            sessions,
-            active_space_id,
-            autocomplete_suggestions: Vec::new(),
-            autocomplete_selected: None,
-            sidebar_visible: restored_session.sidebar_visible,
-            sidebar_width: restored_sidebar_width,
-            is_incognito: incognito,
-            website_blocker,
-            shield_lists,
-            https_bypass: HttpsBypassAllowlist::default(),
-            pending_http: HashMap::new(),
-            blocked_sites: HashMap::new(),
-            pending_popup: None,
-        })),
-        shield,
-        window: window.clone(),
-        window_stack: window_stack.clone(),
-        start_toolbar_box,
-        end_toolbar_box,
-        header_bar: header_bar.clone(),
-        header_controls: vec![
-            (
-                ToolbarItem::SidebarToggle,
-                toggle_sidebar_btn.clone().upcast(),
+    let controller = Rc::new_cyclic(|weak| {
+        let translation_bar = TranslationBar::new(TranslationBarCallbacks {
+            on_translate: {
+                let weak = weak.clone();
+                Rc::new(move |source, target| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.translate_active_page(source, target);
+                    }
+                })
+            },
+            on_restore: {
+                let weak = weak.clone();
+                Rc::new(move || {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.restore_active_translation();
+                    }
+                })
+            },
+        });
+        BrowserController {
+            self_weak: weak.clone(),
+            app: app.clone(),
+            inner: Rc::new(RefCell::new(WindowInner {
+                tabs: tab_list,
+                webviews: HashMap::new(),
+                user_content_managers: HashMap::new(),
+                new_tab_views: HashMap::new(),
+                new_tab_compact: HashMap::new(),
+                internal_views: HashMap::new(),
+                internal_routes: HashMap::new(),
+                favicons: HashMap::new(),
+                history,
+                settings,
+                spaces,
+                pins,
+                splits,
+                sessions,
+                active_space_id,
+                autocomplete_suggestions: Vec::new(),
+                autocomplete_selected: None,
+                sidebar_visible,
+                sidebar_width: restored_sidebar_width,
+                is_incognito: incognito,
+                is_webapp,
+                website_blocker,
+                shield_lists,
+                bookmarks,
+                recently_closed,
+                reader_tabs: HashSet::new(),
+                https_bypass: HttpsBypassAllowlist::default(),
+                pending_http: HashMap::new(),
+                blocked_sites: HashMap::new(),
+                pending_popup: None,
+            })),
+            shield,
+            dusk,
+            window: window.clone(),
+            window_stack: window_stack.clone(),
+            start_toolbar_box,
+            end_toolbar_box,
+            header_bar: header_bar.clone(),
+            header_controls: vec![
+                (
+                    ToolbarItem::SidebarToggle,
+                    toggle_sidebar_btn.clone().upcast(),
+                ),
+                (ToolbarItem::Back, back_btn.clone().upcast()),
+                (ToolbarItem::Forward, forward_btn.clone().upcast()),
+                (ToolbarItem::Reload, reload_btn.clone().upcast()),
+                (ToolbarItem::Shield, site_shield_btn.clone().upcast()),
+                (ToolbarItem::Downloads, downloads.button().clone().upcast()),
+                (ToolbarItem::Inspector, inspector_btn.clone().upcast()),
+                (ToolbarItem::Split, split_btn.clone().upcast()),
+                (ToolbarItem::Settings, settings_btn.clone().upcast()),
+            ],
+            root_paned: root_paned.clone(),
+            main_col: main_col.clone(),
+            sidebar,
+            sidebar_view: Rc::new(RefCell::new(None)),
+            sidebar_save_timer: Rc::new(RefCell::new(None)),
+            stage,
+            address_entry: address_entry.clone(),
+            webapp_title_label,
+            back_btn,
+            forward_btn,
+            reload_btn,
+            site_shield_btn,
+            site_info: SiteInfoPopover::new(
+                &address_entry,
+                SiteInfoCallbacks {
+                    on_toggle_shield: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.toggle_shield_for_active_site();
+                            }
+                        })
+                    },
+                    on_clear_site_data: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.clear_active_site_data();
+                            }
+                        })
+                    },
+                    on_toggle_bookmark: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.toggle_active_bookmark();
+                            }
+                        })
+                    },
+                    on_toggle_dusk_site: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.toggle_dusk_for_active_site();
+                            }
+                        })
+                    },
+                    on_create_webapp: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.prompt_create_webapp();
+                            }
+                        })
+                    },
+                },
             ),
-            (ToolbarItem::Back, back_btn.clone().upcast()),
-            (ToolbarItem::Forward, forward_btn.clone().upcast()),
-            (ToolbarItem::Reload, reload_btn.clone().upcast()),
-            (ToolbarItem::Shield, site_shield_btn.clone().upcast()),
-            (ToolbarItem::Downloads, downloads.button().clone().upcast()),
-            (ToolbarItem::Inspector, inspector_btn.clone().upcast()),
-            (ToolbarItem::Split, split_btn.clone().upcast()),
-            (ToolbarItem::Settings, settings_btn.clone().upcast()),
-        ],
-        root_paned: root_paned.clone(),
-        main_col: main_col.clone(),
-        sidebar,
-        sidebar_view: Rc::new(RefCell::new(None)),
-        sidebar_save_timer: Rc::new(RefCell::new(None)),
-        stage,
-        address_entry: address_entry.clone(),
-        back_btn,
-        forward_btn,
-        reload_btn,
-        site_shield_btn,
-        site_info: SiteInfoPopover::new(
-            &address_entry,
-            {
-                let weak = weak.clone();
-                move || {
-                    if let Some(ctrl) = weak.upgrade() {
-                        ctrl.toggle_shield_for_active_site();
-                    }
-                }
-            },
-            {
-                let weak = weak.clone();
-                move || {
-                    if let Some(ctrl) = weak.upgrade() {
-                        ctrl.clear_active_site_data();
-                    }
-                }
-            },
-        ),
-        popup_revealer,
-        popup_label,
-        progress_bar,
-        history_path,
-        search_engine_dropdown,
-        custom_search_entry,
-        zoom_label,
-        autocomplete_popover,
-        autocomplete_box,
-        find_bar,
-        downloads,
-        space_theme,
-        settings_shield_btn: settings_shield_btn.clone(),
-        split_btn,
-        split_new_btn,
-        split_axis_btn,
-        split_unsplit_btn,
+            popup_revealer,
+            popup_label,
+            translation_bar,
+            progress_bar,
+            history_path,
+            search_engine_dropdown,
+            custom_search_entry,
+            zoom_label,
+            autocomplete_popover,
+            autocomplete_box,
+            find_bar,
+            downloads,
+            space_theme,
+            settings_shield_btn: settings_shield_btn.clone(),
+            quick_reader_btn: quick_reader_btn.clone(),
+            quick_dusk_btn: quick_dusk_btn.clone(),
+            quick_bookmark_btn: quick_bookmark_btn.clone(),
+            quick_reopen_btn: quick_reopen_btn.clone(),
+            quick_webapp_btn: quick_webapp_btn.clone(),
+            split_btn,
+            split_new_btn,
+            split_axis_btn,
+            split_unsplit_btn,
+        }
     });
+    controller
+        .main_col
+        .append(controller.translation_bar.widget());
+    controller.main_col.append(&controller.stage.widget());
 
     let sidebar_view = SidebarView::new(make_sidebar_callbacks(&controller));
     controller.sidebar.append(&sidebar_view.widget());
@@ -622,11 +795,83 @@ fn build_window(app: &Application, incognito: bool) {
         });
     }
     {
-        let site_info = controller.site_info.clone();
-        address_entry.connect_icon_press(move |_, position| {
-            if position == EntryIconPosition::Primary {
-                site_info.show();
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_reader_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.toggle_reader_mode();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_dusk_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.toggle_dusk_global();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_translate_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.toggle_translation_bar();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_bookmark_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.toggle_active_bookmark();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_bookmarks_mgr_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.open_settings_tab("pane://bookmarks");
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_reopen_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.reopen_last_closed_tab();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_webapp_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.prompt_create_webapp();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        webapp_open_full_btn.connect_clicked(move |_| {
+            let url = ctrl
+                .inner
+                .borrow()
+                .tabs
+                .active()
+                .map(|t| t.url.clone())
+                .unwrap_or_default();
+            let full = build_window(&ctrl.app, WindowLaunchMode::Normal);
+            if !url.is_empty() {
+                full.open_url_in_new_tab(url);
             }
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        address_entry.connect_icon_press(move |_, position| match position {
+            EntryIconPosition::Primary => ctrl.site_info.show(),
+            EntryIconPosition::Secondary => ctrl.toggle_reader_mode(),
+            _ => {}
         });
     }
     {
@@ -650,7 +895,10 @@ fn build_window(app: &Application, incognito: bool) {
     controller.apply_toolbar_settings();
 
     let initial_settings = controller.inner.borrow().settings.clone();
-    if !incognito && initial_settings.onboarding_completed_version < CURRENT_ONBOARDING_VERSION {
+    if !incognito
+        && !is_webapp
+        && initial_settings.onboarding_completed_version < CURRENT_ONBOARDING_VERSION
+    {
         controller.open_welcome_setup();
     }
 
@@ -725,7 +973,7 @@ fn build_window(app: &Application, incognito: bool) {
             ctrl.persist_session();
             let clear_on_exit = {
                 let inner = ctrl.inner.borrow();
-                !inner.is_incognito && inner.settings.privacy.clear_on_exit
+                !inner.is_incognito && !inner.is_webapp && inner.settings.privacy.clear_on_exit
             };
             if clear_on_exit {
                 ctrl.clear_browsing_data(ClearBrowsingDataOptions {
@@ -751,6 +999,7 @@ fn build_window(app: &Application, incognito: bool) {
     if is_blank {
         controller.focus_address_bar();
     }
+    controller
 }
 
 fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallbacks {
@@ -1293,12 +1542,28 @@ impl BrowserController {
                         build_incognito_and_present(&ctrl.app);
                         return glib::Propagation::Stop;
                     }
+                    gdk::Key::l | gdk::Key::L if has_shift => {
+                        ctrl.toggle_translation_bar();
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::l | gdk::Key::L => {
                         ctrl.focus_address_bar();
                         return glib::Propagation::Stop;
                     }
+                    gdk::Key::t | gdk::Key::T if has_shift => {
+                        ctrl.reopen_last_closed_tab();
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::t | gdk::Key::T => {
                         ctrl.open_blank_tab();
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::b | gdk::Key::B if has_shift => {
+                        ctrl.open_settings_tab("pane://bookmarks");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::b | gdk::Key::B => {
+                        ctrl.toggle_active_bookmark();
                         return glib::Propagation::Stop;
                     }
                     gdk::Key::d | gdk::Key::D if has_shift => {
@@ -1399,6 +1664,10 @@ impl BrowserController {
 
             if has_ctrl && has_alt {
                 match key {
+                    gdk::Key::r | gdk::Key::R => {
+                        ctrl.toggle_reader_mode();
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::Left => {
                         ctrl.switch_relative_space(-1);
                         return glib::Propagation::Stop;
@@ -1728,6 +1997,9 @@ impl BrowserController {
             .get(space_id)
             .map_or(SpaceAccent::None, |space| space.accent);
         self.space_theme.apply(&settings.theme, accent);
+        let theme_is_dark =
+            gtk4::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
+        self.dusk.update_state(settings.dusk.clone(), theme_is_dark);
         if settings.toolbar.compact_header {
             self.header_bar.add_css_class("compact");
         } else {
@@ -1794,12 +2066,18 @@ impl BrowserController {
     }
 
     fn apply_toolbar_settings(&self) {
-        let settings = self.inner.borrow().settings.clone();
+        let (settings, is_webapp) = {
+            let inner = self.inner.borrow();
+            (inner.settings.clone(), inner.is_webapp)
+        };
         let browser_visible = self.window_stack.visible_child_name().as_deref() == Some("browser");
         if settings.toolbar.compact_header {
             self.header_bar.add_css_class("compact");
         } else {
             self.header_bar.remove_css_class("compact");
+        }
+        if is_webapp {
+            return;
         }
         for (item, widget) in &self.header_controls {
             widget.set_visible(browser_visible && settings.toolbar.is_visible(*item));
@@ -2825,6 +3103,16 @@ impl BrowserController {
             inner.favicons.remove(&id);
             inner.pending_http.remove(&id);
             inner.blocked_sites.remove(&id);
+            inner.reader_tabs.remove(&id);
+            if tab.pin_id.is_none()
+                && !tab.url.trim().is_empty()
+                && !inner.is_incognito
+                && !inner.is_webapp
+            {
+                inner
+                    .recently_closed
+                    .push(&tab.url, &tab.title, tab.space_id);
+            }
             let wv = inner.webviews.remove(&id);
             let new_tab = inner.new_tab_views.remove(&id);
             inner.new_tab_compact.remove(&id);
@@ -3212,7 +3500,10 @@ impl BrowserController {
         } else {
             None
         };
-        if existing_route == Some(route) && blocked_entry.is_none() {
+        if existing_route == Some(route)
+            && route != InternalRoute::Bookmarks
+            && blocked_entry.is_none()
+        {
             return existing.map(|handle| handle.root);
         }
         if let Some(handle) = existing {
@@ -3295,7 +3586,23 @@ impl BrowserController {
                 .import_backup(&passphrase, &path)
                 .map(|_| ())
         });
-        let (website_blocker, shield_lists, blocked_count, blocked_site) = {
+        let weak = self.self_weak.clone();
+        let on_bookmarks_change = Rc::new(move |store: BookmarkStore| {
+            if let Some(controller) = weak.upgrade() {
+                controller.set_bookmarks(store);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_open_url = Rc::new(move |url: String, new_tab: bool| {
+            if let Some(controller) = weak.upgrade() {
+                if new_tab {
+                    controller.open_url_in_new_tab(url);
+                } else {
+                    controller.navigate_active(&url);
+                }
+            }
+        });
+        let (website_blocker, shield_lists, bookmark_store, blocked_count, blocked_site) = {
             let inner = self.inner.borrow();
             let blocked_count = inner
                 .shield_lists
@@ -3309,6 +3616,7 @@ impl BrowserController {
             (
                 inner.website_blocker.clone(),
                 inner.shield_lists.clone(),
+                inner.bookmarks.clone(),
                 blocked_count,
                 blocked_entry.map(|(host, reason, _)| (host, reason)),
             )
@@ -3327,8 +3635,11 @@ impl BrowserController {
                 on_shield_data_change,
                 on_backup_export,
                 on_backup_import,
+                on_bookmarks_change,
+                on_open_url,
                 website_blocker,
                 shield_lists,
+                bookmark_store,
                 blocked_count,
                 blocked_site,
             },
@@ -3384,6 +3695,7 @@ impl BrowserController {
         if let Some(route) = InternalRoute::parse(url) {
             let (old_webview, stale_internal) = {
                 let mut inner = self.inner.borrow_mut();
+                inner.reader_tabs.remove(&active_id);
                 inner.pending_http.remove(&active_id);
                 let cleared_block = inner.blocked_sites.remove(&active_id).is_some();
                 let stale_internal = if route == InternalRoute::Shield && cleared_block {
@@ -3411,6 +3723,7 @@ impl BrowserController {
 
         let old_internal = {
             let mut inner = self.inner.borrow_mut();
+            inner.reader_tabs.remove(&active_id);
             inner.pending_http.remove(&active_id);
             inner.blocked_sites.remove(&active_id);
             inner.internal_routes.remove(&active_id);
@@ -3518,6 +3831,10 @@ impl BrowserController {
                     ctrl_uri.apply_zoom_for_uri(id, &uri);
                     {
                         let mut inner = ctrl_uri.inner.borrow_mut();
+                        let changed = inner.tabs.get(id).is_some_and(|tab| tab.url != uri);
+                        if changed {
+                            inner.reader_tabs.remove(&id);
+                        }
                         if let Some(tab) = inner.tabs.get_mut(id) {
                             tab.url = uri.clone();
                             if tab.title == "New Tab" || tab.title.trim().is_empty() {
@@ -3568,6 +3885,7 @@ impl BrowserController {
                     let ctrl = self.clone();
                     Rc::new(move || ctrl.inner.borrow().settings.privacy.https_only)
                 },
+                dusk: self.dusk.clone(),
                 on_load_finished: Rc::new(move |id, url, title| {
                     if url.is_empty() {
                         return;
@@ -3807,7 +4125,14 @@ impl BrowserController {
         }
 
         if let Some(tab) = active_tab.as_ref() {
-            let incognito = self.inner.borrow().is_incognito;
+            let (incognito, is_webapp, in_reader) = {
+                let inner = self.inner.borrow();
+                (
+                    inner.is_incognito,
+                    inner.is_webapp,
+                    inner.reader_tabs.contains(&tab.id),
+                )
+            };
             let title = if tab.url.is_empty() {
                 "Pane".to_string()
             } else {
@@ -3818,9 +4143,37 @@ impl BrowserController {
                 )
             };
             self.window.set_title(Some(&title));
+            if is_webapp {
+                self.webapp_title_label.set_text(tab.display_title());
+            }
 
             if !self.address_entry.has_focus() && self.address_entry.text().as_str() != tab.url {
                 self.address_entry.set_text(&tab.url);
+            }
+            let is_web_url = tab.url.starts_with("http://") || tab.url.starts_with("https://");
+            if is_web_url {
+                self.address_entry.set_icon_from_icon_name(
+                    EntryIconPosition::Secondary,
+                    Some("pane-book-open-symbolic"),
+                );
+                self.address_entry
+                    .set_icon_activatable(EntryIconPosition::Secondary, true);
+                self.address_entry.set_icon_tooltip_text(
+                    EntryIconPosition::Secondary,
+                    Some(if in_reader {
+                        "Exit Reader Mode (Ctrl+Alt+R)"
+                    } else {
+                        "Reader Mode (Ctrl+Alt+R)"
+                    }),
+                );
+            } else {
+                self.address_entry
+                    .set_icon_from_icon_name(EntryIconPosition::Secondary, None);
+            }
+            if in_reader && is_web_url {
+                self.address_entry.add_css_class("pane-reader-active");
+            } else {
+                self.address_entry.remove_css_class("pane-reader-active");
             }
             if let Some(route) = InternalRoute::parse(&tab.url) {
                 self.address_entry
@@ -3930,9 +4283,67 @@ impl BrowserController {
                     .set_tooltip_text(Some("Shield applies to web pages"));
             }
         }
-        let http_bypassed = host
-            .as_deref()
-            .is_some_and(|host| self.inner.borrow().https_bypass.is_allowed(host));
+        let dusk_global_on = self.dusk.is_effectively_enabled();
+        let (http_bypassed, is_bookmarked, dusk_excluded, has_closed, is_web_tab, in_reader) = {
+            let inner = self.inner.borrow();
+            let active_url = active_tab
+                .as_ref()
+                .map(|tab| tab.url.as_str())
+                .unwrap_or_default();
+            let is_web_tab =
+                active_url.starts_with("http://") || active_url.starts_with("https://");
+            let is_bookmarked =
+                !active_url.is_empty() && inner.bookmarks.find_by_url(active_url).is_some();
+            let dusk_excluded = dusk_global_on
+                && !active_url.is_empty()
+                && !is_dusk_active_for_host(true, &inner.settings.dusk.excluded_hosts, active_url);
+            let http_bypassed = host
+                .as_deref()
+                .is_some_and(|h| inner.https_bypass.is_allowed(h));
+            let in_reader = active_tab
+                .as_ref()
+                .is_some_and(|tab| inner.reader_tabs.contains(&tab.id));
+            (
+                http_bypassed,
+                is_bookmarked,
+                dusk_excluded,
+                !inner.recently_closed.is_empty(),
+                is_web_tab,
+                in_reader,
+            )
+        };
+        set_left_button_text(
+            &self.quick_reader_btn,
+            if in_reader {
+                "Exit Reader Mode (Ctrl+Alt+R)"
+            } else {
+                "Reader Mode (Ctrl+Alt+R)"
+            },
+        );
+        self.quick_reader_btn.set_sensitive(is_web_tab);
+        set_left_button_text(
+            &self.quick_dusk_btn,
+            if dusk_global_on {
+                "Dusk Dark Web: On"
+            } else {
+                "Dusk Dark Web: Off"
+            },
+        );
+        set_left_button_text(
+            &self.quick_bookmark_btn,
+            if is_bookmarked {
+                "Remove Bookmark (Ctrl+B)"
+            } else {
+                "Bookmark Page (Ctrl+B)"
+            },
+        );
+        self.quick_bookmark_btn.set_sensitive(
+            active_tab
+                .as_ref()
+                .is_some_and(|tab| !tab.url.trim().is_empty()),
+        );
+        self.quick_reopen_btn.set_sensitive(has_closed);
+        self.quick_webapp_btn.set_sensitive(is_web_tab);
         self.site_info.update(
             host.as_deref(),
             active_tab
@@ -3941,6 +4352,9 @@ impl BrowserController {
             host.as_deref()
                 .is_some_and(|host| self.shield.is_active_for(Some(host))),
             http_bypassed,
+            is_bookmarked,
+            dusk_global_on,
+            dusk_excluded,
         );
     }
 
@@ -3968,12 +4382,16 @@ impl BrowserController {
     }
 
     fn persist_session(&self) {
-        if self.inner.borrow().is_incognito {
-            return;
+        {
+            let inner = self.inner.borrow();
+            if inner.is_incognito || inner.is_webapp {
+                return;
+            }
         }
         let data = {
             let inner = self.inner.borrow();
             let paused_hosts = self.shield.paused_hosts();
+            let recently_closed: Vec<_> = inner.recently_closed.entries.iter().cloned().collect();
             SessionData::from_runtime_snapshot(SessionSnapshot {
                 tabs: inner.tabs.tabs(),
                 active_tab_id: inner.tabs.active_id(),
@@ -3984,11 +4402,317 @@ impl BrowserController {
                 shield_paused_hosts: &paused_hosts,
                 sidebar_visible: inner.sidebar_visible,
                 sidebar_width: inner.sidebar_width,
+                recently_closed: &recently_closed,
             })
         };
         if let Err(err) = save_session(&session_path(), &data) {
             eprintln!("pane: failed to save session: {err}");
         }
+    }
+
+    fn toggle_reader_mode(&self) {
+        let Some((tab_id, url)) = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .map(|tab| (tab.id, tab.url.clone()))
+        else {
+            return;
+        };
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return;
+        }
+        let Some(webview) = self.active_webview() else {
+            return;
+        };
+        let weak = self.self_weak.clone();
+        webview.evaluate_javascript(
+            READER_MODE_TOGGLE_JS,
+            None,
+            None,
+            None::<&gtk4::gio::Cancellable>,
+            move |result| {
+                let Some(ctrl) = weak.upgrade() else {
+                    return;
+                };
+                if let Ok(value) = result {
+                    let active = value.to_boolean();
+                    {
+                        let mut inner = ctrl.inner.borrow_mut();
+                        if active {
+                            inner.reader_tabs.insert(tab_id);
+                        } else {
+                            inner.reader_tabs.remove(&tab_id);
+                        }
+                    }
+                    ctrl.refresh_chrome();
+                }
+            },
+        );
+    }
+
+    fn toggle_dusk_global(&self) {
+        let mut settings = self.inner.borrow().settings.clone();
+        settings.dusk.enabled = !settings.dusk.enabled;
+        self.apply_settings(settings);
+    }
+
+    fn toggle_dusk_for_active_site(&self) {
+        let active_url = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .map(|tab| tab.url.clone())
+            .unwrap_or_default();
+        let Some(host) = normalized_host(&active_url) else {
+            return;
+        };
+        let mut settings = self.inner.borrow().settings.clone();
+        let currently_excluded = settings
+            .dusk
+            .excluded_hosts
+            .iter()
+            .any(|h| normalized_host(h).as_deref() == Some(host.as_str()));
+        if currently_excluded {
+            settings
+                .dusk
+                .excluded_hosts
+                .retain(|h| normalized_host(h).as_deref() != Some(host.as_str()));
+            self.site_info
+                .set_status_message(&format!("Dusk Dark Mode enabled for {host}."));
+        } else {
+            settings.dusk.excluded_hosts.push(host.clone());
+            self.site_info
+                .set_status_message(&format!("Dusk Dark Mode paused for {host}."));
+        }
+        self.apply_settings(settings);
+    }
+
+    fn set_bookmarks(&self, store: BookmarkStore) {
+        if let Err(err) = store.save(&BookmarkStore::bookmarks_path()) {
+            eprintln!("pane: failed to save bookmarks: {err}");
+        }
+        self.inner.borrow_mut().bookmarks = store;
+        self.refresh_chrome();
+    }
+
+    fn toggle_active_bookmark(&self) {
+        let Some((title, url)) = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .map(|t| (t.display_title().to_string(), t.url.clone()))
+        else {
+            return;
+        };
+        if url.trim().is_empty() {
+            return;
+        }
+        let outcome = {
+            let mut inner = self.inner.borrow_mut();
+            let res = inner.bookmarks.toggle_bookmark(&title, &url);
+            if res.is_ok() {
+                if let Err(err) = inner.bookmarks.save(&BookmarkStore::bookmarks_path()) {
+                    eprintln!("pane: failed to save bookmarks: {err}");
+                }
+            }
+            res
+        };
+        self.refresh_chrome();
+        match outcome {
+            Ok(true) => self.site_info.set_status_message("Saved to Bookmarks."),
+            Ok(false) => self.site_info.set_status_message("Removed from Bookmarks."),
+            Err(err) => self.site_info.set_status_message(err),
+        }
+    }
+
+    fn reopen_last_closed_tab(&self) {
+        let record = {
+            let mut inner = self.inner.borrow_mut();
+            let space_id = inner.active_space_id;
+            inner.recently_closed.pop_for_space_or_any(space_id)
+        };
+        let Some(record) = record else {
+            return;
+        };
+        let tab_id = {
+            let mut inner = self.inner.borrow_mut();
+            let target_space = if inner.spaces.get(record.space_id).is_some() {
+                record.space_id
+            } else {
+                inner.active_space_id
+            };
+            inner.active_space_id = target_space;
+            let tab = TabEntry::new_with_url_in_space(
+                target_space,
+                record.url,
+                Some(record.title),
+                false,
+                None,
+            );
+            inner.tabs.add(tab, true)
+        };
+        self.activate_tab(tab_id, true);
+    }
+
+    fn toggle_translation_bar(&self) {
+        let default_target = self
+            .inner
+            .borrow()
+            .settings
+            .translation
+            .default_target_lang
+            .clone();
+        self.translation_bar.toggle(&default_target);
+    }
+
+    fn translate_active_page(&self, source_lang: String, target_lang: String) {
+        let Some(webview) = self.active_webview() else {
+            self.translation_bar
+                .set_status("Open a webpage before translating.", true);
+            return;
+        };
+        let settings = self.inner.borrow().settings.translation.clone();
+        self.translation_bar.set_busy(true, "Collecting page text…");
+        let bar = self.translation_bar.clone();
+        let wv_for_apply = webview.clone();
+        webview.evaluate_javascript(
+            COLLECT_TEXT_SEGMENTS_JS,
+            None,
+            None,
+            None::<&gtk4::gio::Cancellable>,
+            move |result| {
+                let raw_json = match result {
+                    Ok(value) => value.to_str().to_string(),
+                    Err(err) => {
+                        bar.set_status(&format!("Could not read page text: {err}"), true);
+                        return;
+                    }
+                };
+                let segments: Vec<String> = match serde_json::from_str(&raw_json) {
+                    Ok(parsed) => parsed,
+                    Err(err) => {
+                        bar.set_status(&format!("Could not parse page segments: {err}"), true);
+                        return;
+                    }
+                };
+                if segments.is_empty() {
+                    bar.set_status("No translatable text found on this page.", false);
+                    return;
+                }
+                let segment_count = segments.len();
+                bar.set_busy(true, &format!("Translating {segment_count} segments…"));
+
+                let outcome: Arc<Mutex<Option<Result<Vec<String>, String>>>> =
+                    Arc::new(Mutex::new(None));
+                let outcome_worker = outcome.clone();
+                let target_clone = target_lang.clone();
+                std::thread::spawn(move || {
+                    let res = translate_segments(&settings, &segments, &source_lang, &target_clone);
+                    if let Ok(mut guard) = outcome_worker.lock() {
+                        *guard = Some(res);
+                    }
+                });
+
+                let bar_done = bar.clone();
+                let target_done = target_lang.clone();
+                let mut ticks = 0u16;
+                glib::timeout_add_local(Duration::from_millis(50), move || {
+                    ticks = ticks.saturating_add(1);
+                    if let Some(res) = outcome.lock().ok().and_then(|mut g| g.take()) {
+                        match res {
+                            Ok(translated) => {
+                                let count = translated.len();
+                                let apply_js = build_apply_translation_js(&translated);
+                                wv_for_apply.evaluate_javascript(
+                                    &apply_js,
+                                    None,
+                                    None,
+                                    None::<&gtk4::gio::Cancellable>,
+                                    |_| {},
+                                );
+                                bar_done.set_translated(&target_done, count);
+                            }
+                            Err(err) => bar_done.set_status(&err, true),
+                        }
+                        return glib::ControlFlow::Break;
+                    }
+                    if ticks >= 600 {
+                        bar_done.set_status("Translation timed out.", true);
+                        return glib::ControlFlow::Break;
+                    }
+                    glib::ControlFlow::Continue
+                });
+            },
+        );
+    }
+
+    fn restore_active_translation(&self) {
+        let Some(webview) = self.active_webview() else {
+            return;
+        };
+        webview.evaluate_javascript(
+            RESTORE_ORIGINAL_TEXTS_JS,
+            None,
+            None,
+            None::<&gtk4::gio::Cancellable>,
+            |_| {},
+        );
+    }
+
+    fn prompt_create_webapp(&self) {
+        let Some((title, url)) = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .map(|tab| (tab.display_title().to_string(), tab.url.clone()))
+        else {
+            return;
+        };
+        if let Err(err) = validate_webapp_url(&url) {
+            self.site_info.set_status_message(err);
+            return;
+        }
+        let body = GtkBox::new(Orientation::Vertical, 10);
+        let name_entry = Entry::new();
+        name_entry.set_text(&title);
+        let url_entry = Entry::new();
+        url_entry.set_text(&url);
+        let info = Label::new(Some(
+            "Creates a frameless desktop shortcut in your Linux application menu (--app).",
+        ));
+        info.add_css_class("pane-settings-caption");
+        info.set_wrap(true);
+        info.set_halign(Align::Start);
+
+        body.append(&Label::new(Some("App Name")));
+        body.append(&name_entry);
+        body.append(&Label::new(Some("Start URL")));
+        body.append(&url_entry);
+        body.append(&info);
+
+        let site_info = self.site_info.clone();
+        present_action_modal(
+            Some(&self.window),
+            "Install Web App Shortcut",
+            body,
+            "Create Shortcut",
+            move || match install_desktop_shortcut(&name_entry.text(), &url_entry.text()) {
+                Ok(path) => {
+                    site_info.set_status_message(&format!(
+                        "Installed desktop shortcut: {}",
+                        path.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("pane-webapp.desktop")
+                    ));
+                }
+                Err(err) => site_info.set_status_message(&err),
+            },
+        );
     }
 }
 

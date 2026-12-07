@@ -1,7 +1,17 @@
+use std::rc::Rc;
+
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, Label, Orientation, Popover};
 
 use crate::ui::icons::icon_image;
+
+pub struct SiteInfoCallbacks {
+    pub on_toggle_shield: Rc<dyn Fn()>,
+    pub on_clear_site_data: Rc<dyn Fn()>,
+    pub on_toggle_bookmark: Rc<dyn Fn()>,
+    pub on_toggle_dusk_site: Rc<dyn Fn()>,
+    pub on_create_webapp: Rc<dyn Fn()>,
+}
 
 #[derive(Clone)]
 pub struct SiteInfoPopover {
@@ -10,23 +20,22 @@ pub struct SiteInfoPopover {
     connection: Label,
     permissions: Label,
     shield: Button,
+    bookmark: Button,
+    dusk_site: Button,
+    webapp: Button,
     clear: Button,
     status: Label,
 }
 
 impl SiteInfoPopover {
-    pub fn new(
-        entry: &gtk4::Entry,
-        on_toggle_shield: impl Fn() + 'static,
-        on_clear_site_data: impl Fn() + 'static,
-    ) -> Self {
+    pub fn new(entry: &gtk4::Entry, callbacks: SiteInfoCallbacks) -> Self {
         let content = GtkBox::new(Orientation::Vertical, 8);
         content.add_css_class("pane-site-info");
         content.set_margin_top(12);
         content.set_margin_bottom(12);
         content.set_margin_start(12);
         content.set_margin_end(12);
-        content.set_size_request(280, -1);
+        content.set_size_request(292, -1);
 
         let header = GtkBox::new(Orientation::Horizontal, 8);
         header.append(&icon_image("pane-globe-symbolic", 18));
@@ -50,12 +59,52 @@ impl SiteInfoPopover {
         let shield = Button::with_label("Pause Shield on this site");
         shield.add_css_class("flat");
         shield.add_css_class("pane-settings-action");
-        shield.connect_clicked(move |_| on_toggle_shield());
+        {
+            let cb = callbacks.on_toggle_shield;
+            shield.connect_clicked(move |_| cb());
+        }
+
+        let bookmark = Button::with_label("Bookmark This Page (Ctrl+B)");
+        bookmark.add_css_class("flat");
+        bookmark.add_css_class("pane-settings-action");
+        {
+            let cb = callbacks.on_toggle_bookmark;
+            bookmark.connect_clicked(move |_| cb());
+        }
+
+        let dusk_site = Button::with_label("Pause Dusk on this site");
+        dusk_site.add_css_class("flat");
+        dusk_site.add_css_class("pane-settings-action");
+        dusk_site.set_visible(false);
+        {
+            let cb = callbacks.on_toggle_dusk_site;
+            dusk_site.connect_clicked(move |_| cb());
+        }
+
+        let webapp = Button::with_label("Install as Web App Shortcut…");
+        webapp.add_css_class("flat");
+        webapp.add_css_class("pane-settings-action");
+        {
+            let cb = callbacks.on_create_webapp;
+            let pop = content.clone();
+            webapp.connect_clicked(move |_| {
+                if let Some(p) = pop
+                    .ancestor(Popover::static_type())
+                    .and_downcast::<Popover>()
+                {
+                    p.popdown();
+                }
+                cb();
+            });
+        }
 
         let clear = Button::with_label("Clear Cookies & Site Data for This Site");
         clear.add_css_class("flat");
         clear.add_css_class("pane-settings-action");
-        clear.connect_clicked(move |_| on_clear_site_data());
+        {
+            let cb = callbacks.on_clear_site_data;
+            clear.connect_clicked(move |_| cb());
+        }
 
         let status = Label::new(None);
         status.add_css_class("pane-settings-caption");
@@ -67,6 +116,9 @@ impl SiteInfoPopover {
         content.append(&connection);
         content.append(&permissions);
         content.append(&shield);
+        content.append(&bookmark);
+        content.append(&dusk_site);
+        content.append(&webapp);
         content.append(&clear);
         content.append(&status);
 
@@ -80,6 +132,9 @@ impl SiteInfoPopover {
             connection,
             permissions,
             shield,
+            bookmark,
+            dusk_site,
+            webapp,
             clear,
             status,
         }
@@ -91,6 +146,9 @@ impl SiteInfoPopover {
         is_https: bool,
         shield_active: bool,
         http_bypassed: bool,
+        is_bookmarked: bool,
+        dusk_global_on: bool,
+        dusk_excluded: bool,
     ) {
         self.status.set_visible(false);
         self.status.set_text("");
@@ -101,6 +159,9 @@ impl SiteInfoPopover {
             self.permissions
                 .set_text("Site permissions: standard defaults");
             self.shield.set_sensitive(false);
+            self.bookmark.set_sensitive(false);
+            self.dusk_site.set_visible(false);
+            self.webapp.set_sensitive(false);
             self.clear.set_sensitive(false);
             return;
         };
@@ -120,13 +181,29 @@ impl SiteInfoPopover {
         } else {
             "Resume Shield on this site"
         });
+        self.bookmark.set_label(if is_bookmarked {
+            "Remove Bookmark (Ctrl+B)"
+        } else {
+            "Bookmark This Page (Ctrl+B)"
+        });
+        self.dusk_site.set_visible(dusk_global_on);
+        self.dusk_site.set_label(if dusk_excluded {
+            "Enable Dusk Dark Mode on this site"
+        } else {
+            "Pause Dusk Dark Mode on this site"
+        });
         self.shield.set_sensitive(true);
+        self.bookmark.set_sensitive(true);
+        self.webapp.set_sensitive(true);
         self.clear.set_sensitive(true);
     }
 
     pub fn set_cleared(&self, host: &str) {
-        self.status
-            .set_text(&format!("Cleared cookies & site data for {host}."));
+        self.set_status_message(&format!("Cleared cookies & site data for {host}."));
+    }
+
+    pub fn set_status_message(&self, message: &str) {
+        self.status.set_text(message);
         self.status.set_visible(true);
     }
 

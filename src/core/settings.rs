@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::core::theme_model::ThemeSettings;
+use crate::core::translate::TranslationSettings;
 
 const SETTINGS_VERSION: u32 = 2;
 const DEFAULT_CUSTOM_TEMPLATE: &str = "https://example.com/search?q=%s";
@@ -232,6 +233,14 @@ impl Default for PrivacySettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct DuskSettings {
+    pub enabled: bool,
+    pub follow_theme: bool,
+    pub excluded_hosts: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -251,6 +260,10 @@ pub struct Settings {
     pub toolbar: ToolbarSettings,
     #[serde(default)]
     pub privacy: PrivacySettings,
+    #[serde(default)]
+    pub dusk: DuskSettings,
+    #[serde(default)]
+    pub translation: TranslationSettings,
 }
 
 impl Default for Settings {
@@ -266,6 +279,8 @@ impl Default for Settings {
             new_tab: NewTabSettings::default(),
             toolbar: ToolbarSettings::default(),
             privacy: PrivacySettings::default(),
+            dusk: DuskSettings::default(),
+            translation: TranslationSettings::default(),
         }
     }
 }

@@ -160,9 +160,137 @@ pub(super) fn build(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> G
     accent_box.append(&show_all);
     root.append(&section("Accent", accent_box));
 
-    let editor = build_custom_theme_editor(draft, on_change, accent_buttons);
+    let editor = build_custom_theme_editor(draft, on_change.clone(), accent_buttons);
     root.append(&section("Custom themes", editor));
+    let dusk_box = build_dusk_section(draft, on_change);
+    root.append(&section("Dusk (forced dark web pages)", dusk_box));
     root
+}
+
+fn build_dusk_section(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> GtkBox {
+    let box_root = GtkBox::new(Orientation::Vertical, 10);
+    box_root.add_css_class("pane-settings-section");
+
+    let settings = draft.borrow().clone();
+    let enabled_check = gtk4::CheckButton::with_label("Force dark mode on websites (Dusk)");
+    enabled_check.set_active(settings.dusk.enabled);
+    {
+        let draft = draft.clone();
+        let on_change = on_change.clone();
+        enabled_check.connect_toggled(move |btn| {
+            let active = btn.is_active();
+            edit(&draft, &on_change, |next| next.dusk.enabled = active);
+        });
+    }
+
+    let follow_check =
+        gtk4::CheckButton::with_label("Automatically enable Dusk when Pane uses a dark theme");
+    follow_check.set_active(settings.dusk.follow_theme);
+    {
+        let draft = draft.clone();
+        let on_change = on_change.clone();
+        follow_check.connect_toggled(move |btn| {
+            let active = btn.is_active();
+            edit(&draft, &on_change, |next| next.dusk.follow_theme = active);
+        });
+    }
+
+    let caption = Label::new(Some(
+        "Dusk gently darkens bright websites while preserving photos and video colors.",
+    ));
+    caption.add_css_class("pane-settings-caption");
+    caption.set_halign(Align::Start);
+    caption.set_wrap(true);
+
+    let exclude_row = GtkBox::new(Orientation::Horizontal, 8);
+    let exclude_entry = Entry::new();
+    exclude_entry.set_placeholder_text(Some("Exclude domain from Dusk (e.g. docs.rs)"));
+    exclude_entry.set_hexpand(true);
+    let exclude_btn = Button::with_label("Exclude");
+    exclude_btn.add_css_class("flat");
+    exclude_btn.add_css_class("pane-outlined-action");
+    exclude_row.append(&exclude_entry);
+    exclude_row.append(&exclude_btn);
+
+    let excluded_list = GtkBox::new(Orientation::Vertical, 6);
+    let rebuild_slot: super::RebuildSlot = Rc::new(RefCell::new(None));
+    {
+        let rebuild_ref = rebuild_slot.clone();
+        let excluded_list = excluded_list.clone();
+        let draft = draft.clone();
+        let on_change = on_change.clone();
+        let func: Rc<dyn Fn()> = Rc::new(move || {
+            while let Some(child) = excluded_list.first_child() {
+                excluded_list.remove(&child);
+            }
+            let hosts = draft.borrow().dusk.excluded_hosts.clone();
+            if hosts.is_empty() {
+                let empty = Label::new(Some("No excluded domains."));
+                empty.add_css_class("pane-settings-caption");
+                empty.set_halign(Align::Start);
+                excluded_list.append(&empty);
+                return;
+            }
+            for host in hosts {
+                let row = GtkBox::new(Orientation::Horizontal, 8);
+                let label = Label::new(Some(&host));
+                label.set_halign(Align::Start);
+                label.set_hexpand(true);
+                let remove = Button::with_label("Remove");
+                remove.add_css_class("flat");
+                remove.add_css_class("pane-settings-danger");
+                let draft = draft.clone();
+                let on_change = on_change.clone();
+                let rebuild_ref = rebuild_ref.clone();
+                remove.connect_clicked(move |_| {
+                    edit(&draft, &on_change, |next| {
+                        next.dusk.excluded_hosts.retain(|h| h != &host);
+                    });
+                    if let Some(cb) = rebuild_ref.borrow().as_ref() {
+                        cb();
+                    }
+                });
+                row.append(&label);
+                row.append(&remove);
+                excluded_list.append(&row);
+            }
+        });
+        *rebuild_slot.borrow_mut() = Some(func.clone());
+        func();
+    }
+
+    {
+        let draft = draft.clone();
+        let on_change = on_change.clone();
+        let entry = exclude_entry.clone();
+        let rebuild_slot = rebuild_slot.clone();
+        let add_exclusion = move || {
+            let raw = entry.text().trim().to_ascii_lowercase();
+            let host = raw.strip_prefix("www.").unwrap_or(&raw).to_string();
+            if host.is_empty() || host.contains('/') || host.contains(char::is_whitespace) {
+                return;
+            }
+            edit(&draft, &on_change, |next| {
+                if !next.dusk.excluded_hosts.iter().any(|h| h == &host) {
+                    next.dusk.excluded_hosts.push(host);
+                }
+            });
+            entry.set_text("");
+            if let Some(cb) = rebuild_slot.borrow().as_ref() {
+                cb();
+            }
+        };
+        let add_btn_cb = add_exclusion.clone();
+        exclude_btn.connect_clicked(move |_| add_btn_cb());
+        exclude_entry.connect_activate(move |_| add_exclusion());
+    }
+
+    box_root.append(&enabled_check);
+    box_root.append(&follow_check);
+    box_root.append(&caption);
+    box_root.append(&exclude_row);
+    box_root.append(&excluded_list);
+    box_root
 }
 
 fn build_custom_theme_editor(

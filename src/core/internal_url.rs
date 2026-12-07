@@ -62,7 +62,7 @@ impl InternalRoute {
             Self::SettingsAppearance => "pane-palette-symbolic",
             Self::SettingsPrivacy | Self::Shield => "pane-shield-on-symbolic",
             Self::SettingsBackup => "pane-restore-symbolic",
-            Self::Bookmarks => "pane-pin-symbolic",
+            Self::Bookmarks => "pane-bookmark-symbolic",
             Self::Downloads => "pane-download-symbolic",
             Self::Scripts => "pane-inspector-symbolic",
         }
