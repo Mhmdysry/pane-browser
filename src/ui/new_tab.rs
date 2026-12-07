@@ -166,74 +166,76 @@ pub fn build_new_tab_view(
         content.append(&sites);
     }
 
-    let tiles = FlowBox::new();
-    tiles.add_css_class("pane-custom-tile-grid");
-    tiles.set_halign(Align::Center);
-    tiles.set_max_children_per_line(if config.compact { 2 } else { 4 });
-    tiles.set_selection_mode(SelectionMode::None);
-    tiles.set_row_spacing(8);
-    tiles.set_column_spacing(8);
-    for tile in &config.settings.custom_tiles {
-        let tile_row = GtkBox::new(Orientation::Horizontal, 4);
-        tile_row.add_css_class("pane-custom-tile");
-        let tile_button = Button::with_label(&tile.title);
-        tile_button.add_css_class("flat");
-        tile_button.add_css_class("pane-custom-tile-open");
-        tile_button.set_tooltip_text(Some(&tile.url));
-        {
-            let on_open_url = on_open_url.clone();
-            let url = tile.url.clone();
-            tile_button.connect_clicked(move |_| on_open_url(url.clone()));
-        }
-        let remove = icon_button("pane-trash-symbolic", "Remove shortcut");
-        remove.add_css_class("pane-custom-tile-remove");
-        {
-            let on_remove_tile = on_remove_tile.clone();
-            let id = tile.id;
-            remove.connect_clicked(move |_| on_remove_tile(id));
-        }
-        tile_row.append(&tile_button);
-        tile_row.append(&remove);
-        tiles.insert(&tile_row, -1);
-    }
-    let add = MenuButton::new();
-    add.add_css_class("flat");
-    add.add_css_class("pane-custom-tile-add");
-    add.set_label("+ Add Shortcut");
-    let editor = GtkBox::new(Orientation::Vertical, 8);
-    editor.set_margin_top(12);
-    editor.set_margin_bottom(12);
-    editor.set_margin_start(12);
-    editor.set_margin_end(12);
-    let title = Entry::new();
-    title.set_placeholder_text(Some("Title"));
-    let url = Entry::new();
-    url.set_placeholder_text(Some("https://example.com"));
-    let save = Button::with_label("Add");
-    save.add_css_class("flat");
-    {
-        let on_add_tile = on_add_tile.clone();
-        let title = title.clone();
-        let url = url.clone();
-        let menu = add.clone();
-        save.connect_clicked(move |_| {
-            if title.text().trim().is_empty() || url.text().trim().is_empty() {
-                return;
+    if config.settings.layout != NewTabLayout::Minimal {
+        let tiles = FlowBox::new();
+        tiles.add_css_class("pane-custom-tile-grid");
+        tiles.set_halign(Align::Center);
+        tiles.set_max_children_per_line(if config.compact { 2 } else { 4 });
+        tiles.set_selection_mode(SelectionMode::None);
+        tiles.set_row_spacing(8);
+        tiles.set_column_spacing(8);
+        for tile in &config.settings.custom_tiles {
+            let tile_row = GtkBox::new(Orientation::Horizontal, 4);
+            tile_row.add_css_class("pane-custom-tile");
+            let tile_button = Button::with_label(&tile.title);
+            tile_button.add_css_class("flat");
+            tile_button.add_css_class("pane-custom-tile-open");
+            tile_button.set_tooltip_text(Some(&tile.url));
+            {
+                let on_open_url = on_open_url.clone();
+                let url = tile.url.clone();
+                tile_button.connect_clicked(move |_| on_open_url(url.clone()));
             }
-            on_add_tile(title.text().to_string(), url.text().to_string());
-            title.set_text("");
-            url.set_text("");
-            menu.popdown();
-        });
+            let remove = icon_button("pane-trash-symbolic", "Remove shortcut");
+            remove.add_css_class("pane-custom-tile-remove");
+            {
+                let on_remove_tile = on_remove_tile.clone();
+                let id = tile.id;
+                remove.connect_clicked(move |_| on_remove_tile(id));
+            }
+            tile_row.append(&tile_button);
+            tile_row.append(&remove);
+            tiles.insert(&tile_row, -1);
+        }
+        let add = MenuButton::new();
+        add.add_css_class("flat");
+        add.add_css_class("pane-custom-tile-add");
+        add.set_label("+ Add Shortcut");
+        let editor = GtkBox::new(Orientation::Vertical, 8);
+        editor.set_margin_top(12);
+        editor.set_margin_bottom(12);
+        editor.set_margin_start(12);
+        editor.set_margin_end(12);
+        let title = Entry::new();
+        title.set_placeholder_text(Some("Title"));
+        let url = Entry::new();
+        url.set_placeholder_text(Some("https://example.com"));
+        let save = Button::with_label("Add");
+        save.add_css_class("suggested-action");
+        {
+            let on_add_tile = on_add_tile.clone();
+            let title = title.clone();
+            let url = url.clone();
+            let menu = add.clone();
+            save.connect_clicked(move |_| {
+                if title.text().trim().is_empty() || url.text().trim().is_empty() {
+                    return;
+                }
+                on_add_tile(title.text().to_string(), url.text().to_string());
+                title.set_text("");
+                url.set_text("");
+                menu.popdown();
+            });
+        }
+        editor.append(&title);
+        editor.append(&url);
+        editor.append(&save);
+        let popover = gtk4::Popover::new();
+        popover.set_child(Some(&editor));
+        add.set_popover(Some(&popover));
+        tiles.insert(&add, -1);
+        content.append(&tiles);
     }
-    editor.append(&title);
-    editor.append(&url);
-    editor.append(&save);
-    let popover = gtk4::Popover::new();
-    popover.set_child(Some(&editor));
-    add.set_popover(Some(&popover));
-    tiles.insert(&add, -1);
-    content.append(&tiles);
 
     if !config.compact && config.settings.show_hints {
         let hints = Label::new(Some(

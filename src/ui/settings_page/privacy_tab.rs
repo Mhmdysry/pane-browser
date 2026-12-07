@@ -68,9 +68,12 @@ pub(super) fn build(
     }
     let clear_history = gtk4::Button::with_label("Clear Browsing History…");
     clear_history.add_css_class("flat");
-    clear_history.add_css_class("pane-settings-action");
-    let status = gtk4::Label::new(Some(""));
+    clear_history.add_css_class("pane-outlined-action");
+    clear_history.add_css_class("pane-settings-danger");
+    clear_history.set_halign(gtk4::Align::Start);
+    let status = gtk4::Label::new(None);
     status.add_css_class("pane-settings-caption");
+    status.set_halign(gtk4::Align::Start);
     clear_history.connect_clicked({
         let status = status.clone();
         let on_clear_history = on_clear_history.clone();

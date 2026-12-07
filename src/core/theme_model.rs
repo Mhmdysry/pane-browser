@@ -271,6 +271,10 @@ impl Default for ThemeSettings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPalette {
     pub is_dark: bool,
+    pub fg: String,
+    pub fg_muted: String,
+    pub hover_bg: String,
+    pub active_bg: String,
     pub window_bg: String,
     pub sidebar_bg: String,
     pub card_bg: String,
@@ -322,13 +326,32 @@ pub fn resolve_palette(
     };
     let mut palette = ResolvedPalette {
         is_dark,
+        fg: if is_dark { "#f0f2f6" } else { "#1a1d23" }.to_string(),
+        fg_muted: if is_dark {
+            "rgba(240, 242, 246, 0.64)"
+        } else {
+            "rgba(26, 29, 35, 0.64)"
+        }
+        .to_string(),
+        hover_bg: if is_dark {
+            "rgba(255, 255, 255, 0.08)"
+        } else {
+            "rgba(0, 0, 0, 0.06)"
+        }
+        .to_string(),
+        active_bg: if is_dark {
+            "rgba(255, 255, 255, 0.14)"
+        } else {
+            "rgba(0, 0, 0, 0.10)"
+        }
+        .to_string(),
         window_bg,
         sidebar_bg,
         card_bg,
         card_border: if is_dark {
-            "#ffffff1c".to_string()
+            "rgba(255, 255, 255, 0.12)".to_string()
         } else {
-            "#0000001a".to_string()
+            "rgba(0, 0, 0, 0.11)".to_string()
         },
         space_wash: String::new(),
         accent: String::new(),
@@ -337,9 +360,9 @@ pub fn resolve_palette(
         accent_fg: String::new(),
         space_swatch: String::new(),
     };
-    apply_accent(&mut palette, accent_rgb);
+    apply_accent(&mut palette, accent_rgb, theme.surface_intensity);
     if let Some(space_rgb) = space_accent.rgb() {
-        apply_accent(&mut palette, space_rgb);
+        apply_accent(&mut palette, space_rgb, theme.surface_intensity);
         palette.space_swatch = space_accent.swatch_css();
         palette.space_wash = space_accent.wash_rgba(palette.is_dark);
         palette.accent_ring = space_accent.ring_rgba();
@@ -391,7 +414,11 @@ fn base_card(dark: bool, intensity: SurfaceIntensity) -> String {
     .to_string()
 }
 
-fn apply_accent(palette: &mut ResolvedPalette, (r, g, b): (u8, u8, u8)) {
+fn apply_accent(
+    palette: &mut ResolvedPalette,
+    (r, g, b): (u8, u8, u8),
+    intensity: SurfaceIntensity,
+) {
     let hex = format!("#{r:02x}{g:02x}{b:02x}");
     let luminance = [r, g, b]
         .into_iter()
@@ -418,10 +445,16 @@ fn apply_accent(palette: &mut ResolvedPalette, (r, g, b): (u8, u8, u8)) {
     .to_string();
     palette.accent_ring = format!("rgba({r}, {g}, {b}, 0.82)");
     palette.accent_soft = format!("rgba({r}, {g}, {b}, 0.18)");
-    palette.space_wash = if palette.is_dark {
-        format!("rgba({r}, {g}, {b}, 0.10)")
-    } else {
-        format!("rgba({r}, {g}, {b}, 0.07)")
+    palette.space_wash = match intensity {
+        SurfaceIntensity::NoTint | SurfaceIntensity::PureOled => "transparent".to_string(),
+        SurfaceIntensity::SoftTint => {
+            let alpha = if palette.is_dark { 0.08 } else { 0.05 };
+            format!("rgba({r}, {g}, {b}, {alpha:.2})")
+        }
+        SurfaceIntensity::StrongTint => {
+            let alpha = if palette.is_dark { 0.16 } else { 0.11 };
+            format!("rgba({r}, {g}, {b}, {alpha:.2})")
+        }
     };
 }
 
@@ -456,23 +489,33 @@ mod tests {
     }
 
     #[test]
-    fn pure_oled_resolves_to_black_and_white() {
-        let theme = ThemeSettings {
+    fn pure_oled_and_no_tint_keep_wash_transparent_and_explicit_fg() {
+        let oled_dark = ThemeSettings {
             surface_intensity: SurfaceIntensity::PureOled,
             mode: ThemeMode::Dark,
             ..ThemeSettings::default()
         };
-        assert_eq!(
-            resolve_palette(&theme, SpaceAccent::None, false).window_bg,
-            "#000000"
-        );
-        let light = ThemeSettings {
+        let dark_palette = resolve_palette(&oled_dark, SpaceAccent::None, false);
+        assert_eq!(dark_palette.window_bg, "#000000");
+        assert_eq!(dark_palette.space_wash, "transparent");
+        assert_eq!(dark_palette.fg, "#f0f2f6");
+
+        let oled_light = ThemeSettings {
             mode: ThemeMode::Light,
-            ..theme
+            ..oled_dark
+        };
+        let light_palette = resolve_palette(&oled_light, SpaceAccent::None, true);
+        assert_eq!(light_palette.window_bg, "#ffffff");
+        assert_eq!(light_palette.space_wash, "transparent");
+        assert_eq!(light_palette.fg, "#1a1d23");
+
+        let no_tint = ThemeSettings {
+            surface_intensity: SurfaceIntensity::NoTint,
+            ..ThemeSettings::default()
         };
         assert_eq!(
-            resolve_palette(&light, SpaceAccent::None, true).window_bg,
-            "#ffffff"
+            resolve_palette(&no_tint, SpaceAccent::None, true).space_wash,
+            "transparent"
         );
     }
 

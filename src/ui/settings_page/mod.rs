@@ -11,6 +11,7 @@ use gtk4::{Align, Box as GtkBox, Button, FileDialog, Label, Orientation, Scrolle
 
 use crate::core::internal_url::InternalRoute;
 use crate::core::settings::{SearchEngine, Settings};
+use crate::ui::icons::icon_image;
 
 pub(super) type SettingsDraft = Rc<RefCell<Settings>>;
 
@@ -40,42 +41,70 @@ pub fn build_settings_page(
     root.add_css_class("pane-internal-page");
     root.set_hexpand(true);
     root.set_vexpand(true);
+
     if route.settings_section().is_some() {
         let rail = GtkBox::new(Orientation::Vertical, 4);
         rail.add_css_class("pane-settings-rail");
-        for (title, url) in [
-            ("Appearance", "pane://settings/appearance"),
-            ("Layout & New Tab", "pane://settings/layout"),
-            ("Search", "pane://settings"),
-            ("Privacy & Security", "pane://settings/privacy"),
-            ("Backup & Reset", "pane://settings/backup"),
+        let rail_heading = Label::new(Some("Settings"));
+        rail_heading.add_css_class("pane-section-label");
+        rail_heading.set_halign(Align::Start);
+        rail.append(&rail_heading);
+
+        for (title, icon, target_route) in [
+            (
+                "Appearance",
+                "pane-palette-symbolic",
+                InternalRoute::SettingsAppearance,
+            ),
+            (
+                "Layout & New Tab",
+                "pane-layout-symbolic",
+                InternalRoute::SettingsLayout,
+            ),
+            ("Search", "pane-search-symbolic", InternalRoute::Settings),
+            (
+                "Privacy & Security",
+                "pane-shield-on-symbolic",
+                InternalRoute::SettingsPrivacy,
+            ),
+            (
+                "Backup & Reset",
+                "pane-restore-symbolic",
+                InternalRoute::SettingsBackup,
+            ),
         ] {
-            let button = Button::with_label(title);
-            button.add_css_class("flat");
-            button.add_css_class("pane-settings-action");
-            button.set_halign(Align::Fill);
+            let button = rail_nav_button(title, icon, route == target_route);
             button.connect_clicked({
                 let on_route = on_route.clone();
-                let url = url.to_string();
+                let url = target_route.url().to_string();
                 move |_| on_route(url.clone())
             });
             rail.append(&button);
         }
+
         let divider = GtkBox::new(Orientation::Horizontal, 0);
         divider.add_css_class("pane-section-divider");
         rail.append(&divider);
-        for (title, url) in [
-            ("Shield", "pane://shield"),
-            ("Bookmarks", "pane://bookmarks"),
-            ("Downloads", "pane://downloads"),
-            ("Scripts", "pane://scripts"),
+
+        let managers_heading = Label::new(Some("Managers"));
+        managers_heading.add_css_class("pane-section-label");
+        managers_heading.set_halign(Align::Start);
+        rail.append(&managers_heading);
+
+        for (title, icon, target_route) in [
+            ("Shield", "pane-shield-on-symbolic", InternalRoute::Shield),
+            ("Bookmarks", "pane-pin-symbolic", InternalRoute::Bookmarks),
+            (
+                "Downloads",
+                "pane-download-symbolic",
+                InternalRoute::Downloads,
+            ),
+            ("Scripts", "pane-inspector-symbolic", InternalRoute::Scripts),
         ] {
-            let button = Button::with_label(title);
-            button.add_css_class("flat");
-            button.add_css_class("pane-settings-action");
+            let button = rail_nav_button(title, icon, route == target_route);
             button.connect_clicked({
                 let on_route = on_route.clone();
-                let url = url.to_string();
+                let url = target_route.url().to_string();
                 move |_| on_route(url.clone())
             });
             rail.append(&button);
@@ -120,10 +149,28 @@ pub fn build_settings_page(
     root
 }
 
+fn rail_nav_button(title: &str, icon: &str, active: bool) -> Button {
+    let button = Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("pane-rail-btn");
+    if active {
+        button.add_css_class("active");
+    }
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    row.append(&icon_image(icon, 14));
+    let label = Label::new(Some(title));
+    label.set_halign(Align::Start);
+    label.set_hexpand(true);
+    row.append(&label);
+    button.set_child(Some(&row));
+    button
+}
+
 fn append_search(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) {
-    let section = GtkBox::new(Orientation::Vertical, 8);
+    let section = GtkBox::new(Orientation::Vertical, 12);
     section.add_css_class("pane-settings-section");
-    let label = Label::new(Some("Search engine"));
+    let label = Label::new(Some("Default Search Engine"));
+    label.add_css_class("pane-section-label");
     label.set_halign(Align::Start);
     section.append(&label);
     let names = ["Google", "DuckDuckGo", "Kagi", "Brave", "Ecosia", "Custom"];
@@ -139,17 +186,27 @@ fn append_search(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn Fn(S
     };
     dropdown.set_selected(selected);
     section.append(&dropdown);
+
     let template = gtk4::Entry::new();
     template.set_placeholder_text(Some("Custom search URL containing %s"));
     template.set_text(&settings.custom_search_template);
+    template.set_visible(selected == 5);
     section.append(&template);
+
+    let error = Label::new(None);
+    error.add_css_class("pane-settings-caption");
+    error.set_halign(Align::Start);
+    section.append(&error);
+
     dropdown.connect_selected_notify({
         let on_change = on_change.clone();
         let template = template.clone();
         let draft = draft.clone();
         move |dropdown| {
+            let idx = dropdown.selected();
+            template.set_visible(idx == 5);
             edit(&draft, &on_change, |next| {
-                next.search_engine = match dropdown.selected() {
+                next.search_engine = match idx {
                     0 => SearchEngine::Google,
                     1 => SearchEngine::DuckDuckGo,
                     2 => SearchEngine::Kagi,
@@ -163,14 +220,20 @@ fn append_search(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn Fn(S
     template.connect_changed({
         let on_change = on_change.clone();
         let draft = draft.clone();
+        let error = error.clone();
         move |entry| {
             let value = entry.text().to_string();
-            edit(&draft, &on_change, |next| {
-                next.custom_search_template = value.clone();
-                if matches!(next.search_engine, SearchEngine::Custom(_)) {
-                    next.search_engine = SearchEngine::Custom(value);
-                }
-            });
+            if value.contains("%s") {
+                error.set_text("");
+                edit(&draft, &on_change, |next| {
+                    next.custom_search_template = value.clone();
+                    if matches!(next.search_engine, SearchEngine::Custom(_)) {
+                        next.search_engine = SearchEngine::Custom(value);
+                    }
+                });
+            } else {
+                error.set_text("Custom search URL must include %s.");
+            }
         }
     });
     content.append(&section);
@@ -182,16 +245,20 @@ fn append_backup(
     on_change: Rc<dyn Fn(Settings)>,
     on_welcome: Rc<dyn Fn()>,
 ) {
-    let section = GtkBox::new(Orientation::Vertical, 8);
+    let section = GtkBox::new(Orientation::Vertical, 12);
     section.add_css_class("pane-settings-section");
-    let status = Label::new(Some(""));
+    let status = Label::new(None);
+    status.add_css_class("pane-settings-caption");
     status.set_halign(Align::Start);
+    status.set_wrap(true);
+
+    let actions = GtkBox::new(Orientation::Horizontal, 8);
     let export = Button::with_label("Export Settings JSON…");
     let import = Button::with_label("Import Settings JSON…");
     let welcome = Button::with_label("Run Welcome Setup Again");
     for button in [&export, &import, &welcome] {
         button.add_css_class("flat");
-        button.add_css_class("pane-settings-action");
+        button.add_css_class("pane-outlined-action");
     }
     export.connect_clicked({
         let draft = draft.clone();
@@ -204,10 +271,10 @@ fn append_backup(
             dialog.save(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
                 let draft = draft.clone();
                 let status = status.clone();
-                move |result| match result {
-                    Ok(file) => {
+                move |result| {
+                    if let Ok(file) = result {
                         let exported = draft.borrow().export_settings_json();
-                        let result = file
+                        let res = file
                             .path()
                             .ok_or_else(|| "No local file path".to_string())
                             .and_then(|path| {
@@ -217,12 +284,11 @@ fn append_backup(
                                         fs::write(path, json).map_err(|error| error.to_string())
                                     })
                             });
-                        status.set_text(&result.map_or_else(
+                        status.set_text(&res.map_or_else(
                             |error| format!("Export failed: {error}"),
-                            |_| "Settings exported.".to_string(),
+                            |_| "Settings exported successfully.".to_string(),
                         ));
                     }
-                    Err(error) => status.set_text(&format!("Export cancelled: {error}")),
                 }
             });
         }
@@ -240,8 +306,8 @@ fn append_backup(
                 let status = status.clone();
                 let on_change = on_change_for_import.clone();
                 let draft = draft_for_import.clone();
-                move |result| match result {
-                    Ok(file) => {
+                move |result| {
+                    if let Ok(file) = result {
                         let loaded = file
                             .path()
                             .ok_or_else(|| "No local file path".to_string())
@@ -256,39 +322,50 @@ fn append_backup(
                             Ok(settings) => {
                                 *draft.borrow_mut() = settings.clone();
                                 on_change(settings);
-                                status.set_text("Settings imported.");
+                                status.set_text("Settings imported and applied.");
                             }
-
                             Err(error) => status.set_text(&format!("Import failed: {error}")),
                         }
                     }
-                    Err(error) => status.set_text(&format!("Import cancelled: {error}")),
                 }
             });
         }
     });
     welcome.connect_clicked(move |_| on_welcome());
-    section.append(&export);
-    section.append(&import);
-    section.append(&welcome);
+    actions.append(&export);
+    actions.append(&import);
+    actions.append(&welcome);
+    section.append(&actions);
     section.append(&status);
     content.append(&section);
 }
 
 fn append_placeholder(content: &GtkBox, route: InternalRoute, on_route: Rc<dyn Fn(String)>) {
+    let card = GtkBox::new(Orientation::Vertical, 12);
+    card.add_css_class("pane-settings-section");
+    let header = GtkBox::new(Orientation::Horizontal, 8);
+    header.append(&icon_image(route.icon_name(), 18));
+    let label = Label::new(Some("Coming in an upcoming Plan 07 phase"));
+    label.add_css_class("pane-welcome-feature-title");
+    header.append(&label);
+    card.append(&header);
+
     let message = Label::new(Some(&format!(
-        "{} is ready for a future Pane release. This native page keeps the route useful while its manager is being built.",
+        "{} is wired as a native Pane route and will activate in its scheduled phase.",
         route.title()
     )));
     message.add_css_class("pane-internal-caption");
     message.set_halign(Align::Start);
     message.set_wrap(true);
-    content.append(&message);
-    let button = Button::with_label("Open Settings");
+    card.append(&message);
+
+    let button = Button::with_label("Back to Settings");
     button.add_css_class("flat");
-    button.add_css_class("pane-settings-action");
-    button.connect_clicked(move |_| on_route("pane://settings".to_string()));
-    content.append(&button);
+    button.add_css_class("pane-outlined-action");
+    button.set_halign(Align::Start);
+    button.connect_clicked(move |_| on_route("pane://settings/appearance".to_string()));
+    card.append(&button);
+    content.append(&card);
 }
 
 pub(super) fn edit(

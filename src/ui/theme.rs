@@ -32,7 +32,11 @@ impl SpaceThemeProvider {
             settings.set_gtk_application_prefer_dark_theme(palette.is_dark);
         }
         let css = format!(
-            "@define-color pane_window_bg {};\n@define-color pane_sidebar_bg {};\n@define-color pane_card_bg {};\n@define-color pane_card_border {};\n@define-color pane_space_wash {};\n@define-color pane_space_ring {};\n@define-color pane_space_swatch {};\n@define-color pane_accent {};\n@define-color pane_accent_soft {};\n@define-color pane_accent_fg {};\n{}",
+            "@define-color pane_fg {};\n@define-color pane_fg_muted {};\n@define-color pane_hover_bg {};\n@define-color pane_active_bg {};\n@define-color pane_window_bg {};\n@define-color pane_sidebar_bg {};\n@define-color pane_card_bg {};\n@define-color pane_card_border {};\n@define-color pane_space_wash {};\n@define-color pane_space_ring {};\n@define-color pane_space_swatch {};\n@define-color pane_accent {};\n@define-color pane_accent_soft {};\n@define-color pane_accent_fg {};\n{}",
+            palette.fg,
+            palette.fg_muted,
+            palette.hover_bg,
+            palette.active_bg,
             palette.window_bg,
             palette.sidebar_bg,
             palette.card_bg,

@@ -3,65 +3,124 @@ use std::process::Command;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, Entry, FileDialog, Label, Orientation};
+use gtk4::{Align, Box as GtkBox, Button, Entry, FileDialog, Label, Orientation, ScrolledWindow};
 
 use crate::core::settings::{NewTabLayout, SearchEngine, Settings, SidebarSide};
-use crate::core::theme_model::{SurfaceIntensity, ThemeMode, ACCENT_PRESETS};
+use crate::core::theme_model::{accent_by_id, SurfaceIntensity, ThemeMode, ACCENT_PRESETS};
+use crate::ui::icons::icon_image;
 
 pub type Draft = Rc<RefCell<Settings>>;
 pub type Change = Rc<dyn Fn(Settings)>;
 
-pub fn build_step(
-    index: usize,
+pub struct BuiltSteps {
+    pub pages: Vec<ScrolledWindow>,
+    pub refresh_ready: Rc<dyn Fn()>,
+}
+
+pub fn build_all_steps(
     draft: &Draft,
     changed: Change,
     shield_enabled: bool,
     on_shield_change: Rc<dyn Fn(bool)>,
-) -> GtkBox {
-    match index {
-        0 => welcome_step(draft, changed),
-        1 => appearance_step(draft, changed),
-        2 => layout_step(draft, changed),
-        3 => search_step(draft, changed),
-        4 => privacy_step(draft, changed, shield_enabled, on_shield_change),
-        5 => default_browser_step(),
-        _ => ready_step(draft),
+) -> BuiltSteps {
+    let shield_state = Rc::new(std::cell::Cell::new(shield_enabled));
+    let on_shield = {
+        let shield_state = shield_state.clone();
+        Rc::new(move |enabled: bool| {
+            shield_state.set(enabled);
+            on_shield_change(enabled);
+        }) as Rc<dyn Fn(bool)>
+    };
+
+    let (ready_box, refresh_ready) = ready_step(draft, shield_state);
+    let pages = vec![
+        wrap_scroll(welcome_step(draft, changed.clone())),
+        wrap_scroll(appearance_step(draft, changed.clone())),
+        wrap_scroll(layout_step(draft, changed.clone())),
+        wrap_scroll(search_step(draft, changed.clone())),
+        wrap_scroll(privacy_step(draft, changed, shield_enabled, on_shield)),
+        wrap_scroll(default_browser_step()),
+        wrap_scroll(ready_box),
+    ];
+    BuiltSteps {
+        pages,
+        refresh_ready,
     }
+}
+
+fn wrap_scroll(child: GtkBox) -> ScrolledWindow {
+    ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .hexpand(true)
+        .vexpand(true)
+        .child(&child)
+        .build()
 }
 
 fn welcome_step(draft: &Draft, changed: Change) -> GtkBox {
     let page = page(
         "Welcome to Pane",
-        "A quieter browser built around Spaces, privacy, and a focused workspace.",
+        "A calm, fast Linux browser built around Spaces, privacy, and a clean workspace.",
     );
-    for (title, body) in [
+    for (icon, title, body) in [
         (
-            "Spaces",
-            "Keep work, personal browsing, and projects in their own place.",
-        ),
-        ("Focus", "Use a clean new tab and flexible split views."),
-        (
-            "Privacy",
-            "A practical Shield and controls that stay easy to reach.",
+            "pane-space-home-symbolic",
+            "Spaces & Isolated Sessions",
+            "Keep work, personal browsing, and projects in their own workspace.",
         ),
         (
-            "Your browser",
-            "Choose the details that make Pane feel like yours.",
+            "pane-split-h-symbolic",
+            "Split View & Focused New Tab",
+            "Compare up to four tabs side-by-side and customize your start page.",
+        ),
+        (
+            "pane-shield-on-symbolic",
+            "Built-in Shield & Privacy",
+            "Native ad/tracker blocking and sensible privacy defaults out of the box.",
+        ),
+        (
+            "pane-palette-symbolic",
+            "Deep Theming",
+            "Light, Dark, Pure OLED, 50 accents, and custom palettes that respect your desktop.",
         ),
     ] {
-        let row = GtkBox::new(Orientation::Vertical, 4);
-        row.append(&Label::new(Some(title)));
+        let card = GtkBox::new(Orientation::Horizontal, 12);
+        card.add_css_class("pane-welcome-feature");
+        let icon_wrap = GtkBox::new(Orientation::Horizontal, 0);
+        icon_wrap.add_css_class("pane-welcome-icon-tile");
+        icon_wrap.set_valign(Align::Center);
+        icon_wrap.append(&icon_image(icon, 16));
+        let text = GtkBox::new(Orientation::Vertical, 2);
+        let heading = Label::new(Some(title));
+        heading.add_css_class("pane-welcome-feature-title");
+        heading.set_halign(Align::Start);
         let description = Label::new(Some(body));
         description.add_css_class("pane-welcome-caption");
         description.set_halign(Align::Start);
-        row.append(&description);
-        page.append(&row);
+        description.set_wrap(true);
+        text.append(&heading);
+        text.append(&description);
+        card.append(&icon_wrap);
+        card.append(&text);
+        page.append(&card);
     }
-    let import = Button::with_label("Import Settings Backup…");
+
+    let restore_row = GtkBox::new(Orientation::Horizontal, 8);
+    let import = Button::new();
     import.add_css_class("flat");
-    import.add_css_class("pane-welcome-action");
-    let status = Label::new(Some(""));
+    import.add_css_class("pane-outlined-action");
+    let import_content = GtkBox::new(Orientation::Horizontal, 6);
+    import_content.append(&icon_image("pane-restore-symbolic", 14));
+    import_content.append(&Label::new(Some("Restore Settings Backup…")));
+    import.set_child(Some(&import_content));
+
+    let status = Label::new(None);
     status.add_css_class("pane-welcome-banner");
+    status.set_halign(Align::Start);
+    status.set_wrap(true);
+    status.set_visible(false);
+
     import.connect_clicked({
         let draft = draft.clone();
         let changed = changed.clone();
@@ -75,8 +134,8 @@ fn welcome_step(draft: &Draft, changed: Change) -> GtkBox {
                 let draft = draft.clone();
                 let changed = changed.clone();
                 let status = status.clone();
-                move |result| match result {
-                    Ok(file) => {
+                move |result| {
+                    if let Ok(file) = result {
                         let imported = file
                             .path()
                             .ok_or_else(|| "Choose a local JSON file".to_string())
@@ -87,6 +146,7 @@ fn welcome_step(draft: &Draft, changed: Change) -> GtkBox {
                                 Settings::import_settings_json(&json)
                                     .map_err(|error| error.to_string())
                             });
+                        status.set_visible(true);
                         match imported {
                             Ok(settings) => {
                                 *draft.borrow_mut() = settings.clone();
@@ -96,12 +156,12 @@ fn welcome_step(draft: &Draft, changed: Change) -> GtkBox {
                             Err(error) => status.set_text(&format!("Import failed: {error}")),
                         }
                     }
-                    Err(error) => status.set_text(&format!("Import cancelled: {error}")),
                 }
             });
         }
     });
-    page.append(&import);
+    restore_row.append(&import);
+    page.append(&restore_row);
     page.append(&status);
     page
 }
@@ -109,52 +169,64 @@ fn welcome_step(draft: &Draft, changed: Change) -> GtkBox {
 fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
     let page = page(
         "Look & Feel",
-        "Set a global theme, then choose a surface and accent.",
+        "Pick your color mode, accent, and surface intensity. Changes apply live.",
     );
     let settings = draft.borrow().clone();
+
     let mode_row = GtkBox::new(Orientation::Horizontal, 8);
-    for (name, value) in [
-        ("System", ThemeMode::System),
-        ("Light", ThemeMode::Light),
-        ("Dark", ThemeMode::Dark),
+    let mut mode_buttons = Vec::new();
+    for (name, icon, value) in [
+        ("System", "pane-monitor-symbolic", ThemeMode::System),
+        ("Light", "pane-sun-symbolic", ThemeMode::Light),
+        ("Dark", "pane-moon-symbolic", ThemeMode::Dark),
     ] {
-        let button = Button::with_label(name);
-        button.add_css_class("flat");
-        button.add_css_class("pane-theme-choice");
-        if settings.theme.mode == value {
-            button.add_css_class("selected");
-        }
-        button.connect_clicked({
-            let draft = draft.clone();
-            let changed = changed.clone();
-            move |_| {
-                update(&draft, &changed, |s| {
-                    s.theme.mode = value;
-                    s.theme.active_custom_theme_id = None;
-                })
+        let button = icon_choice_button(icon, name, settings.theme.mode == value);
+        mode_buttons.push((value, button.clone()));
+        mode_row.append(&button);
+    }
+    for (value, button) in &mode_buttons {
+        let draft = draft.clone();
+        let changed = changed.clone();
+        let mode_buttons = mode_buttons.clone();
+        let value = *value;
+        button.connect_clicked(move |_| {
+            update(&draft, &changed, |s| {
+                s.theme.mode = value;
+                s.theme.active_custom_theme_id = None;
+            });
+            for (candidate, btn) in &mode_buttons {
+                set_selected(btn, *candidate == value);
             }
         });
-        mode_row.append(&button);
     }
     page.append(&caption("Theme mode"));
     page.append(&mode_row);
+
     let accents = gtk4::FlowBox::new();
     accents.set_selection_mode(gtk4::SelectionMode::None);
     accents.set_max_children_per_line(8);
+    accents.set_min_children_per_line(4);
+    accents.set_homogeneous(true);
     accents.set_row_spacing(8);
     accents.set_column_spacing(8);
-    let show_all = gtk4::CheckButton::with_label("Show all 50 accents");
-    for preset in ACCENT_PRESETS {
+
+    let accent_caption = Label::new(Some(&accent_caption_text(&settings.theme.accent_id)));
+    accent_caption.add_css_class("pane-welcome-caption");
+    accent_caption.set_halign(Align::Start);
+
+    let mut accent_buttons = Vec::new();
+    for (index, preset) in ACCENT_PRESETS.iter().enumerate() {
         let button = Button::new();
         button.add_css_class("flat");
         button.add_css_class("pane-accent-choice");
-        button.set_tooltip_text(Some(preset.description));
+        button.set_tooltip_text(Some(&format!("{} — {}", preset.name, preset.description)));
         button.update_property(&[gtk4::accessible::Property::Label(preset.name)]);
         let dot = gtk4::DrawingArea::new();
-        dot.set_content_width(20);
-        dot.set_content_height(20);
+        dot.set_content_width(22);
+        dot.set_content_height(22);
+        let rgb = preset.rgb;
         dot.set_draw_func(move |_, context, width, height| {
-            let (r, g, b) = preset.rgb;
+            let (r, g, b) = rgb;
             context.set_source_rgb(
                 f64::from(r) / 255.0,
                 f64::from(g) / 255.0,
@@ -171,23 +243,32 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
         });
         button.set_child(Some(&dot));
         button.set_size_request(32, 32);
-        button.set_visible(preset.curated);
-        if settings.theme.accent_id == preset.id {
-            button.add_css_class("selected");
-        }
-        button.connect_clicked({
-            let draft = draft.clone();
-            let changed = changed.clone();
-            let id = preset.id.to_string();
-            move |_| {
-                update(&draft, &changed, |s| {
-                    s.theme.accent_id = id.clone();
-                    s.theme.active_custom_theme_id = None;
-                })
-            }
-        });
+        set_selected(&button, settings.theme.accent_id == preset.id);
         accents.insert(&button, -1);
+        if let Some(child) = accents.child_at_index(index as i32) {
+            child.set_visible(preset.curated);
+        }
+        accent_buttons.push((preset.id, button));
     }
+    for (preset_id, button) in &accent_buttons {
+        let draft = draft.clone();
+        let changed = changed.clone();
+        let accent_buttons = accent_buttons.clone();
+        let accent_caption = accent_caption.clone();
+        let preset_id = *preset_id;
+        button.connect_clicked(move |_| {
+            update(&draft, &changed, |s| {
+                s.theme.accent_id = preset_id.to_string();
+                s.theme.active_custom_theme_id = None;
+            });
+            for (candidate, btn) in &accent_buttons {
+                set_selected(btn, *candidate == preset_id);
+            }
+            accent_caption.set_text(&accent_caption_text(preset_id));
+        });
+    }
+
+    let show_all = gtk4::CheckButton::with_label("Show all 50 accents");
     show_all.connect_toggled({
         let accents = accents.clone();
         move |toggle| {
@@ -200,8 +281,11 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
     });
     page.append(&caption("Accent"));
     page.append(&accents);
+    page.append(&accent_caption);
     page.append(&show_all);
+
     let surfaces = GtkBox::new(Orientation::Horizontal, 8);
+    let mut surface_buttons = Vec::new();
     for (name, value) in [
         ("No Tint", SurfaceIntensity::NoTint),
         ("Soft Tint", SurfaceIntensity::SoftTint),
@@ -211,15 +295,21 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
         let button = Button::with_label(name);
         button.add_css_class("flat");
         button.add_css_class("pane-theme-choice");
-        if settings.theme.surface_intensity == value {
-            button.add_css_class("selected");
-        }
-        button.connect_clicked({
-            let draft = draft.clone();
-            let changed = changed.clone();
-            move |_| update(&draft, &changed, |s| s.theme.surface_intensity = value)
-        });
+        set_selected(&button, settings.theme.surface_intensity == value);
+        surface_buttons.push((value, button.clone()));
         surfaces.append(&button);
+    }
+    for (value, button) in &surface_buttons {
+        let draft = draft.clone();
+        let changed = changed.clone();
+        let surface_buttons = surface_buttons.clone();
+        let value = *value;
+        button.connect_clicked(move |_| {
+            update(&draft, &changed, |s| s.theme.surface_intensity = value);
+            for (candidate, btn) in &surface_buttons {
+                set_selected(btn, *candidate == value);
+            }
+        });
     }
     page.append(&caption("Surface intensity"));
     page.append(&surfaces);
@@ -232,7 +322,9 @@ fn layout_step(draft: &Draft, changed: Change) -> GtkBox {
         "Place the sidebar where it works best and tune your New Tab page.",
     );
     let settings = draft.borrow().clone();
+
     let side = GtkBox::new(Orientation::Horizontal, 8);
+    let mut side_buttons = Vec::new();
     for (name, value) in [
         ("Left sidebar", SidebarSide::Left),
         ("Right sidebar", SidebarSide::Right),
@@ -240,18 +332,27 @@ fn layout_step(draft: &Draft, changed: Change) -> GtkBox {
         let button = Button::with_label(name);
         button.add_css_class("flat");
         button.add_css_class("pane-theme-choice");
-        if settings.sidebar_side == value {
-            button.add_css_class("selected");
-        }
-        button.connect_clicked({
-            let draft = draft.clone();
-            let changed = changed.clone();
-            move |_| update(&draft, &changed, |s| s.sidebar_side = value)
-        });
+        set_selected(&button, settings.sidebar_side == value);
+        side_buttons.push((value, button.clone()));
         side.append(&button);
     }
+    for (value, button) in &side_buttons {
+        let draft = draft.clone();
+        let changed = changed.clone();
+        let side_buttons = side_buttons.clone();
+        let value = *value;
+        button.connect_clicked(move |_| {
+            update(&draft, &changed, |s| s.sidebar_side = value);
+            for (candidate, btn) in &side_buttons {
+                set_selected(btn, *candidate == value);
+            }
+        });
+    }
+    page.append(&caption("Sidebar position"));
     page.append(&side);
+
     let layouts = GtkBox::new(Orientation::Horizontal, 8);
+    let mut layout_buttons = Vec::new();
     for (name, value) in [
         ("Balanced", NewTabLayout::Balanced),
         ("Minimal", NewTabLayout::Minimal),
@@ -260,15 +361,25 @@ fn layout_step(draft: &Draft, changed: Change) -> GtkBox {
         let button = Button::with_label(name);
         button.add_css_class("flat");
         button.add_css_class("pane-theme-choice");
-        button.connect_clicked({
-            let draft = draft.clone();
-            let changed = changed.clone();
-            move |_| update(&draft, &changed, |s| s.new_tab.layout = value)
-        });
+        set_selected(&button, settings.new_tab.layout == value);
+        layout_buttons.push((value, button.clone()));
         layouts.append(&button);
+    }
+    for (value, button) in &layout_buttons {
+        let draft = draft.clone();
+        let changed = changed.clone();
+        let layout_buttons = layout_buttons.clone();
+        let value = *value;
+        button.connect_clicked(move |_| {
+            update(&draft, &changed, |s| s.new_tab.layout = value);
+            for (candidate, btn) in &layout_buttons {
+                set_selected(btn, *candidate == value);
+            }
+        });
     }
     page.append(&caption("New Tab style"));
     page.append(&layouts);
+
     let compact = gtk4::CheckButton::with_label("Use Compact HeaderBar");
     compact.set_active(settings.toolbar.compact_header);
     compact.connect_toggled({
@@ -286,32 +397,45 @@ fn layout_step(draft: &Draft, changed: Change) -> GtkBox {
 fn search_step(draft: &Draft, changed: Change) -> GtkBox {
     let page = page(
         "Search Engine",
-        "Choose a preset or provide a custom URL template containing %s.",
+        "Choose a default search engine or provide a custom URL template containing %s.",
     );
     let settings = draft.borrow().clone();
+    let presets = GtkBox::new(Orientation::Vertical, 6);
+    let mut preset_buttons = Vec::new();
     for engine in SearchEngine::all_presets() {
         let button = Button::with_label(engine.display_name());
         button.add_css_class("flat");
         button.add_css_class("pane-theme-choice");
-        if settings.search_engine == engine {
-            button.add_css_class("selected");
-        }
-        button.connect_clicked({
-            let draft = draft.clone();
-            let changed = changed.clone();
-            move |_| update(&draft, &changed, |s| s.search_engine = engine.clone())
-        });
-        page.append(&button);
+        set_selected(&button, settings.search_engine == engine);
+        preset_buttons.push((engine.clone(), button.clone()));
+        presets.append(&button);
     }
+    for (engine, button) in &preset_buttons {
+        let draft = draft.clone();
+        let changed = changed.clone();
+        let preset_buttons = preset_buttons.clone();
+        let engine = engine.clone();
+        button.connect_clicked(move |_| {
+            update(&draft, &changed, |s| s.search_engine = engine.clone());
+            for (candidate, btn) in &preset_buttons {
+                set_selected(btn, *candidate == engine);
+            }
+        });
+    }
+    page.append(&presets);
+
+    page.append(&caption("Custom search URL"));
     let custom = Entry::new();
     custom.set_placeholder_text(Some("https://search.example/?q=%s"));
     custom.set_text(&settings.custom_search_template);
-    let error = Label::new(Some(""));
+    let error = Label::new(None);
     error.add_css_class("pane-welcome-caption");
+    error.set_halign(Align::Start);
     custom.connect_changed({
         let draft = draft.clone();
         let changed = changed.clone();
         let error = error.clone();
+        let preset_buttons = preset_buttons.clone();
         move |entry| {
             let template = entry.text().to_string();
             if template.contains("%s") {
@@ -319,6 +443,9 @@ fn search_step(draft: &Draft, changed: Change) -> GtkBox {
                     s.custom_search_template = template.clone();
                     s.search_engine = SearchEngine::Custom(template);
                 });
+                for (_, btn) in &preset_buttons {
+                    btn.remove_css_class("selected");
+                }
                 error.set_text("");
             } else {
                 error.set_text("Template must include %s.");
@@ -338,36 +465,62 @@ fn privacy_step(
 ) -> GtkBox {
     let page = page(
         "Privacy & Security",
-        "Set the protections Pane should use by default.",
+        "Choose the protections Pane uses by default. You can refine any of these in Settings.",
     );
     let settings = draft.borrow().clone();
-    for (title, active, key) in [
-        ("Global Shield", shield_enabled, 0_u8),
+    for (title, subtitle, active, key) in [
+        (
+            "Global Shield",
+            "Block known ad and tracker domains natively in WebKit.",
+            shield_enabled,
+            0_u8,
+        ),
         (
             "Block third-party cookies",
+            "Prevent cross-site cookie tracking across domains.",
             settings.privacy.block_third_party_cookies,
             1,
         ),
         (
             "Strip tracking parameters",
+            "Remove utm_* and referral click IDs from links (enforced in Phase 2).",
             settings.privacy.strip_tracking_params,
             2,
         ),
-        ("HTTPS-only mode", settings.privacy.https_only, 3),
         (
-            "Global Privacy Control and Do Not Track",
+            "HTTPS-Only mode",
+            "Prefer encrypted connections and warn before plain HTTP (enforced in Phase 2).",
+            settings.privacy.https_only,
+            3,
+        ),
+        (
+            "Global Privacy Control & Do Not Track",
+            "Signal your opt-out preference to websites.",
             settings.privacy.global_privacy_control,
             4,
         ),
-        ("WebRTC Guard", settings.privacy.webrtc_protection, 5),
+        (
+            "WebRTC IP leak guard",
+            "Disable WebRTC peer connections by default to keep local IPs private.",
+            settings.privacy.webrtc_protection,
+            5,
+        ),
         (
             "Clear browsing data on exit",
+            "Wipe session traces automatically when closing Pane (enforced in Phase 2).",
             settings.privacy.clear_on_exit,
             6,
         ),
     ] {
+        let card = GtkBox::new(Orientation::Vertical, 2);
+        card.add_css_class("pane-welcome-feature");
         let toggle = gtk4::CheckButton::with_label(title);
         toggle.set_active(active);
+        let desc = Label::new(Some(subtitle));
+        desc.add_css_class("pane-welcome-caption");
+        desc.set_halign(Align::Start);
+        desc.set_wrap(true);
+        desc.set_margin_start(24);
         toggle.connect_toggled({
             let draft = draft.clone();
             let changed = changed.clone();
@@ -391,7 +544,9 @@ fn privacy_step(
                 });
             }
         });
-        page.append(&toggle);
+        card.append(&toggle);
+        card.append(&desc);
+        page.append(&card);
     }
     page
 }
@@ -399,13 +554,21 @@ fn privacy_step(
 fn default_browser_step() -> GtkBox {
     let page = page(
         "Default Browser",
-        "Pane uses Linux's XDG default application settings. This can be changed later.",
+        "Pane uses Linux's XDG default application settings. You can change this anytime.",
     );
     let status = Label::new(Some(&default_browser_status()));
     status.add_css_class("pane-welcome-banner");
-    let set_default = Button::with_label("Set Pane as Default");
+    status.set_halign(Align::Start);
+    status.set_wrap(true);
+
+    let actions = GtkBox::new(Orientation::Horizontal, 8);
+    let set_default = Button::new();
     set_default.add_css_class("flat");
-    set_default.add_css_class("pane-welcome-action");
+    set_default.add_css_class("pane-outlined-action");
+    let content = GtkBox::new(Orientation::Horizontal, 6);
+    content.append(&icon_image("pane-external-link-symbolic", 14));
+    content.append(&Label::new(Some("Set Pane as Default")));
+    set_default.set_child(Some(&content));
     set_default.connect_clicked({
         let status = status.clone();
         move |_| {
@@ -414,7 +577,7 @@ fn default_browser_step() -> GtkBox {
                 .output();
             status.set_text(&match result {
                 Ok(output) if output.status.success() => {
-                    "Pane is now the default browser.".to_string()
+                    "Pane is now your default browser.".to_string()
                 }
                 Ok(output) => format!(
                     "Could not set default browser: {}",
@@ -428,33 +591,120 @@ fn default_browser_step() -> GtkBox {
     not_now.add_css_class("flat");
     not_now.connect_clicked({
         let status = status.clone();
-        move |_| status.set_text("You can choose a default browser later in system settings.")
+        move |_| {
+            status.set_text("Skipped — you can set your default browser later in system settings.")
+        }
     });
+    actions.append(&set_default);
+    actions.append(&not_now);
     page.append(&status);
-    page.append(&set_default);
-    page.append(&not_now);
+    page.append(&actions);
     page
 }
 
-fn ready_step(draft: &Draft) -> GtkBox {
-    let settings = draft.borrow().clone();
+fn ready_step(draft: &Draft, shield_state: Rc<std::cell::Cell<bool>>) -> (GtkBox, Rc<dyn Fn()>) {
     let page = page(
-        "Ready",
-        "Your preferences are saved. Start browsing whenever you are ready.",
+        "You're All Set",
+        "Your preferences are saved. Start browsing whenever you're ready.",
     );
-    for text in [
-        format!("Theme: {:?}", settings.theme.mode),
-        format!("Accent: {}", settings.theme.accent_id),
-        format!("Search: {}", settings.search_engine.display_name()),
-        format!("Sidebar: {:?}", settings.sidebar_side),
-        format!("New Tab: {:?}", settings.new_tab.layout),
-    ] {
-        let badge = Label::new(Some(&text));
-        badge.add_css_class("pane-welcome-banner");
-        badge.set_halign(Align::Start);
-        page.append(&badge);
+    let summary = GtkBox::new(Orientation::Vertical, 8);
+    page.append(&summary);
+
+    let refresh = {
+        let draft = draft.clone();
+        let summary = summary.clone();
+        Rc::new(move || {
+            while let Some(child) = summary.first_child() {
+                summary.remove(&child);
+            }
+            let settings = draft.borrow().clone();
+            let mode = match settings.theme.mode {
+                ThemeMode::System => "System",
+                ThemeMode::Light => "Light",
+                ThemeMode::Dark => "Dark",
+            };
+            let intensity = match settings.theme.surface_intensity {
+                SurfaceIntensity::NoTint => "No Tint",
+                SurfaceIntensity::SoftTint => "Soft Tint",
+                SurfaceIntensity::StrongTint => "Strong Tint",
+                SurfaceIntensity::PureOled => "Pure OLED",
+            };
+            let side = match settings.sidebar_side {
+                SidebarSide::Left => "Left",
+                SidebarSide::Right => "Right",
+            };
+            let layout = match settings.new_tab.layout {
+                NewTabLayout::Balanced => "Balanced",
+                NewTabLayout::Minimal => "Minimal",
+                NewTabLayout::Focused => "Focused",
+            };
+            let accent = accent_by_id(&settings.theme.accent_id).name;
+            let shield_label = if shield_state.get() { "On" } else { "Off" };
+
+            for (icon, text) in [
+                (
+                    "pane-palette-symbolic",
+                    format!("Theme: {mode} · {accent} · {intensity}"),
+                ),
+                (
+                    "pane-layout-symbolic",
+                    format!("Workspace: {side} sidebar · {layout} New Tab"),
+                ),
+                (
+                    "pane-search-symbolic",
+                    format!("Search Engine: {}", settings.search_engine.display_name()),
+                ),
+                (
+                    "pane-shield-on-symbolic",
+                    format!(
+                        "Shield: {shield_label} · 3rd-party cookies {}",
+                        if settings.privacy.block_third_party_cookies {
+                            "blocked"
+                        } else {
+                            "allowed"
+                        }
+                    ),
+                ),
+            ] {
+                let row = GtkBox::new(Orientation::Horizontal, 8);
+                row.add_css_class("pane-welcome-banner");
+                row.append(&icon_image(icon, 14));
+                let badge = Label::new(Some(&text));
+                badge.set_halign(Align::Start);
+                badge.set_wrap(true);
+                row.append(&badge);
+                summary.append(&row);
+            }
+        }) as Rc<dyn Fn()>
+    };
+    refresh();
+    (page, refresh)
+}
+
+fn accent_caption_text(id: &str) -> String {
+    let preset = accent_by_id(id);
+    format!("{} — {}", preset.name, preset.description)
+}
+
+fn icon_choice_button(icon: &str, label: &str, selected: bool) -> Button {
+    let button = Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("pane-theme-choice");
+    set_selected(&button, selected);
+    let content = GtkBox::new(Orientation::Horizontal, 6);
+    content.set_halign(Align::Center);
+    content.append(&icon_image(icon, 14));
+    content.append(&Label::new(Some(label)));
+    button.set_child(Some(&content));
+    button
+}
+
+fn set_selected(button: &Button, selected: bool) {
+    if selected {
+        button.add_css_class("selected");
+    } else {
+        button.remove_css_class("selected");
     }
-    page
 }
 
 fn default_browser_status() -> String {
@@ -465,7 +715,7 @@ fn default_browser_status() -> String {
         Ok(output) if output.status.success() => {
             let current = String::from_utf8_lossy(&output.stdout).trim().to_string();
             if current == "pane.desktop" {
-                "Pane is already the default browser.".to_string()
+                "Pane is already your default browser.".to_string()
             } else {
                 format!(
                     "Current default: {}",
@@ -493,7 +743,6 @@ fn update(draft: &Draft, changed: &Change, apply: impl FnOnce(&mut Settings)) {
 
 fn page(title: &str, description: &str) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 16);
-    root.add_css_class("pane-welcome-page");
     root.add_css_class("pane-welcome-content");
     let heading = Label::new(Some(title));
     heading.add_css_class("pane-welcome-title");

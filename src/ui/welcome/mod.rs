@@ -25,23 +25,26 @@ pub fn build_welcome_page(
     root.add_css_class("pane-welcome-page");
     root.set_hexpand(true);
     root.set_vexpand(true);
+
     let preview_col = GtkBox::new(Orientation::Vertical, 0);
     preview_col.add_css_class("pane-welcome-preview-column");
     preview_col.set_hexpand(true);
     preview_col.set_vexpand(true);
-    preview.root.set_margin_start(24);
-    preview.root.set_margin_end(24);
+    preview_col.set_valign(Align::Fill);
+    preview.root.set_vexpand(true);
+    preview.root.set_margin_start(32);
+    preview.root.set_margin_end(32);
     preview_col.append(&preview.root);
     root.append(&preview_col);
 
-    let right = GtkBox::new(Orientation::Vertical, 12);
-    right.set_size_request(440, -1);
+    let right = GtkBox::new(Orientation::Vertical, 8);
+    right.set_size_request(460, -1);
     right.set_hexpand(true);
     right.set_vexpand(true);
     let header = Label::new(Some("Step 1 of 7"));
     header.add_css_class("pane-welcome-caption");
     header.set_halign(Align::Start);
-    header.set_margin_top(24);
+    header.set_margin_top(20);
     header.set_margin_start(24);
     right.append(&header);
 
@@ -60,14 +63,8 @@ pub fn build_welcome_page(
             on_change(settings);
         }) as Rc<dyn Fn(Settings)>
     };
-    for index in 0..7 {
-        let page = steps::build_step(
-            index,
-            &draft,
-            changed.clone(),
-            shield_enabled,
-            on_shield_change.clone(),
-        );
+    let built = steps::build_all_steps(&draft, changed.clone(), shield_enabled, on_shield_change);
+    for (index, page) in built.pages.into_iter().enumerate() {
         stack.add_named(&page, Some(&format!("step-{index}")));
     }
     let preview_settings = draft.borrow().clone();
@@ -77,58 +74,99 @@ pub fn build_welcome_page(
     let footer = GtkBox::new(Orientation::Horizontal, 8);
     footer.add_css_class("pane-welcome-footer");
     footer.set_margin_bottom(20);
-    footer.set_margin_start(20);
-    footer.set_margin_end(20);
+    footer.set_margin_start(24);
+    footer.set_margin_end(24);
+    footer.set_margin_top(8);
+
     let back = Button::with_label("Back");
     back.add_css_class("flat");
-    let dots = GtkBox::new(Orientation::Horizontal, 4);
+    back.add_css_class("pane-nav-btn");
+    back.set_sensitive(false);
+
+    let dots = GtkBox::new(Orientation::Horizontal, 6);
     dots.add_css_class("pane-welcome-dots");
-    let mut dot_buttons = Vec::new();
-    for index in 0..7 {
-        let dot = Button::with_label("•");
-        dot.add_css_class("flat");
-        dot.add_css_class("pane-welcome-dot");
-        dot.set_tooltip_text(Some(&format!("Go to step {}", index + 1)));
-        dot.connect_clicked({
-            let step = step.clone();
-            let stack = stack.clone();
-            let header = header.clone();
-            move |_| show_step(index, &step, &stack, &header)
-        });
-        dots.append(&dot);
-        dot_buttons.push(dot);
-    }
+    dots.set_halign(Align::Center);
+    dots.set_hexpand(true);
+    let dot_buttons = Rc::new(
+        (0..7)
+            .map(|index| {
+                let dot = Button::new();
+                dot.add_css_class("flat");
+                dot.add_css_class("pane-welcome-dot");
+                if index == 0 {
+                    dot.add_css_class("active");
+                }
+                dot.set_tooltip_text(Some(&format!("Step {}", index + 1)));
+                dot.update_property(&[gtk4::accessible::Property::Label(&format!(
+                    "Step {}",
+                    index + 1
+                ))]);
+                dots.append(&dot);
+                dot
+            })
+            .collect::<Vec<_>>(),
+    );
+
     let skip = Button::with_label("Skip");
     skip.add_css_class("flat");
+    skip.add_css_class("pane-nav-btn");
+
     let next = Button::with_label("Next");
     next.add_css_class("suggested-action");
-    next.add_css_class("pane-welcome-action");
+    next.add_css_class("pane-welcome-primary");
+
     footer.append(&back);
     footer.append(&dots);
     footer.append(&skip);
     footer.append(&next);
     right.append(&footer);
     root.append(&right);
-    back.set_sensitive(false);
-    back.connect_clicked({
+
+    let go_to_step: Rc<dyn Fn(usize)> = {
         let step = step.clone();
         let stack = stack.clone();
         let header = header.clone();
         let back = back.clone();
         let next = next.clone();
-        move |_| {
-            let index = step.get().saturating_sub(1);
-            show_step(index, &step, &stack, &header);
-            back.set_sensitive(index > 0);
-            next.set_label(if index == 6 { "Start Browsing" } else { "Next" });
-        }
+        let dot_buttons = dot_buttons.clone();
+        let refresh_ready = built.refresh_ready.clone();
+        Rc::new(move |target: usize| {
+            let clamped = target.min(6);
+            if clamped == 6 {
+                refresh_ready();
+            }
+            step.set(clamped);
+            stack.set_visible_child_name(&format!("step-{clamped}"));
+            header.set_text(&format!("Step {} of 7", clamped + 1));
+            back.set_sensitive(clamped > 0);
+            next.set_label(if clamped == 6 {
+                "Start Browsing"
+            } else {
+                "Next"
+            });
+            for (idx, dot) in dot_buttons.iter().enumerate() {
+                if idx == clamped {
+                    dot.add_css_class("active");
+                } else {
+                    dot.remove_css_class("active");
+                }
+            }
+        })
+    };
+
+    for (index, dot) in dot_buttons.iter().enumerate() {
+        let go_to_step = go_to_step.clone();
+        dot.connect_clicked(move |_| go_to_step(index));
+    }
+
+    back.connect_clicked({
+        let step = step.clone();
+        let go_to_step = go_to_step.clone();
+        move |_| go_to_step(step.get().saturating_sub(1))
     });
     next.connect_clicked({
         let step = step.clone();
-        let stack = stack.clone();
-        let header = header.clone();
-        let back = back.clone();
-        let next = next.clone();
+        let go_to_step = go_to_step.clone();
         let draft = draft.clone();
         let changed = changed.clone();
         let on_complete = on_complete.clone();
@@ -136,10 +174,7 @@ pub fn build_welcome_page(
             if step.get() == 6 {
                 complete(&draft, &changed, &on_complete);
             } else {
-                let index = step.get() + 1;
-                show_step(index, &step, &stack, &header);
-                back.set_sensitive(index > 0);
-                next.set_label(if index == 6 { "Start Browsing" } else { "Next" });
+                go_to_step(step.get() + 1);
             }
         }
     });
@@ -151,13 +186,9 @@ pub fn build_welcome_page(
     });
 
     let key_controller = EventControllerKey::new();
-    key_controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
     key_controller.connect_key_pressed({
         let step = step.clone();
-        let stack = stack.clone();
-        let header = header.clone();
-        let back = back.clone();
-        let next = next.clone();
+        let go_to_step = go_to_step.clone();
         let draft = draft.clone();
         let changed = changed.clone();
         let on_complete = on_complete.clone();
@@ -168,29 +199,12 @@ pub fn build_welcome_page(
                     complete(&draft, &changed, &on_complete);
                     gtk4::glib::Propagation::Stop
                 }
-                gdk::Key::Return | gdk::Key::KP_Enter => {
-                    if step.get() == 6 {
-                        complete(&draft, &changed, &on_complete);
-                    } else {
-                        let index = step.get() + 1;
-                        show_step(index, &step, &stack, &header);
-                        back.set_sensitive(true);
-                        next.set_label(if index == 6 { "Start Browsing" } else { "Next" });
-                    }
-                    gtk4::glib::Propagation::Stop
-                }
                 gdk::Key::Left if alt => {
-                    let index = step.get().saturating_sub(1);
-                    show_step(index, &step, &stack, &header);
-                    back.set_sensitive(index > 0);
-                    next.set_label(if index == 6 { "Start Browsing" } else { "Next" });
+                    go_to_step(step.get().saturating_sub(1));
                     gtk4::glib::Propagation::Stop
                 }
                 gdk::Key::Right if alt && step.get() < 6 => {
-                    let index = step.get() + 1;
-                    show_step(index, &step, &stack, &header);
-                    back.set_sensitive(true);
-                    next.set_label(if index == 6 { "Start Browsing" } else { "Next" });
+                    go_to_step(step.get() + 1);
                     gtk4::glib::Propagation::Stop
                 }
                 _ => gtk4::glib::Propagation::Proceed,
@@ -200,14 +214,7 @@ pub fn build_welcome_page(
     root.add_controller(key_controller);
     root.set_focusable(true);
     root.grab_focus();
-    let _ = dot_buttons;
     root
-}
-
-fn show_step(index: usize, step: &Cell<usize>, stack: &Stack, header: &Label) {
-    step.set(index.min(6));
-    stack.set_visible_child_name(&format!("step-{}", index.min(6)));
-    header.set_text(&format!("Step {} of 7", index.min(6) + 1));
 }
 
 fn complete(

@@ -76,7 +76,8 @@ struct BrowserController {
     window: ApplicationWindow,
     window_stack: gtk4::Stack,
     header_controls: Vec<(ToolbarItem, gtk4::Widget)>,
-    toolbar_box: GtkBox,
+    start_toolbar_box: GtkBox,
+    end_toolbar_box: GtkBox,
     header_bar: HeaderBar,
     root_paned: Paned,
     main_col: GtkBox,
@@ -332,23 +333,30 @@ pub fn build_and_present(app: &Application) {
 
     let downloads = DownloadManager::new(&network_session);
 
-    let toolbar_box = GtkBox::new(Orientation::Horizontal, 2);
-    toolbar_box.add_css_class("pane-toolbar");
+    let start_toolbar_box = GtkBox::new(Orientation::Horizontal, 2);
+    start_toolbar_box.add_css_class("pane-toolbar");
     for widget in [
         toggle_sidebar_btn.clone().upcast::<gtk4::Widget>(),
         back_btn.clone().upcast(),
         forward_btn.clone().upcast(),
         reload_btn.clone().upcast(),
-        site_shield_btn.clone().upcast(),
+    ] {
+        start_toolbar_box.append(&widget);
+    }
+    let end_toolbar_box = GtkBox::new(Orientation::Horizontal, 2);
+    end_toolbar_box.add_css_class("pane-toolbar");
+    for widget in [
+        site_shield_btn.clone().upcast::<gtk4::Widget>(),
         downloads.button().upcast(),
         inspector_btn.clone().upcast(),
         split_btn.clone().upcast(),
         settings_btn.clone().upcast(),
     ] {
-        toolbar_box.append(&widget);
+        end_toolbar_box.append(&widget);
     }
-    header_bar.pack_start(&toolbar_box);
+    header_bar.pack_start(&start_toolbar_box);
     header_bar.set_title_widget(Some(&address_entry));
+    header_bar.pack_end(&end_toolbar_box);
 
     let progress_bar = ProgressBar::new();
     progress_bar.add_css_class("pane-progress");
@@ -419,7 +427,8 @@ pub fn build_and_present(app: &Application) {
         shield,
         window: window.clone(),
         window_stack: window_stack.clone(),
-        toolbar_box,
+        start_toolbar_box,
+        end_toolbar_box,
         header_bar: header_bar.clone(),
         header_controls: vec![
             (
@@ -485,14 +494,18 @@ pub fn build_and_present(app: &Application) {
     }
     {
         let ctrl = controller.clone();
+        let popover = settings_popover.clone();
         open_settings_btn.connect_clicked(move |_| {
-            ctrl.navigate_active("pane://settings");
-            settings_popover.popdown();
+            ctrl.navigate_active("pane://settings/appearance");
+            popover.popdown();
         });
     }
     {
         let ctrl = controller.clone();
-        run_welcome_btn.connect_clicked(move |_| ctrl.open_welcome_setup());
+        run_welcome_btn.connect_clicked(move |_| {
+            settings_popover.popdown();
+            ctrl.open_welcome_setup();
+        });
     }
     controller.wire_shortcuts();
     controller.apply_toolbar_settings();
@@ -1001,7 +1014,7 @@ impl BrowserController {
 
             if has_ctrl && !has_alt {
                 if key.to_unicode() == Some(',') {
-                    ctrl.navigate_active("pane://settings");
+                    ctrl.navigate_active("pane://settings/appearance");
                     return glib::Propagation::Stop;
                 }
                 match key {
@@ -1458,16 +1471,26 @@ impl BrowserController {
         }
         self.apply_toolbar_settings();
         self.persist_settings();
-        if new_tab_changed && active_is_blank {
+        if new_tab_changed {
+            let stale_views = {
+                let mut inner = self.inner.borrow_mut();
+                inner.new_tab_compact.clear();
+                inner.new_tab_views.drain().collect::<Vec<_>>()
+            };
+            for (tab_id, page) in stale_views {
+                self.stage.remove_new_tab(tab_id, &page);
+            }
             if let Some(active_id) = active_id {
-                let compact = self
-                    .inner
-                    .borrow()
-                    .splits
-                    .split_for_tab(active_id)
-                    .is_some();
-                self.ensure_new_tab_view_with_compact(active_id, compact);
-                self.activate_tab(active_id, false);
+                let needs_reactivate = active_is_blank
+                    || self
+                        .inner
+                        .borrow()
+                        .splits
+                        .split_for_tab(active_id)
+                        .is_some();
+                if needs_reactivate {
+                    self.activate_tab(active_id, false);
+                }
             }
         }
         self.refresh_ui();
@@ -1495,10 +1518,23 @@ impl BrowserController {
                 .iter()
                 .find(|(candidate, _)| *candidate == item)
             {
-                if widget.parent().is_some() {
-                    self.toolbar_box.remove(widget);
+                let target_box = if matches!(
+                    item,
+                    ToolbarItem::SidebarToggle
+                        | ToolbarItem::Back
+                        | ToolbarItem::Forward
+                        | ToolbarItem::Reload
+                ) {
+                    &self.start_toolbar_box
+                } else {
+                    &self.end_toolbar_box
+                };
+                if let Some(parent) = widget.parent() {
+                    if let Ok(parent_box) = parent.downcast::<GtkBox>() {
+                        parent_box.remove(widget);
+                    }
                 }
-                self.toolbar_box.append(widget);
+                target_box.append(widget);
             }
         }
     }
