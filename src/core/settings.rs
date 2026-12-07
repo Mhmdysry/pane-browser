@@ -56,6 +56,17 @@ impl SearchEngine {
             Self::Ecosia,
         ]
     }
+
+    pub fn summary(&self) -> &'static str {
+        match self {
+            Self::Google => "Unmatched search accuracy and instant answers for almost anything, though it heavily tracks your activity and shows more ads.",
+            Self::DuckDuckGo => "Strong built-in privacy with no search history tracking, though complex or niche queries can sometimes feel less sharp than Google.",
+            Self::Kagi => "Fast, ad-free, and deeply customizable results with strict privacy, though it requires a paid subscription after the free trial.",
+            Self::Brave => "Privacy-first results built on its own independent index with fast summaries, though it has a smaller ecosystem and fewer local features than Google.",
+            Self::Ecosia => "Funds tree-planting projects around the world with its ad revenue, though its results rely on Bing and Google and offer lighter privacy controls.",
+            Self::Custom(_) => "Uses your own search URL template with full control over your provider, though you are responsible for keeping the query URL working.",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -418,5 +429,18 @@ mod tests {
         let restored =
             Settings::import_settings_json(&original.export_settings_json().unwrap()).unwrap();
         assert_eq!(restored, original);
+    }
+
+    #[test]
+    fn search_engine_summaries_are_populated() {
+        for engine in SearchEngine::all_presets() {
+            assert!(!engine.summary().trim().is_empty());
+        }
+        assert!(
+            !SearchEngine::Custom("https://example.com/?q=%s".to_string())
+                .summary()
+                .trim()
+                .is_empty()
+        );
     }
 }

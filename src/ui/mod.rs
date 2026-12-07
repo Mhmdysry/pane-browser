@@ -1,6 +1,7 @@
 pub mod downloads;
 pub mod find_bar;
 pub mod icons;
+pub mod motion;
 pub mod new_tab;
 pub mod settings_page;
 pub mod shield;

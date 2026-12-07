@@ -1,18 +1,39 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Entry, Label, Orientation, Revealer};
-use webkit6::{FindController, FindOptions};
+use gtk4::{Box as GtkBox, Entry, Label, Orientation, Revealer, RevealerTransitionType};
+use webkit6::{FindController, FindOptions, WebView};
 
 use crate::ui::icons::icon_button;
+use crate::ui::motion::STRUCTURAL_MS;
+
+#[derive(Clone)]
+struct FindTarget {
+    webview: glib::WeakRef<WebView>,
+    controller: FindController,
+}
+
+impl FindTarget {
+    fn alive_controller(&self) -> Option<FindController> {
+        self.webview.upgrade()?;
+        Some(self.controller.clone())
+    }
+
+    fn finish_if_alive(&self) {
+        if self.webview.upgrade().is_some() {
+            self.controller.search_finish();
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct FindBar {
     revealer: Revealer,
     entry: Entry,
     count: Label,
-    controller: Rc<RefCell<Option<FindController>>>,
+    target: Rc<RefCell<Option<FindTarget>>>,
     generation: Rc<Cell<u64>>,
 }
 
@@ -51,17 +72,19 @@ impl FindBar {
         content.append(&close);
 
         let revealer = Revealer::new();
+        revealer.set_transition_type(RevealerTransitionType::SlideDown);
+        revealer.set_transition_duration(STRUCTURAL_MS);
         revealer.set_reveal_child(false);
         revealer.set_child(Some(&content));
-        let controller: Rc<RefCell<Option<FindController>>> = Rc::new(RefCell::new(None));
+        let target: Rc<RefCell<Option<FindTarget>>> = Rc::new(RefCell::new(None));
         let generation = Rc::new(Cell::new(0));
 
         {
-            let controller = controller.clone();
+            let target = target.clone();
             let count = count.clone();
             entry.connect_changed(move |entry| {
                 let query = entry.text();
-                let Some(controller) = controller.borrow().clone() else {
+                let Some(controller) = active_controller(&target) else {
                     count.set_text("");
                     return;
                 };
@@ -81,53 +104,53 @@ impl FindBar {
         }
 
         {
-            let controller = controller.clone();
+            let target = target.clone();
             entry.connect_activate(move |_| {
-                if let Some(controller) = controller.borrow().as_ref() {
+                if let Some(controller) = active_controller(&target) {
                     controller.search_next();
                 }
             });
         }
         {
-            let controller = controller.clone();
+            let target = target.clone();
             let key_controller = gtk4::EventControllerKey::new();
             key_controller.connect_key_pressed(move |_, key, _, modifiers| {
                 if key == gtk4::gdk::Key::Return
                     && modifiers.contains(gtk4::gdk::ModifierType::SHIFT_MASK)
                 {
-                    if let Some(controller) = controller.borrow().as_ref() {
+                    if let Some(controller) = active_controller(&target) {
                         controller.search_previous();
                     }
-                    gtk4::glib::Propagation::Stop
+                    glib::Propagation::Stop
                 } else {
-                    gtk4::glib::Propagation::Proceed
+                    glib::Propagation::Proceed
                 }
             });
             entry.add_controller(key_controller);
         }
 
         {
-            let controller = controller.clone();
+            let target = target.clone();
             previous.connect_clicked(move |_| {
-                if let Some(controller) = controller.borrow().as_ref() {
+                if let Some(controller) = active_controller(&target) {
                     controller.search_previous();
                 }
             });
         }
         {
-            let controller = controller.clone();
+            let target = target.clone();
             next.connect_clicked(move |_| {
-                if let Some(controller) = controller.borrow().as_ref() {
+                if let Some(controller) = active_controller(&target) {
                     controller.search_next();
                 }
             });
         }
         {
             let revealer = revealer.clone();
-            let controller = controller.clone();
+            let target = target.clone();
             let entry = entry.clone();
             close.connect_clicked(move |_| {
-                if let Some(controller) = controller.borrow().as_ref() {
+                if let Some(controller) = active_controller(&target) {
                     controller.search_finish();
                 }
                 entry.set_text("");
@@ -139,7 +162,7 @@ impl FindBar {
             revealer,
             entry,
             count,
-            controller,
+            target,
             generation,
         }
     }
@@ -148,62 +171,103 @@ impl FindBar {
         self.revealer.clone()
     }
 
-    pub fn set_controller(&self, controller: Option<FindController>) {
-        let unchanged = match (self.controller.borrow().as_ref(), controller.as_ref()) {
-            (Some(current), Some(next)) => current == next,
-            (None, None) => true,
-            _ => false,
+    /// Binds the FindBar to `webview`, or detaches cleanly when `None` (e.g. New Tab / `pane://`).
+    /// Must never touch a `FindController` after its owning `WebView` has begun disposal.
+    pub fn set_webview(&self, webview: Option<&WebView>) {
+        let already_bound = {
+            let guard = self.target.borrow();
+            match (guard.as_ref(), webview) {
+                (Some(current), Some(next)) => current.webview.upgrade().as_ref() == Some(next),
+                (None, None) => true,
+                _ => false,
+            }
         };
-        if unchanged {
+        if already_bound {
             return;
         }
+
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
-        if let Some(previous) = self.controller.borrow().as_ref() {
-            previous.search_finish();
+        if let Some(previous) = self.target.borrow_mut().take() {
+            previous.finish_if_alive();
         }
-        *self.controller.borrow_mut() = controller.clone();
-        if let Some(controller) = controller {
-            let count = self.count.clone();
-            let current_generation = self.generation.clone();
-            controller.connect_found_text(move |_, _| {
-                if current_generation.get() == generation {
-                    count.set_text("Match found");
-                }
-            });
-            let count = self.count.clone();
-            let current_generation = self.generation.clone();
-            controller.connect_counted_matches(move |_, matches| {
-                if current_generation.get() == generation {
-                    if matches == 0 {
-                        count.set_text("Not found");
-                    } else {
-                        count.set_text(&format!("{matches} matches"));
-                    }
-                }
-            });
-            let count = self.count.clone();
-            let current_generation = self.generation.clone();
-            controller.connect_failed_to_find_text(move |_| {
-                if current_generation.get() == generation {
-                    count.set_text("Not found");
-                }
-            });
-            if !self.entry.text().is_empty() {
-                controller.search(
-                    self.entry.text().as_str(),
-                    FindOptions::CASE_INSENSITIVE.bits(),
-                    10_000,
-                );
-                controller.count_matches(
-                    self.entry.text().as_str(),
-                    FindOptions::CASE_INSENSITIVE.bits(),
-                    10_000,
-                );
-            }
-        } else {
+
+        let Some(webview) = webview else {
             self.count.set_text("");
+            return;
+        };
+        let Some(controller) = webview.find_controller() else {
+            self.count.set_text("");
+            return;
+        };
+
+        let weak = glib::WeakRef::new();
+        weak.set(Some(webview));
+        *self.target.borrow_mut() = Some(FindTarget {
+            webview: weak,
+            controller: controller.clone(),
+        });
+
+        let count = self.count.clone();
+        let current_generation = self.generation.clone();
+        controller.connect_found_text(move |_, _| {
+            if current_generation.get() == generation {
+                count.set_text("Match found");
+            }
+        });
+        let count = self.count.clone();
+        let current_generation = self.generation.clone();
+        controller.connect_counted_matches(move |_, matches| {
+            if current_generation.get() == generation {
+                if matches == 0 {
+                    count.set_text("Not found");
+                } else {
+                    count.set_text(&format!("{matches} matches"));
+                }
+            }
+        });
+        let count = self.count.clone();
+        let current_generation = self.generation.clone();
+        controller.connect_failed_to_find_text(move |_| {
+            if current_generation.get() == generation {
+                count.set_text("Not found");
+            }
+        });
+
+        if !self.entry.text().is_empty() {
+            controller.search(
+                self.entry.text().as_str(),
+                FindOptions::CASE_INSENSITIVE.bits(),
+                10_000,
+            );
+            controller.count_matches(
+                self.entry.text().as_str(),
+                FindOptions::CASE_INSENSITIVE.bits(),
+                10_000,
+            );
         }
+    }
+
+    /// Detaches before `webview` is removed/dropped so `search_finish` never touches a dead view.
+    pub fn detach_webview(&self, webview: &WebView) {
+        let should_clear = {
+            let guard = self.target.borrow();
+            match guard.as_ref() {
+                Some(current) => match current.webview.upgrade() {
+                    Some(live) => &live == webview,
+                    None => true,
+                },
+                None => false,
+            }
+        };
+        if !should_clear {
+            return;
+        }
+        self.generation.set(self.generation.get().wrapping_add(1));
+        if let Some(previous) = self.target.borrow_mut().take() {
+            previous.finish_if_alive();
+        }
+        self.count.set_text("");
     }
 
     pub fn open(&self) {
@@ -213,10 +277,17 @@ impl FindBar {
     }
 
     pub fn close(&self) {
-        if let Some(controller) = self.controller.borrow().as_ref() {
+        if let Some(controller) = active_controller(&self.target) {
             controller.search_finish();
         }
         self.entry.set_text("");
         self.revealer.set_reveal_child(false);
     }
+}
+
+fn active_controller(target: &RefCell<Option<FindTarget>>) -> Option<FindController> {
+    target
+        .borrow()
+        .as_ref()
+        .and_then(FindTarget::alive_controller)
 }

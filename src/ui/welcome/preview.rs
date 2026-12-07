@@ -13,23 +13,21 @@ pub struct MiniPreview {
     sidebar: GtkBox,
     stage: GtkBox,
     tiles_row: GtkBox,
+    layout_badge: Label,
     summary_label: Label,
 }
 
 impl MiniPreview {
     pub fn new() -> Self {
-        let root = GtkBox::new(Orientation::Vertical, 16);
+        let root = GtkBox::new(Orientation::Vertical, 14);
         root.add_css_class("pane-welcome-preview-card");
         root.set_valign(Align::Center);
         root.set_halign(Align::Fill);
 
-        let brand = GtkBox::new(Orientation::Horizontal, 10);
-        brand.set_halign(Align::Center);
-        brand.append(&icon_image("app.pane.Browser", 36));
-        let heading = Label::new(Some("Pane"));
-        heading.add_css_class("pane-welcome-title");
-        brand.append(&heading);
-        root.append(&brand);
+        let kicker = Label::new(Some("LIVE WORKSPACE PREVIEW"));
+        kicker.add_css_class("pane-section-label");
+        kicker.set_halign(Align::Start);
+        root.append(&kicker);
 
         let frame = GtkBox::new(Orientation::Vertical, 0);
         frame.add_css_class("pane-theme-preview-window");
@@ -45,7 +43,13 @@ impl MiniPreview {
             dot.add_css_class("pane-preview-win-dot");
             dots.append(&dot);
         }
-        let url_pill = GtkBox::new(Orientation::Horizontal, 4);
+        let nav_hints = GtkBox::new(Orientation::Horizontal, 4);
+        nav_hints.set_valign(Align::Center);
+        nav_hints.append(&icon_image("pane-sidebar-symbolic", 11));
+        nav_hints.append(&icon_image("pane-back-symbolic", 11));
+        nav_hints.append(&icon_image("pane-forward-symbolic", 11));
+
+        let url_pill = GtkBox::new(Orientation::Horizontal, 5);
         url_pill.add_css_class("pane-preview-url-pill");
         url_pill.set_hexpand(true);
         url_pill.set_halign(Align::Center);
@@ -54,8 +58,12 @@ impl MiniPreview {
         url_label.add_css_class("pane-preview-url-text");
         url_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         url_pill.append(&url_label);
+
+        let right_hint = icon_image("pane-shield-on-symbolic", 11);
         header.append(&dots);
+        header.append(&nav_hints);
         header.append(&url_pill);
+        header.append(&right_hint);
         frame.append(&header);
 
         let body = GtkBox::new(Orientation::Horizontal, 0);
@@ -70,6 +78,15 @@ impl MiniPreview {
         space_lbl.add_css_class("pane-preview-tab-text");
         space_row.append(&space_lbl);
         sidebar.append(&space_row);
+
+        let favs = GtkBox::new(Orientation::Horizontal, 4);
+        for _ in 0..3 {
+            let fav = GtkBox::new(Orientation::Horizontal, 0);
+            fav.add_css_class("pane-preview-tile");
+            fav.set_hexpand(true);
+            favs.append(&fav);
+        }
+        sidebar.append(&favs);
 
         let tab_active = GtkBox::new(Orientation::Horizontal, 6);
         tab_active.add_css_class("pane-preview-tab");
@@ -93,30 +110,43 @@ impl MiniPreview {
         stage.set_hexpand(true);
         stage.set_vexpand(true);
 
-        let card = GtkBox::new(Orientation::Vertical, 10);
+        let card = GtkBox::new(Orientation::Vertical, 12);
         card.add_css_class("pane-theme-preview-card");
         card.add_css_class("pane-card");
         card.set_hexpand(true);
         card.set_vexpand(true);
         card.set_valign(Align::Fill);
 
+        let spacer_top = GtkBox::new(Orientation::Vertical, 0);
+        spacer_top.set_vexpand(true);
+        card.append(&spacer_top);
+
+        let layout_badge = Label::new(Some("Personal"));
+        layout_badge.add_css_class("pane-preview-url-text");
+        layout_badge.set_halign(Align::Center);
+        card.append(&layout_badge);
+
         let search_bar = GtkBox::new(Orientation::Horizontal, 6);
         search_bar.add_css_class("pane-preview-search-pill");
         search_bar.set_halign(Align::Center);
         search_bar.append(&icon_image("pane-search-symbolic", 11));
-        let search_hint = Label::new(Some("Quiet browsing"));
+        let search_hint = Label::new(Some("Search or enter address"));
         search_hint.add_css_class("pane-preview-url-text");
         search_bar.append(&search_hint);
         card.append(&search_bar);
 
         let tiles_row = GtkBox::new(Orientation::Horizontal, 6);
         tiles_row.set_halign(Align::Center);
-        for _ in 0..3 {
+        for _ in 0..4 {
             let tile = GtkBox::new(Orientation::Vertical, 0);
             tile.add_css_class("pane-preview-tile");
             tiles_row.append(&tile);
         }
         card.append(&tiles_row);
+
+        let spacer_bottom = GtkBox::new(Orientation::Vertical, 0);
+        spacer_bottom.set_vexpand(true);
+        card.append(&spacer_bottom);
 
         stage.append(&card);
         frame.append(&body);
@@ -124,7 +154,8 @@ impl MiniPreview {
 
         let summary_label = Label::new(None);
         summary_label.add_css_class("pane-welcome-caption");
-        summary_label.set_halign(Align::Center);
+        summary_label.set_halign(Align::Start);
+        summary_label.set_wrap(true);
         root.append(&summary_label);
 
         Self {
@@ -135,6 +166,7 @@ impl MiniPreview {
             sidebar,
             stage,
             tiles_row,
+            layout_badge,
             summary_label,
         }
     }
@@ -144,9 +176,11 @@ impl MiniPreview {
             self.body.remove(&child);
         }
         if settings.sidebar_side == SidebarSide::Left {
+            self.sidebar.remove_css_class("right");
             self.body.append(&self.sidebar);
             self.body.append(&self.stage);
         } else {
+            self.sidebar.add_css_class("right");
             self.body.append(&self.stage);
             self.body.append(&self.sidebar);
         }
@@ -157,6 +191,11 @@ impl MiniPreview {
         }
         self.tiles_row
             .set_visible(settings.new_tab.layout != NewTabLayout::Minimal);
+        self.layout_badge.set_text(match settings.new_tab.layout {
+            NewTabLayout::Balanced => "Balanced New Tab",
+            NewTabLayout::Minimal => "Minimal New Tab",
+            NewTabLayout::Focused => "Focused New Tab",
+        });
         self.url_label.set_text(&format!(
             "Search {} or enter site",
             settings.search_engine.display_name()

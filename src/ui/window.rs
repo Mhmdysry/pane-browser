@@ -36,8 +36,9 @@ use crate::core::theme_model::ThemeMode;
 use crate::ui::downloads::DownloadManager;
 use crate::ui::find_bar::FindBar;
 use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_icon};
+use crate::ui::motion::STRUCTURAL_MS;
 use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
-use crate::ui::settings_page::{build_settings_page, SettingsPageCallbacks};
+use crate::ui::settings_page::{build_settings_page, SettingsPageCallbacks, SettingsPageHandle};
 use crate::ui::shield::ShieldManager;
 use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
 use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
@@ -52,7 +53,7 @@ struct WindowInner {
     webviews: HashMap<Uuid, WebView>,
     new_tab_views: HashMap<Uuid, GtkBox>,
     new_tab_compact: HashMap<Uuid, bool>,
-    internal_views: HashMap<Uuid, GtkBox>,
+    internal_views: HashMap<Uuid, SettingsPageHandle>,
     internal_routes: HashMap<Uuid, InternalRoute>,
     favicons: HashMap<Uuid, gdk::Texture>,
     history: HistoryStore,
@@ -396,6 +397,7 @@ pub fn build_and_present(app: &Application) {
     }
     let window_stack = gtk4::Stack::new();
     window_stack.set_transition_type(gtk4::StackTransitionType::Crossfade);
+    window_stack.set_transition_duration(STRUCTURAL_MS);
     window_stack.add_named(&root_paned, Some("browser"));
     window_stack.set_visible_child_name("browser");
     window.set_child(Some(&window_stack));
@@ -496,8 +498,8 @@ pub fn build_and_present(app: &Application) {
         let ctrl = controller.clone();
         let popover = settings_popover.clone();
         open_settings_btn.connect_clicked(move |_| {
-            ctrl.navigate_active("pane://settings/appearance");
             popover.popdown();
+            ctrl.open_settings_tab("pane://settings/appearance");
         });
     }
     {
@@ -1014,7 +1016,7 @@ impl BrowserController {
 
             if has_ctrl && !has_alt {
                 if key.to_unicode() == Some(',') {
-                    ctrl.navigate_active("pane://settings/appearance");
+                    ctrl.open_settings_tab("pane://settings/appearance");
                     return glib::Propagation::Stop;
                 }
                 match key {
@@ -1060,9 +1062,7 @@ impl BrowserController {
                         return glib::Propagation::Stop;
                     }
                     gdk::Key::f | gdk::Key::F if !has_shift => {
-                        if let Some(wv) = ctrl.active_webview() {
-                            ctrl.find_bar.set_controller(wv.find_controller());
-                        }
+                        ctrl.find_bar.set_webview(ctrl.active_webview().as_ref());
                         ctrl.find_bar.open();
                         return glib::Propagation::Stop;
                     }
@@ -1738,7 +1738,7 @@ impl BrowserController {
             (updated, session_changed, removed_webviews)
         };
         for (tab_id, view) in removed_webviews {
-            self.stage.remove_webview(tab_id, &view);
+            self.detach_and_remove_webview(tab_id, view);
         }
         if updated && self.inner.borrow().active_space_id == space_id {
             self.apply_theme_for_space(space_id);
@@ -1802,13 +1802,13 @@ impl BrowserController {
             )
         };
         for (tab_id, view) in removed_webviews {
-            self.stage.remove_webview(tab_id, &view);
+            self.detach_and_remove_webview(tab_id, view);
         }
         for (tab_id, view) in removed_pages {
             self.stage.remove_new_tab(tab_id, &view);
         }
-        for (tab_id, view) in removed_internal {
-            self.stage.remove_internal(tab_id, &view);
+        for (tab_id, handle) in removed_internal {
+            self.stage.remove_internal(tab_id, &handle.root);
         }
         if switched {
             let tab_id = self
@@ -1866,13 +1866,13 @@ impl BrowserController {
             )
         };
         if let Some(view) = removed_webview {
-            self.stage.remove_webview(tab_id, &view);
+            self.detach_and_remove_webview(tab_id, view);
         }
         if let Some(view) = removed_page {
             self.stage.remove_new_tab(tab_id, &view);
         }
-        if let Some(view) = removed_internal {
-            self.stage.remove_internal(tab_id, &view);
+        if let Some(handle) = removed_internal {
+            self.stage.remove_internal(tab_id, &handle.root);
         }
         if let Some(active_id) = active_replacement {
             self.activate_tab(active_id, true);
@@ -2228,6 +2228,41 @@ impl BrowserController {
         self.activate_tab(id, true);
     }
 
+    fn open_settings_tab(&self, url: &str) {
+        let existing_id = {
+            let mut inner = self.inner.borrow_mut();
+            let space_id = inner.active_space_id;
+            let existing_id = inner
+                .tabs
+                .tabs_in_space(space_id)
+                .into_iter()
+                .find(|tab| {
+                    InternalRoute::parse(&tab.url)
+                        .and_then(|route| route.settings_section())
+                        .is_some()
+                })
+                .map(|tab| tab.id);
+            if let Some(tab_id) = existing_id {
+                if let Some(tab) = inner.tabs.get_mut(tab_id) {
+                    tab.url = url.to_string();
+                    tab.title = fallback_title(url);
+                    tab.is_built = false;
+                }
+            }
+            existing_id
+        };
+        if let Some(tab_id) = existing_id {
+            self.activate_tab(tab_id, true);
+        } else {
+            self.open_url_in_new_tab(url.to_string());
+        }
+    }
+
+    fn detach_and_remove_webview(&self, tab_id: Uuid, webview: WebView) {
+        self.find_bar.detach_webview(&webview);
+        self.stage.remove_webview(tab_id, &webview);
+    }
+
     fn close_active_tab(&self) {
         let active_id = self.inner.borrow().tabs.active_id();
         if let Some(id) = active_id {
@@ -2302,13 +2337,13 @@ impl BrowserController {
         };
 
         if let Some(wv) = removed_wv {
-            self.stage.remove_webview(id, &wv);
+            self.detach_and_remove_webview(id, wv);
         }
         if let Some(new_tab) = removed_new_tab {
             self.stage.remove_new_tab(id, &new_tab);
         }
-        if let Some(page) = removed_internal {
-            self.stage.remove_internal(id, &page);
+        if let Some(handle) = removed_internal {
+            self.stage.remove_internal(id, &handle.root);
         }
 
         if was_active || visible_split_changed {
@@ -2482,7 +2517,7 @@ impl BrowserController {
                         inner
                             .internal_views
                             .get(&id)
-                            .cloned()
+                            .map(|handle| handle.root.clone())
                             .map(PaneContent::Internal)
                     })
                     .or_else(|| {
@@ -2497,14 +2532,8 @@ impl BrowserController {
                 self.stage.show_single(id, content);
             }
         }
-        let find_controller = self
-            .inner
-            .borrow()
-            .webviews
-            .get(&id)
-            .and_then(|webview| webview.find_controller());
-        self.find_bar.set_controller(find_controller);
         let active_webview = { self.inner.borrow().webviews.get(&id).cloned() };
+        self.find_bar.set_webview(active_webview.as_ref());
         if let Some(webview) = active_webview {
             webview.grab_focus();
         }
@@ -2598,10 +2627,17 @@ impl BrowserController {
             )
         };
         if existing_route == Some(route) {
-            return existing;
+            return existing.map(|handle| handle.root);
         }
-        if let Some(page) = existing {
-            self.stage.remove_internal(tab_id, &page);
+        if let Some(handle) = existing {
+            if handle.select_route(route) {
+                self.inner
+                    .borrow_mut()
+                    .internal_routes
+                    .insert(tab_id, route);
+                return Some(handle.root);
+            }
+            self.stage.remove_internal(tab_id, &handle.root);
         }
         let settings = self.inner.borrow().settings.clone();
         let weak = self.self_weak.clone();
@@ -2637,7 +2673,7 @@ impl BrowserController {
                 controller.set_global_shield(enabled);
             }
         });
-        let page = build_settings_page(
+        let handle = build_settings_page(
             route,
             settings,
             self.shield.is_enabled(),
@@ -2657,10 +2693,11 @@ impl BrowserController {
         if let Some(stale) = stale_new_tab {
             self.stage.remove_new_tab(tab_id, &stale);
         }
+        let root = handle.root.clone();
         let mut inner = self.inner.borrow_mut();
-        inner.internal_views.insert(tab_id, page.clone());
+        inner.internal_views.insert(tab_id, handle);
         inner.internal_routes.insert(tab_id, route);
-        Some(page)
+        Some(root)
     }
 
     fn submit_new_tab_input(&self, raw: String) {
@@ -2698,7 +2735,7 @@ impl BrowserController {
                 inner.webviews.remove(&active_id)
             };
             if let Some(webview) = old_webview {
-                self.stage.remove_webview(active_id, &webview);
+                self.detach_and_remove_webview(active_id, webview);
             }
             self.activate_tab(active_id, true);
             return;
@@ -2709,8 +2746,8 @@ impl BrowserController {
             inner.internal_routes.remove(&active_id);
             inner.internal_views.remove(&active_id)
         };
-        if let Some(page) = old_internal {
-            self.stage.remove_internal(active_id, &page);
+        if let Some(handle) = old_internal {
+            self.stage.remove_internal(active_id, &handle.root);
         }
 
         let existing_wv = {
@@ -2898,8 +2935,8 @@ impl BrowserController {
             inner.internal_routes.remove(&tab_id);
             inner.internal_views.remove(&tab_id)
         };
-        if let Some(page) = internal_view {
-            self.stage.remove_internal(tab_id, &page);
+        if let Some(handle) = internal_view {
+            self.stage.remove_internal(tab_id, &handle.root);
         }
 
         {

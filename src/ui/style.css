@@ -2,6 +2,7 @@
     color: @pane_fg;
     background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+    transition: background-color 180ms ease-out, color 180ms ease-out;
 }
 
 .pane-headerbar {
@@ -12,6 +13,7 @@
     color: @pane_fg;
     background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+    transition: background-color 180ms ease-out, color 180ms ease-out;
 }
 
 .pane-headerbar.compact {
@@ -44,7 +46,7 @@
         @pane_card_border 3px,
         transparent 3px
     );
-    transition: background-image 150ms ease;
+    transition: background-image 180ms ease-out;
 }
 
 .pane-root-paned > separator:hover,
@@ -69,6 +71,7 @@
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     border-right: none;
     padding: 6px 8px 8px;
+    transition: background-color 180ms ease-out, color 180ms ease-out;
 }
 
 button.pane-space-header {
@@ -147,7 +150,7 @@ button.pane-small-action:hover {
 .pane-pin-row {
     border-radius: 8px;
     padding: 1px 4px;
-    transition: background-color 120ms ease;
+    transition: background-color 180ms ease-out;
 }
 
 .pane-pin-row:hover {
@@ -289,7 +292,7 @@ button.pane-space-icon-choice.selected {
 .pane-tab-row {
     border-radius: 8px;
     padding: 1px 4px;
-    transition: background-color 120ms ease;
+    transition: background-color 180ms ease-out;
 }
 
 .pane-tab-row:hover {
@@ -302,7 +305,7 @@ button.pane-space-icon-choice.selected {
 
 .pane-tab-row button.pane-tab-close {
     opacity: 0;
-    transition: opacity 120ms ease;
+    transition: opacity 180ms ease-out;
 }
 
 .pane-tab-row:hover button.pane-tab-close,
@@ -371,7 +374,7 @@ menubutton.pane-nav-btn > button {
     min-width: 28px;
     min-height: 28px;
     padding: 2px 6px;
-    transition: background-color 120ms ease;
+    transition: background-color 180ms ease-out;
 }
 
 button.pane-nav-btn:hover,
@@ -399,7 +402,7 @@ entry.pane-address {
     background-color: @pane_hover_bg;
     border: 1px solid @pane_card_border;
     box-shadow: none;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 entry.pane-address:hover {
@@ -470,6 +473,7 @@ entry.pane-find-entry image.left {
     padding: 4px 8px 8px 4px;
     background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+    transition: background-color 180ms ease-out;
 }
 
 .pane-stage.sidebar-hidden {
@@ -482,6 +486,7 @@ entry.pane-find-entry image.left {
     border-radius: 11px;
     border: 1px solid @pane_card_border;
     background-color: @pane_card_bg;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .pane-card.focused {
@@ -494,16 +499,42 @@ entry.pane-find-entry image.left {
     color: @pane_fg;
     background-color: @pane_card_bg;
     background-image: none;
+    transition: background-color 180ms ease-out, color 180ms ease-out;
+}
+
+.pane-welcome-topbar {
+    padding: 14px 24px;
+    background-color: @pane_window_bg;
+    border-bottom: 1px solid @pane_card_border;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+.pane-welcome-footer {
+    padding: 14px 24px;
+    background-color: @pane_window_bg;
+    border-top: 1px solid @pane_card_border;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+.pane-welcome-footer-inner {
+    padding: 0 8px;
 }
 
 .pane-welcome-preview-column {
     background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     border-right: 1px solid @pane_card_border;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .pane-welcome-preview-card {
     padding: 24px;
+}
+
+.pane-welcome-hero-title {
+    font-size: 28px;
+    font-weight: 700;
+    color: @pane_fg;
 }
 
 .pane-internal-title,
@@ -515,10 +546,11 @@ entry.pane-find-entry image.left {
 }
 
 .pane-welcome-feature {
-    padding: 12px;
+    padding: 14px;
     border-radius: 10px;
     border: 1px solid @pane_card_border;
     background-color: @pane_sidebar_bg;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .pane-welcome-icon-tile {
@@ -528,6 +560,7 @@ entry.pane-find-entry image.left {
     border-radius: 8px;
     background-color: @pane_accent_soft;
     color: @pane_accent;
+    transition: background-color 180ms ease-out, color 180ms ease-out;
 }
 
 .pane-welcome-feature-title {
@@ -548,6 +581,7 @@ entry.pane-find-entry image.left {
     padding: 16px 12px;
     background-color: @pane_sidebar_bg;
     border-right: 1px solid @pane_card_border;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 button.pane-rail-btn {
@@ -559,7 +593,7 @@ button.pane-rail-btn {
     border-radius: 8px;
     padding: 8px 10px;
     min-height: 32px;
-    transition: background-color 120ms ease;
+    transition: background-color 180ms ease-out, color 180ms ease-out;
 }
 
 button.pane-rail-btn:hover {
@@ -572,9 +606,12 @@ button.pane-rail-btn.active {
     font-weight: 600;
 }
 
-.pane-settings-content,
-.pane-welcome-content {
+.pane-settings-content {
     padding: 24px;
+}
+
+.pane-welcome-content {
+    padding: 28px 36px;
 }
 
 .pane-settings-section,
@@ -583,6 +620,7 @@ button.pane-rail-btn.active {
     border-radius: 12px;
     border: 1px solid @pane_card_border;
     background-color: @pane_sidebar_bg;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 button.pane-outlined-action,
@@ -595,7 +633,20 @@ button.pane-theme-choice {
     box-shadow: none;
     padding: 7px 12px;
     min-height: 32px;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+button.pane-engine-card {
+    padding: 12px 14px;
+}
+
+.pane-engine-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: @pane_accent;
+    color: @pane_accent_fg;
+    font-size: 10.5px;
+    font-weight: 600;
 }
 
 button.pane-outlined-action:hover,
@@ -626,6 +677,11 @@ button.pane-welcome-primary {
     padding: 8px 16px;
     min-height: 34px;
     font-weight: 600;
+    transition: background-color 180ms ease-out, opacity 180ms ease-out;
+}
+
+button.pane-welcome-primary:hover {
+    opacity: 0.92;
 }
 
 .pane-settings-content entry,
@@ -638,6 +694,7 @@ button.pane-welcome-primary {
     box-shadow: none;
     padding: 6px 10px;
     min-height: 32px;
+    transition: border-color 180ms ease-out, background-color 180ms ease-out;
 }
 
 .pane-settings-content entry:focus-within,
@@ -646,17 +703,19 @@ button.pane-welcome-primary {
 }
 
 .pane-theme-preview-window {
-    min-height: 220px;
+    min-height: 310px;
     border-radius: 12px;
     border: 1px solid @pane_card_border;
     background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .pane-theme-preview-header {
     padding: 8px 10px;
     border-bottom: 1px solid @pane_card_border;
     background-color: @pane_window_bg;
+    transition: background-color 180ms ease-out, padding 180ms ease-out;
 }
 
 .pane-theme-preview-header.compact {
@@ -683,11 +742,17 @@ button.pane-welcome-primary {
 }
 
 .pane-theme-preview-sidebar {
-    min-width: 96px;
+    min-width: 112px;
     padding: 10px 8px;
     background-color: @pane_sidebar_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     border-right: 1px solid @pane_card_border;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+.pane-theme-preview-sidebar.right {
+    border-right: none;
+    border-left: 1px solid @pane_card_border;
 }
 
 .pane-preview-tab {
@@ -709,14 +774,16 @@ button.pane-welcome-primary {
     padding: 8px;
     background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+    transition: background-color 180ms ease-out;
 }
 
 .pane-theme-preview-card {
     padding: 16px;
-    min-height: 120px;
+    min-height: 160px;
     border-radius: 8px;
     border: 1px solid @pane_card_border;
     background-color: @pane_card_bg;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .pane-preview-search-pill {
@@ -727,8 +794,8 @@ button.pane-welcome-primary {
 }
 
 .pane-preview-tile {
-    min-width: 36px;
-    min-height: 28px;
+    min-width: 30px;
+    min-height: 22px;
     border-radius: 6px;
     background-color: @pane_hover_bg;
     border: 1px solid @pane_card_border;
@@ -747,6 +814,7 @@ button.pane-welcome-dot {
     background-image: none;
     box-shadow: none;
     background-color: @pane_card_border;
+    transition: min-width 180ms ease-out, background-color 180ms ease-out;
 }
 
 button.pane-welcome-dot.active {
@@ -790,6 +858,7 @@ menubutton.pane-custom-tile-add > button {
     box-shadow: none;
     border-radius: 8px;
     padding: 6px 10px;
+    transition: background-color 180ms ease-out;
 }
 
 menubutton.pane-custom-tile-add > button {
@@ -810,6 +879,7 @@ button.pane-accent-choice {
     background-image: none;
     border: 2px solid @pane_card_border;
     box-shadow: none;
+    transition: border-color 180ms ease-out;
 }
 
 button.pane-accent-choice:hover {
@@ -830,7 +900,7 @@ button.pane-fav-tile {
     background-color: alpha(@window_fg_color, 0.05);
     border: 1px solid alpha(@window_fg_color, 0.07);
     box-shadow: none;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 button.pane-fav-tile:hover {
@@ -943,7 +1013,7 @@ entry.pane-newtab-search {
     background-color: @pane_hover_bg;
     border: 1px solid @pane_card_border;
     box-shadow: none;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 entry.pane-newtab-search:focus-within {
@@ -969,7 +1039,7 @@ button.pane-topsite-card {
     background-color: @pane_hover_bg;
     border: 1px solid @pane_card_border;
     box-shadow: none;
-    transition: background-color 120ms ease, border-color 120ms ease;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 button.pane-topsite-card:hover {
@@ -1005,7 +1075,7 @@ button.pane-topsite-card:hover {
 
 .pane-mini-actions {
     opacity: 0;
-    transition: opacity 120ms ease;
+    transition: opacity 180ms ease-out;
 }
 
 button.pane-mini-action {
