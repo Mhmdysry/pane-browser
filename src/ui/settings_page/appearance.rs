@@ -110,7 +110,7 @@ pub(super) fn build(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> G
             let id = preset.id.to_string();
             move |_| {
                 edit(&draft, &on_change, |next| {
-                    next.theme.accent_id = id;
+                    next.theme.accent_id = id.clone();
                     next.theme.active_custom_theme_id = None;
                 });
                 for index in 0..ACCENT_PRESETS.len() {
@@ -351,8 +351,9 @@ fn accent_button(preset: &AccentPreset, selected: bool) -> Button {
     let dot = gtk4::DrawingArea::new();
     dot.set_content_width(20);
     dot.set_content_height(20);
+    let rgb = preset.rgb;
     dot.set_draw_func(move |_, context, width, height| {
-        let (r, g, b) = preset.rgb;
+        let (r, g, b) = rgb;
         context.set_source_rgb(
             f64::from(r) / 255.0,
             f64::from(g) / 255.0,

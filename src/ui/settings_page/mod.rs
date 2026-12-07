@@ -228,6 +228,8 @@ fn append_backup(
         }
     });
     import.connect_clicked({
+        let draft_for_import = draft.clone();
+        let on_change_for_import = on_change.clone();
         let status = status.clone();
         move |button| {
             let dialog = FileDialog::new();
@@ -236,8 +238,8 @@ fn append_backup(
                 .and_then(|root| root.downcast::<gtk4::Window>().ok());
             dialog.open(parent.as_ref(), None::<&gtk4::gio::Cancellable>, {
                 let status = status.clone();
-                let on_change = on_change.clone();
-                let draft = draft.clone();
+                let on_change = on_change_for_import.clone();
+                let draft = draft_for_import.clone();
                 move |result| match result {
                     Ok(file) => {
                         let loaded = file

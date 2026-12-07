@@ -109,22 +109,6 @@ pub fn build_welcome_page(
     footer.append(&next);
     right.append(&footer);
     root.append(&right);
-    {
-        let root = root.clone();
-        let preview_col = preview_col.clone();
-        let right = right.clone();
-        root.connect_width_notify(move |root| {
-            let narrow = root.width() < 800;
-            root.set_orientation(if narrow {
-                Orientation::Vertical
-            } else {
-                Orientation::Horizontal
-            });
-            right.set_size_request(if narrow { -1 } else { 440 }, -1);
-            preview_col.set_size_request(-1, if narrow { 180 } else { -1 });
-        });
-    }
-
     back.set_sensitive(false);
     back.connect_clicked({
         let step = step.clone();

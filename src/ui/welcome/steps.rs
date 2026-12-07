@@ -181,7 +181,7 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
             let id = preset.id.to_string();
             move |_| {
                 update(&draft, &changed, |s| {
-                    s.theme.accent_id = id;
+                    s.theme.accent_id = id.clone();
                     s.theme.active_custom_theme_id = None;
                 })
             }

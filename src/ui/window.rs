@@ -287,11 +287,7 @@ pub fn build_and_present(app: &Application) {
     quick_theme_label.set_halign(Align::Start);
     let quick_theme_row = GtkBox::new(Orientation::Horizontal, 4);
     let mut quick_theme_buttons = Vec::new();
-    for (title, mode) in [
-        ("System", ThemeMode::System),
-        ("Light", ThemeMode::Light),
-        ("Dark", ThemeMode::Dark),
-    ] {
+    for title in ["System", "Light", "Dark"] {
         let button = Button::with_label(title);
         button.add_css_class("flat");
         button.add_css_class("pane-settings-action");
@@ -1453,8 +1449,7 @@ impl BrowserController {
             .cloned()
             .collect::<Vec<_>>();
         for webview in webviews {
-            webview
-                .settings()
+            webkit6::prelude::WebViewExt::settings(&webview)
                 .set_enable_webrtc(!privacy.webrtc_protection);
         }
         if side_changed {

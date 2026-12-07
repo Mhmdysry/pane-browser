@@ -65,14 +65,12 @@ pub fn build_session_for_space(space_id: Uuid, is_personal: bool) -> NetworkSess
 }
 
 pub fn apply_session_privacy(session: &NetworkSession, privacy: &PrivacySettings) {
-    if let Some(manager) = session.website_data_manager() {
-        manager
-            .cookie_manager()
-            .set_accept_policy(if privacy.block_third_party_cookies {
-                CookieAcceptPolicy::NoThirdParty
-            } else {
-                CookieAcceptPolicy::Always
-            });
+    if let Some(cookie_manager) = session.cookie_manager() {
+        cookie_manager.set_accept_policy(if privacy.block_third_party_cookies {
+            CookieAcceptPolicy::NoThirdParty
+        } else {
+            CookieAcceptPolicy::Always
+        });
     }
 }
 
