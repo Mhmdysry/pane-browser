@@ -150,11 +150,13 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
     root.append(&scroller);
 
     let last_snapshot: Rc<RefCell<Option<Vec<ManagedDownloadItem>>>> = Rc::new(RefCell::new(None));
-    let render_items: Rc<dyn Fn(bool)> = {
+    type RefreshFn = Rc<dyn Fn(bool)>;
+    type RefreshSlot = Rc<RefCell<Option<RefreshFn>>>;
+    let render_items: RefreshFn = {
         let engine = engine.clone();
         let list_box = list_box.clone();
         let last_snapshot = last_snapshot.clone();
-        let self_ref: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>> = Rc::new(RefCell::new(None));
+        let self_ref: RefreshSlot = Rc::new(RefCell::new(None));
         let self_ref_inner = self_ref.clone();
         let render = Rc::new(move |force: bool| {
             let items = engine.items_snapshot();

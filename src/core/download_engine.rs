@@ -420,34 +420,31 @@ impl DownloadEngine {
             .build();
 
         let (total_bytes, supports_ranges, segments, dest_path) =
-            if !existing_segments.is_empty() && existing_dest.is_some() {
-                (
-                    existing_total,
-                    existing_ranges,
-                    existing_segments,
-                    existing_dest.unwrap(),
-                )
-            } else {
-                let (probed_len, ranges_ok) = probe_server(&agent, &url);
-                let reserved = self.reserved_paths(id);
-                let dest = unique_destination_path_avoiding(&save_dir, &filename, &reserved);
-                let seg_count = self
-                    .settings
-                    .lock()
-                    .map(|s| s.effective_segments())
-                    .unwrap_or(DEFAULT_SEGMENTS);
-                let segments = match probed_len {
-                    Some(total) if ranges_ok && total > 0 => compute_segments(total, seg_count),
-                    Some(total) if total > 0 => compute_segments(total, 1),
-                    _ => Vec::new(),
-                };
-                (probed_len, ranges_ok, segments, dest)
+            match (existing_segments.is_empty(), existing_dest) {
+                (false, Some(dest)) => (existing_total, existing_ranges, existing_segments, dest),
+                _ => {
+                    let (probed_len, ranges_ok) = probe_server(&agent, &url);
+                    let reserved = self.reserved_paths(id);
+                    let dest = unique_destination_path_avoiding(&save_dir, &filename, &reserved);
+                    let seg_count = self
+                        .settings
+                        .lock()
+                        .map(|s| s.effective_segments())
+                        .unwrap_or(DEFAULT_SEGMENTS);
+                    let segments = match probed_len {
+                        Some(total) if ranges_ok && total > 0 => compute_segments(total, seg_count),
+                        Some(total) if total > 0 => compute_segments(total, 1),
+                        _ => Vec::new(),
+                    };
+                    (probed_len, ranges_ok, segments, dest)
+                }
             };
 
         let part_path = part_file_path(&dest_path);
         if let Some(total) = total_bytes {
             if let Ok(file) = OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .write(true)
                 .read(true)
                 .open(&part_path)

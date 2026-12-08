@@ -24,6 +24,7 @@ GM_addStyle("body { scroll-behavior: smooth; }");
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)]
 pub enum ScriptRunAt {
     DocumentStart,
     #[default]
@@ -118,10 +119,8 @@ pub fn parse_userscript_metadata(code: &str) -> ParsedMetadata {
                     _ => ScriptRunAt::DocumentEnd,
                 };
             }
-            "@updateURL" | "@downloadURL" => {
-                if meta.update_url.is_none() {
-                    meta.update_url = Some(val.to_string());
-                }
+            "@updateURL" | "@downloadURL" if meta.update_url.is_none() => {
+                meta.update_url = Some(val.to_string());
             }
             _ => {}
         }
