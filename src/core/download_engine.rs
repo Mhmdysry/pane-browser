@@ -614,9 +614,10 @@ impl DownloadEngine {
             self.finish_failed(id, format!("Could not finalize file: {err}"));
             return;
         }
-        if let (Ok(segs), Ok(mut store)) = (shared_segments.lock(), self.state.lock()) {
+        let segs_snapshot = shared_segments.lock().ok().map(|s| s.clone());
+        if let (Some(segs), Ok(mut store)) = (segs_snapshot, self.state.lock()) {
             if let Some(item) = store.items.iter_mut().find(|i| i.id == id) {
-                item.segments = segs.clone();
+                item.segments = segs;
                 item.downloaded_bytes = bytes_counter.load(Ordering::SeqCst);
                 item.speed_bps = 0;
                 item.status = ManagedDownloadStatus::Completed;

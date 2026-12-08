@@ -155,6 +155,7 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
         let list_box = list_box.clone();
         let last_snapshot = last_snapshot.clone();
         let self_ref: Rc<RefCell<Option<Rc<dyn Fn(bool)>>>> = Rc::new(RefCell::new(None));
+        let self_ref_inner = self_ref.clone();
         let render = Rc::new(move |force: bool| {
             let items = engine.items_snapshot();
             if !force && last_snapshot.borrow().as_ref() == Some(&items) {
@@ -181,7 +182,7 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
             }
 
             for item in items {
-                let refresh_cb = self_ref.borrow().clone();
+                let refresh_cb = self_ref_inner.borrow().clone();
                 let card = build_item_card(&engine, &item, refresh_cb);
                 list_box.append(&card);
             }

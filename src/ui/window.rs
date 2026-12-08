@@ -801,9 +801,10 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     });
     controller.downloads.button().set_visible(!is_webapp);
     controller.media_popover.button().set_visible(!is_webapp);
-    controller
-        .end_toolbar_box
-        .insert_child_after(&controller.downloads.button(), Some(&site_shield_btn));
+    controller.end_toolbar_box.insert_child_after(
+        &controller.downloads.button(),
+        Some(&controller.site_shield_btn),
+    );
     controller.end_toolbar_box.insert_child_after(
         &controller.media_popover.button(),
         Some(&controller.downloads.button()),

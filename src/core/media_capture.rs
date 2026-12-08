@@ -117,8 +117,8 @@ pub fn suggested_media_filename(item: &CapturedMediaItem, use_ffmpeg: bool) -> S
     } else {
         base.trim_matches('_')
     };
-    let ext = if item.kind.needs_remux() && use_ffmpeg {
-        "mp4"
+    let ext: String = if item.kind.needs_remux() && use_ffmpeg {
+        "mp4".to_string()
     } else if let Ok(parsed) = Url::parse(&item.url) {
         parsed
             .path_segments()
@@ -132,8 +132,9 @@ pub fn suggested_media_filename(item: &CapturedMediaItem, use_ffmpeg: bool) -> S
                 MediaKind::Audio => "m4a",
                 MediaKind::Subtitle => "vtt",
             })
+            .to_string()
     } else {
-        "bin"
+        "bin".to_string()
     };
     format!("{stem}.{ext}")
 }
