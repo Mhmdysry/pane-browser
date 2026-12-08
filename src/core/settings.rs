@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::core::download_engine::DownloadSettings;
 use crate::core::theme_model::ThemeSettings;
 use crate::core::translate::TranslationSettings;
 
@@ -264,6 +265,8 @@ pub struct Settings {
     pub dusk: DuskSettings,
     #[serde(default)]
     pub translation: TranslationSettings,
+    #[serde(default)]
+    pub downloads: DownloadSettings,
 }
 
 impl Default for Settings {
@@ -281,6 +284,7 @@ impl Default for Settings {
             privacy: PrivacySettings::default(),
             dusk: DuskSettings::default(),
             translation: TranslationSettings::default(),
+            downloads: DownloadSettings::default(),
         }
     }
 }

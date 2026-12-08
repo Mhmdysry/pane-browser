@@ -24,6 +24,7 @@ struct DownloadsInner {
     list: GtkBox,
     button: MenuButton,
     count: Label,
+    on_open_manager: Rc<dyn Fn()>,
 }
 
 #[derive(Clone)]
@@ -32,7 +33,7 @@ pub struct DownloadManager {
 }
 
 impl DownloadManager {
-    pub fn new(session: &NetworkSession) -> Self {
+    pub fn new(session: &NetworkSession, on_open_manager: Rc<dyn Fn()>) -> Self {
         let list = GtkBox::new(Orientation::Vertical, 8);
         list.add_css_class("pane-downloads-popover");
         list.set_margin_top(12);
@@ -62,6 +63,7 @@ impl DownloadManager {
                 list,
                 button,
                 count,
+                on_open_manager,
             })),
         };
         manager.attach_session(session);
@@ -232,6 +234,7 @@ impl DownloadManager {
             empty_box.append(&icon);
             empty_box.append(&empty);
             inner.list.append(&empty_box);
+            Self::append_manager_footer(&inner);
             return;
         }
 
@@ -315,6 +318,23 @@ impl DownloadManager {
             }
             inner.list.append(&row);
         }
+        Self::append_manager_footer(&inner);
+    }
+
+    fn append_manager_footer(inner: &DownloadsInner) {
+        let open_mgr = Button::with_label("Open Multi-Part Manager (pane://downloads)");
+        open_mgr.add_css_class("flat");
+        open_mgr.add_css_class("pane-download-action");
+        open_mgr.set_halign(gtk4::Align::Fill);
+        let on_open = inner.on_open_manager.clone();
+        let button = inner.button.clone();
+        open_mgr.connect_clicked(move |_| {
+            if let Some(popover) = button.popover() {
+                popover.popdown();
+            }
+            on_open();
+        });
+        inner.list.append(&open_mgr);
     }
 }
 

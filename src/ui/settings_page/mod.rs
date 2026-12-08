@@ -15,10 +15,12 @@ use gtk4::{
 
 use crate::core::blocker::{BlockReason, ShieldLists, WebsiteBlocker};
 use crate::core::bookmarks::BookmarkStore;
+use crate::core::download_engine::{DownloadEngine, DownloadSettings};
 use crate::core::internal_url::InternalRoute;
 use crate::core::privacy::ClearBrowsingDataOptions;
 use crate::core::settings::{SearchEngine, Settings};
 use crate::core::translate::{validate_endpoint_url, TranslationProvider, SUPPORTED_LANGUAGES};
+use crate::core::userscripts::UserscriptStore;
 use crate::ui::icons::icon_image;
 use crate::ui::motion::STRUCTURAL_MS;
 
@@ -38,9 +40,13 @@ pub struct SettingsPageCallbacks {
     pub on_backup_import: Rc<dyn Fn(String, PathBuf) -> Result<(), String>>,
     pub on_bookmarks_change: Rc<dyn Fn(BookmarkStore)>,
     pub on_open_url: Rc<dyn Fn(String, bool)>,
+    pub on_download_settings_change: Rc<dyn Fn(DownloadSettings)>,
+    pub on_userscripts_change: Rc<dyn Fn(UserscriptStore)>,
     pub website_blocker: WebsiteBlocker,
     pub shield_lists: ShieldLists,
     pub bookmark_store: BookmarkStore,
+    pub download_engine: DownloadEngine,
+    pub userscript_store: UserscriptStore,
     pub blocked_count: usize,
     pub blocked_site: Option<(String, BlockReason)>,
 }
@@ -86,9 +92,13 @@ pub fn build_settings_page(
         on_backup_import,
         on_bookmarks_change,
         on_open_url,
+        on_download_settings_change,
+        on_userscripts_change,
         website_blocker,
         shield_lists,
         bookmark_store,
+        download_engine,
+        userscript_store,
         blocked_count,
         blocked_site,
     } = callbacks;
@@ -124,6 +134,34 @@ pub fn build_settings_page(
             crate::ui::bookmarks_page::BookmarksPageCallbacks {
                 on_change: on_bookmarks_change,
                 on_open_url,
+            },
+        );
+        return SettingsPageHandle {
+            root,
+            select_section: None,
+        };
+    }
+
+    if route == InternalRoute::Downloads {
+        let dl_settings = draft.borrow().downloads.clone();
+        let root = crate::ui::downloads_page::build(
+            download_engine,
+            crate::ui::downloads_page::DownloadsPageCallbacks {
+                settings: dl_settings,
+                on_update_settings: on_download_settings_change,
+            },
+        );
+        return SettingsPageHandle {
+            root,
+            select_section: None,
+        };
+    }
+
+    if route == InternalRoute::Scripts {
+        let root = crate::ui::scripts_page::build(
+            userscript_store,
+            crate::ui::scripts_page::ScriptsPageCallbacks {
+                on_change: on_userscripts_change,
             },
         );
         return SettingsPageHandle {

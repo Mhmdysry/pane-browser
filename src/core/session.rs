@@ -108,6 +108,8 @@ impl SessionData {
                 title: saved.title.clone(),
                 is_built: false,
                 is_loading: false,
+                is_playing_audio: false,
+                is_muted: false,
                 space_id: saved.space_id,
                 pin_id: saved.pin_id,
             })

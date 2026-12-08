@@ -16,6 +16,8 @@ pub struct TabEntry {
     pub title: String,
     pub is_built: bool,
     pub is_loading: bool,
+    pub is_playing_audio: bool,
+    pub is_muted: bool,
     pub space_id: Uuid,
     pub pin_id: Option<Uuid>,
 }
@@ -32,6 +34,8 @@ impl TabEntry {
             title: "New Tab".to_string(),
             is_built: false,
             is_loading: false,
+            is_playing_audio: false,
+            is_muted: false,
             space_id,
             pin_id: None,
         }
@@ -57,6 +61,8 @@ impl TabEntry {
             title: resolved_title,
             is_built,
             is_loading: false,
+            is_playing_audio: false,
+            is_muted: false,
             space_id,
             pin_id,
         }

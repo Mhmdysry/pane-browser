@@ -22,8 +22,10 @@ use crate::core::address::{
 use crate::core::backup::{export_encrypted_backup, import_encrypted_backup, BackupPayload};
 use crate::core::blocker::{BlockReason, ShieldLists, WebsiteBlocker};
 use crate::core::bookmarks::BookmarkStore;
+use crate::core::download_engine::{DownloadEngine, DownloadSettings};
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::internal_url::InternalRoute;
+use crate::core::media_capture::{classify_media_url, CapturedMediaItem, SniffedMediaPayload};
 use crate::core::page_tools::{is_dusk_active_for_host, READER_MODE_TOGGLE_JS};
 use crate::core::pins::PinStore;
 use crate::core::privacy::{strip_tracking_params, ClearBrowsingDataOptions, HttpsBypassAllowlist};
@@ -44,11 +46,13 @@ use crate::core::translate::{
     build_apply_translation_js, translate_segments, COLLECT_TEXT_SEGMENTS_JS,
     RESTORE_ORIGINAL_TEXTS_JS,
 };
+use crate::core::userscripts::UserscriptStore;
 use crate::core::webapp::{install_desktop_shortcut, validate_webapp_url};
 use crate::ui::downloads::DownloadManager;
 use crate::ui::dusk::DuskManager;
 use crate::ui::find_bar::FindBar;
 use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_icon};
+use crate::ui::media_popover::{MediaPopover, MediaPopoverCallbacks};
 use crate::ui::modals::present_action_modal;
 use crate::ui::motion::STRUCTURAL_MS;
 use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
@@ -60,7 +64,8 @@ use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
 use crate::ui::theme::SpaceThemeProvider;
 use crate::ui::translation_bar::{TranslationBar, TranslationBarCallbacks};
 use crate::ui::webview::{
-    build_persistent_session, build_session_for_space, build_webview, WebViewCallbacks,
+    apply_user_content_scripts, build_persistent_session, build_session_for_space, build_webview,
+    WebViewCallbacks,
 };
 use crate::ui::welcome::build_welcome_page;
 
@@ -89,6 +94,9 @@ struct WindowInner {
     website_blocker: WebsiteBlocker,
     shield_lists: ShieldLists,
     bookmarks: BookmarkStore,
+    download_engine: DownloadEngine,
+    userscripts: UserscriptStore,
+    captured_media: HashMap<Uuid, Vec<CapturedMediaItem>>,
     recently_closed: RecentlyClosedStack,
     reader_tabs: HashSet<Uuid>,
     https_bypass: HttpsBypassAllowlist,
@@ -135,6 +143,7 @@ struct BrowserController {
     autocomplete_box: GtkBox,
     find_bar: FindBar,
     downloads: DownloadManager,
+    media_popover: MediaPopover,
     space_theme: SpaceThemeProvider,
     settings_shield_btn: Button,
     quick_reader_btn: Button,
@@ -208,6 +217,8 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let spaces = SpaceStore::load(&SpaceStore::spaces_path());
     let website_blocker = WebsiteBlocker::load(&data_dir().join("website_blocker.json"));
     let shield_lists = ShieldLists::load(&data_dir().join("shield_lists.json"));
+    let download_engine = DownloadEngine::load_default(settings.downloads.clone());
+    let userscripts = UserscriptStore::load(&UserscriptStore::store_path());
     let additional_rules_json = shield_lists.compile_json().unwrap_or_else(|error| {
         eprintln!("pane: failed to compile saved Shield lists: {error}");
         "[]".to_string()
@@ -408,6 +419,10 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         left_aligned_flat_button("Bookmark Page (Ctrl+B)", "pane-settings-action");
     let quick_bookmarks_mgr_btn =
         left_aligned_flat_button("Bookmarks (Ctrl+Shift+B)", "pane-settings-action");
+    let quick_downloads_btn =
+        left_aligned_flat_button("Multi-Part Downloads", "pane-settings-action");
+    let quick_scripts_btn =
+        left_aligned_flat_button("Userscripts & Editor", "pane-settings-action");
     let quick_reopen_btn =
         left_aligned_flat_button("Reopen Closed Tab (Ctrl+Shift+T)", "pane-settings-action");
     let quick_webapp_btn =
@@ -419,6 +434,8 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     settings_content.append(&quick_translate_btn);
     settings_content.append(&quick_bookmark_btn);
     settings_content.append(&quick_bookmarks_mgr_btn);
+    settings_content.append(&quick_downloads_btn);
+    settings_content.append(&quick_scripts_btn);
     settings_content.append(&quick_reopen_btn);
     settings_content.append(&quick_webapp_btn);
 
@@ -473,8 +490,6 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     split_btn.add_css_class("pane-nav-btn");
     split_btn.set_popover(Some(&split_popover));
 
-    let downloads = DownloadManager::new(&network_session);
-
     let start_toolbar_box = GtkBox::new(Orientation::Horizontal, 2);
     start_toolbar_box.add_css_class("pane-toolbar");
     for widget in [
@@ -496,7 +511,6 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     webapp_open_full_btn.set_visible(is_webapp);
     for widget in [
         site_shield_btn.clone().upcast::<gtk4::Widget>(),
-        downloads.button().upcast(),
         inspector_btn.clone().upcast(),
         split_btn.clone().upcast(),
         webapp_open_full_btn.clone().upcast(),
@@ -513,7 +527,6 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         header_bar.set_title_widget(Some(&webapp_title_label));
         toggle_sidebar_btn.set_visible(false);
         site_shield_btn.set_visible(false);
-        downloads.button().set_visible(false);
         inspector_btn.set_visible(false);
         split_btn.set_visible(false);
     } else {
@@ -589,6 +602,35 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
 
     let initial_sidebar_side = settings.sidebar_side;
     let controller = Rc::new_cyclic(|weak: &Weak<BrowserController>| {
+        let downloads = DownloadManager::new(
+            &network_session,
+            Rc::new({
+                let weak = weak.clone();
+                move || {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.open_settings_tab("pane://downloads");
+                    }
+                }
+            }),
+        );
+        let media_popover = MediaPopover::new(MediaPopoverCallbacks {
+            save_dir: {
+                let weak = weak.clone();
+                Rc::new(move || {
+                    weak.upgrade()
+                        .map(|c| c.inner.borrow().settings.downloads.effective_dir())
+                        .unwrap_or_else(crate::core::downloads::default_download_dir)
+                })
+            },
+            on_queue_multipart: {
+                let weak = weak.clone();
+                Rc::new(move |url, filename| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.queue_multipart_download(&url, filename.as_deref());
+                    }
+                })
+            },
+        });
         let translation_bar = TranslationBar::new(TranslationBarCallbacks {
             on_translate: {
                 let weak = weak.clone();
@@ -635,6 +677,9 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                 website_blocker,
                 shield_lists,
                 bookmarks,
+                download_engine,
+                userscripts,
+                captured_media: HashMap::new(),
                 recently_closed,
                 reader_tabs: HashSet::new(),
                 https_bypass: HttpsBypassAllowlist::default(),
@@ -718,6 +763,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                             }
                         })
                     },
+                    on_open_media: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.media_popover.show();
+                            }
+                        })
+                    },
                 },
             ),
             popup_revealer,
@@ -732,6 +785,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             autocomplete_box,
             find_bar,
             downloads,
+            media_popover,
             space_theme,
             settings_shield_btn: settings_shield_btn.clone(),
             quick_reader_btn: quick_reader_btn.clone(),
@@ -745,6 +799,15 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             split_unsplit_btn,
         }
     });
+    controller.downloads.button().set_visible(!is_webapp);
+    controller.media_popover.button().set_visible(!is_webapp);
+    controller
+        .end_toolbar_box
+        .insert_child_after(&controller.downloads.button(), Some(&site_shield_btn));
+    controller.end_toolbar_box.insert_child_after(
+        &controller.media_popover.button(),
+        Some(&controller.downloads.button()),
+    );
     controller
         .main_col
         .append(controller.translation_bar.widget());
@@ -832,6 +895,22 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         quick_bookmarks_mgr_btn.connect_clicked(move |_| {
             popover.popdown();
             ctrl.open_settings_tab("pane://bookmarks");
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_downloads_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.open_settings_tab("pane://downloads");
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_scripts_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.open_settings_tab("pane://scripts");
         });
     }
     {
@@ -1173,6 +1252,14 @@ fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallback
                 }
             }
         }),
+        on_toggle_mute: {
+            let weak = weak.clone();
+            Rc::new(move |id| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.toggle_tab_mute(id);
+                }
+            })
+        },
     }
 }
 
@@ -1967,12 +2054,16 @@ impl BrowserController {
             content_managers,
             privacy_changed,
             privacy,
+            userscripts,
         ) = {
             let mut inner = self.inner.borrow_mut();
             let side_changed = inner.settings.sidebar_side != settings.sidebar_side;
             let new_tab_changed = inner.settings.new_tab != settings.new_tab;
             let privacy_changed = inner.settings.privacy != settings.privacy;
             inner.settings = settings.clone();
+            inner
+                .download_engine
+                .update_settings(settings.downloads.clone());
             (
                 inner.active_space_id,
                 side_changed,
@@ -1988,6 +2079,7 @@ impl BrowserController {
                     .collect::<Vec<_>>(),
                 privacy_changed,
                 settings.privacy.clone(),
+                inner.userscripts.scripts.clone(),
             )
         };
         let accent = self
@@ -2009,7 +2101,7 @@ impl BrowserController {
             crate::ui::webview::apply_session_privacy(&session, &privacy);
         }
         for manager in content_managers {
-            crate::ui::webview::apply_privacy_scripts(&manager, &privacy);
+            apply_user_content_scripts(&manager, &privacy, &userscripts);
         }
         let webviews = self
             .inner
@@ -2083,6 +2175,7 @@ impl BrowserController {
             widget.set_visible(browser_visible && settings.toolbar.is_visible(*item));
         }
         self.address_entry.set_visible(browser_visible);
+        self.media_popover.button().set_visible(browser_visible);
         let mut order = settings.toolbar.visible_items.clone();
         if !order.contains(&ToolbarItem::Settings) {
             order.push(ToolbarItem::Settings);
@@ -2112,6 +2205,14 @@ impl BrowserController {
                 target_box.append(widget);
             }
         }
+        let media_btn = self.media_popover.button();
+        if let Some(parent) = media_btn.parent() {
+            if let Ok(parent_box) = parent.downcast::<GtkBox>() {
+                parent_box.remove(&media_btn);
+            }
+        }
+        self.end_toolbar_box
+            .insert_child_after(&media_btn, Some(&self.downloads.button()));
     }
 
     fn reposition_sidebar(&self, side: SidebarSide) {
@@ -2559,6 +2660,7 @@ impl BrowserController {
                 inner.pending_http.remove(id);
                 inner.blocked_sites.remove(id);
                 inner.user_content_managers.remove(id);
+                inner.captured_media.remove(id);
             }
             inner.pins.remove_space(space_id);
             inner.splits.remove_space(space_id);
@@ -3104,6 +3206,7 @@ impl BrowserController {
             inner.pending_http.remove(&id);
             inner.blocked_sites.remove(&id);
             inner.reader_tabs.remove(&id);
+            inner.captured_media.remove(&id);
             if tab.pin_id.is_none()
                 && !tab.url.trim().is_empty()
                 && !inner.is_incognito
@@ -3123,6 +3226,8 @@ impl BrowserController {
                 if let Some(tab) = inner.tabs.get_mut(id) {
                     tab.is_built = false;
                     tab.is_loading = false;
+                    tab.is_playing_audio = false;
+                    tab.is_muted = false;
                 }
                 if was_active {
                     let replacement = inner
@@ -3602,7 +3707,27 @@ impl BrowserController {
                 }
             }
         });
-        let (website_blocker, shield_lists, bookmark_store, blocked_count, blocked_site) = {
+        let weak = self.self_weak.clone();
+        let on_download_settings_change = Rc::new(move |dl: DownloadSettings| {
+            if let Some(controller) = weak.upgrade() {
+                controller.set_download_settings(dl);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_userscripts_change = Rc::new(move |store: UserscriptStore| {
+            if let Some(controller) = weak.upgrade() {
+                controller.set_userscripts(store);
+            }
+        });
+        let (
+            website_blocker,
+            shield_lists,
+            bookmark_store,
+            download_engine,
+            userscript_store,
+            blocked_count,
+            blocked_site,
+        ) = {
             let inner = self.inner.borrow();
             let blocked_count = inner
                 .shield_lists
@@ -3617,6 +3742,8 @@ impl BrowserController {
                 inner.website_blocker.clone(),
                 inner.shield_lists.clone(),
                 inner.bookmarks.clone(),
+                inner.download_engine.clone(),
+                inner.userscripts.clone(),
                 blocked_count,
                 blocked_entry.map(|(host, reason, _)| (host, reason)),
             )
@@ -3637,9 +3764,13 @@ impl BrowserController {
                 on_backup_import,
                 on_bookmarks_change,
                 on_open_url,
+                on_download_settings_change,
+                on_userscripts_change,
                 website_blocker,
                 shield_lists,
                 bookmark_store,
+                download_engine,
+                userscript_store,
                 blocked_count,
                 blocked_site,
             },
@@ -3815,6 +3946,10 @@ impl BrowserController {
             let ctrl_blocked = self.clone();
             let ctrl_check_blocked = self.clone();
             let ctrl_bypass = self.clone();
+            let ctrl_audio = self.clone();
+            let ctrl_media = self.clone();
+            let ctrl_gm = self.clone();
+            let userscripts = self.inner.borrow().userscripts.scripts.clone();
 
             WebViewCallbacks {
                 on_title_changed: Rc::new(move |id, title| {
@@ -3834,6 +3969,7 @@ impl BrowserController {
                         let changed = inner.tabs.get(id).is_some_and(|tab| tab.url != uri);
                         if changed {
                             inner.reader_tabs.remove(&id);
+                            inner.captured_media.remove(&id);
                         }
                         if let Some(tab) = inner.tabs.get_mut(id) {
                             tab.url = uri.clone();
@@ -3923,19 +4059,44 @@ impl BrowserController {
                     drop(inner);
                     ctrl_favicon.rebuild_sidebar_rows();
                 }),
+                on_audio_changed: Rc::new(move |id, playing| {
+                    let changed = {
+                        let mut inner = ctrl_audio.inner.borrow_mut();
+                        if let Some(tab) = inner.tabs.get_mut(id) {
+                            if tab.is_playing_audio != playing {
+                                tab.is_playing_audio = playing;
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    };
+                    if changed {
+                        ctrl_audio.refresh_ui();
+                    }
+                }),
+                on_media_captured: Rc::new(move |id, payload| {
+                    ctrl_media.handle_media_captured(id, payload);
+                }),
+                on_gm_message: Rc::new(move |id, raw| {
+                    ctrl_gm.handle_gm_message(id, raw);
+                }),
+                userscripts,
             }
         };
 
         let initial_zoom = normalized_host(initial_url)
             .map(|host| self.inner.borrow().settings.zoom_for_host(&host))
             .unwrap_or(1.0);
-        let space_id = self
+        let (space_id, initial_muted) = self
             .inner
             .borrow()
             .tabs
             .get(tab_id)
-            .map(|tab| tab.space_id)
-            .unwrap_or(PERSONAL_SPACE_ID);
+            .map(|tab| (tab.space_id, tab.is_muted))
+            .unwrap_or((PERSONAL_SPACE_ID, false));
         let session = self.session_for_space(space_id);
         let privacy = self.inner.borrow().settings.privacy.clone();
         let (wv, content_manager) = build_webview(
@@ -3947,6 +4108,9 @@ impl BrowserController {
             &self.shield,
             callbacks,
         );
+        if initial_muted {
+            wv.set_is_muted(true);
+        }
         let new_tab_view = {
             let mut inner = self.inner.borrow_mut();
             inner.new_tab_compact.remove(&tab_id);
@@ -4344,6 +4508,17 @@ impl BrowserController {
         );
         self.quick_reopen_btn.set_sensitive(has_closed);
         self.quick_webapp_btn.set_sensitive(is_web_tab);
+        let media_count = active_tab
+            .as_ref()
+            .and_then(|tab| {
+                self.inner
+                    .borrow()
+                    .captured_media
+                    .get(&tab.id)
+                    .map(Vec::len)
+            })
+            .unwrap_or(0);
+        self.sync_media_popover();
         self.site_info.update(SiteInfoState {
             host: host.as_deref(),
             is_https: active_tab
@@ -4356,6 +4531,7 @@ impl BrowserController {
             is_bookmarked,
             dusk_global_on,
             dusk_excluded,
+            media_count,
         });
     }
 
@@ -4709,6 +4885,216 @@ impl BrowserController {
             },
         );
     }
+
+    fn toggle_tab_mute(&self, tab_id: Uuid) {
+        let next_muted = {
+            let mut inner = self.inner.borrow_mut();
+            let Some(tab) = inner.tabs.get_mut(tab_id) else {
+                return;
+            };
+            tab.is_muted = !tab.is_muted;
+            tab.is_muted
+        };
+        if let Some(wv) = self.inner.borrow().webviews.get(&tab_id).cloned() {
+            wv.set_is_muted(next_muted);
+        }
+        self.refresh_ui();
+    }
+
+    fn queue_multipart_download(&self, url: &str, filename: Option<&str>) {
+        let engine = self.inner.borrow().download_engine.clone();
+        if let Err(err) = engine.enqueue(url, filename) {
+            eprintln!("pane: multi-part enqueue rejected: {err}");
+        }
+    }
+
+    fn set_download_settings(&self, dl: DownloadSettings) {
+        let (engine, snapshot) = {
+            let mut inner = self.inner.borrow_mut();
+            inner.settings.downloads = dl.clone();
+            inner.download_engine.update_settings(dl);
+            (inner.download_engine.clone(), inner.settings.clone())
+        };
+        drop(engine);
+        if let Err(err) = save_settings(&settings_path(), &snapshot) {
+            eprintln!("pane: failed to save download settings: {err}");
+        }
+    }
+
+    fn set_userscripts(&self, store: UserscriptStore) {
+        let _ = store.save(&UserscriptStore::store_path());
+        let (privacy, managers, scripts) = {
+            let mut inner = self.inner.borrow_mut();
+            inner.userscripts = store;
+            (
+                inner.settings.privacy.clone(),
+                inner
+                    .user_content_managers
+                    .values()
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                inner.userscripts.scripts.clone(),
+            )
+        };
+        for manager in managers {
+            apply_user_content_scripts(&manager, &privacy, &scripts);
+        }
+    }
+
+    fn handle_media_captured(&self, tab_id: Uuid, payload: SniffedMediaPayload) {
+        let Some(kind) = classify_media_url(&payload.url, Some(&payload.mime)) else {
+            return;
+        };
+        let is_active = {
+            let mut inner = self.inner.borrow_mut();
+            let entry = inner.captured_media.entry(tab_id).or_default();
+            if entry.iter().any(|item| item.url == payload.url) {
+                return;
+            }
+            entry.push(CapturedMediaItem {
+                url: payload.url,
+                mime_type: payload.mime,
+                label: if payload.label.trim().is_empty() {
+                    "Media stream".to_string()
+                } else {
+                    payload.label
+                },
+                kind,
+            });
+            inner.tabs.active_id() == Some(tab_id)
+        };
+        if is_active {
+            self.sync_media_popover();
+            self.refresh_chrome();
+        }
+    }
+
+    fn sync_media_popover(&self) {
+        let items = {
+            let inner = self.inner.borrow();
+            inner
+                .tabs
+                .active_id()
+                .and_then(|id| inner.captured_media.get(&id).cloned())
+                .unwrap_or_default()
+        };
+        self.media_popover.set_items(items);
+    }
+
+    fn handle_gm_message(&self, tab_id: Uuid, raw: String) {
+        let Ok(msg) = serde_json::from_str::<GmBridgeMessage>(&raw) else {
+            return;
+        };
+        match msg {
+            GmBridgeMessage::OpenTab { url } => {
+                if let Ok(parsed) = url::Url::parse(url.trim()) {
+                    if matches!(parsed.scheme(), "http" | "https") {
+                        self.open_url_in_new_tab(parsed.to_string());
+                    }
+                }
+            }
+            GmBridgeMessage::Xhr {
+                id,
+                method,
+                url,
+                headers,
+                data,
+            } => {
+                let Ok(parsed) = url::Url::parse(url.trim()) else {
+                    return;
+                };
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return;
+                }
+                let Some(webview) = self.inner.borrow().webviews.get(&tab_id).cloned() else {
+                    return;
+                };
+                let target_url = parsed.to_string();
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let mut req = ureq::request(&method, &target_url);
+                    for (k, v) in headers {
+                        req = req.set(&k, &v);
+                    }
+                    let result = if let Some(body) = data {
+                        req.send_string(&body)
+                    } else {
+                        req.call()
+                    };
+                    let outcome = match result {
+                        Ok(resp) => {
+                            let status = resp.status();
+                            let status_text = resp.status_text().to_string();
+                            let text = resp.into_string().unwrap_or_default();
+                            Ok((status, status_text, text))
+                        }
+                        Err(ureq::Error::Status(code, resp)) => {
+                            let status_text = resp.status_text().to_string();
+                            let text = resp.into_string().unwrap_or_default();
+                            Ok((code, status_text, text))
+                        }
+                        Err(err) => Err(err.to_string()),
+                    };
+                    let _ = tx.send(outcome);
+                });
+                let id_json = serde_json::to_string(&id).unwrap_or_else(|_| "\"\"".to_string());
+                glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+                    Ok(Ok((status, status_text, response_text))) => {
+                        let payload_json = serde_json::json!({
+                            "status": status,
+                            "statusText": status_text,
+                            "responseText": response_text,
+                        })
+                        .to_string();
+                        let script = format!(
+                            "(function(){{ const cb = window.__paneGmCallbacks && window.__paneGmCallbacks[{id_json}]; if (cb && cb.onload) cb.onload({payload_json}); if (window.__paneGmCallbacks) delete window.__paneGmCallbacks[{id_json}]; }})();"
+                        );
+                        webview.evaluate_javascript(
+                            &script,
+                            None,
+                            None,
+                            None::<&gtk4::gio::Cancellable>,
+                            |_| {},
+                        );
+                        glib::ControlFlow::Break
+                    }
+                    Ok(Err(err)) => {
+                        let payload_json = serde_json::json!({ "error": err }).to_string();
+                        let script = format!(
+                            "(function(){{ const cb = window.__paneGmCallbacks && window.__paneGmCallbacks[{id_json}]; if (cb && cb.onerror) cb.onerror({payload_json}); if (window.__paneGmCallbacks) delete window.__paneGmCallbacks[{id_json}]; }})();"
+                        );
+                        webview.evaluate_javascript(
+                            &script,
+                            None,
+                            None,
+                            None::<&gtk4::gio::Cancellable>,
+                            |_| {},
+                        );
+                        glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                });
+            }
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum GmBridgeMessage {
+    OpenTab {
+        url: String,
+    },
+    Xhr {
+        id: String,
+        method: String,
+        url: String,
+        #[serde(default)]
+        headers: HashMap<String, String>,
+        #[serde(default)]
+        data: Option<String>,
+    },
 }
 
 fn build_https_interstitial(url: &str, on_continue: Rc<dyn Fn()>, on_back: Rc<dyn Fn()>) -> GtkBox {

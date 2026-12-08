@@ -54,6 +54,7 @@ pub struct SidebarCallbacks {
     pub on_update_space: Rc<dyn Fn(Uuid, String, SpaceAccent, String, bool)>,
     pub on_delete_space: Rc<dyn Fn(Uuid)>,
     pub on_toggle_global_shield: Rc<dyn Fn()>,
+    pub on_toggle_mute: Rc<dyn Fn(Uuid)>,
 }
 
 #[derive(Clone)]
@@ -568,6 +569,27 @@ impl SidebarView {
             let tab_id = tab.id;
             button.connect_clicked(move |_| on_select(tab_id));
         }
+        row.append(&button);
+        if tab.is_playing_audio || tab.is_muted {
+            let icon_name = if tab.is_muted {
+                "pane-volume-muted-symbolic"
+            } else {
+                "pane-volume-symbolic"
+            };
+            let tooltip = if tab.is_muted {
+                "Unmute Tab"
+            } else {
+                "Mute Tab"
+            };
+            let audio_btn = icon_button(icon_name, tooltip);
+            audio_btn.add_css_class("pane-tab-audio");
+            {
+                let on_mute = self.callbacks.on_toggle_mute.clone();
+                let tab_id = tab.id;
+                audio_btn.connect_clicked(move |_| on_mute(tab_id));
+            }
+            row.append(&audio_btn);
+        }
         let close = icon_button("pane-close-symbolic", "Close Tab (Ctrl+W)");
         close.add_css_class("pane-tab-close");
         {
@@ -575,7 +597,6 @@ impl SidebarView {
             let tab_id = tab.id;
             close.connect_clicked(move |_| on_close(tab_id));
         }
-        row.append(&button);
         row.append(&close);
 
         {

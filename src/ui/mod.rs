@@ -1,11 +1,14 @@
 pub mod bookmarks_page;
 pub mod downloads;
+pub mod downloads_page;
 pub mod dusk;
 pub mod find_bar;
 pub mod icons;
+pub mod media_popover;
 pub mod modals;
 pub mod motion;
 pub mod new_tab;
+pub mod scripts_page;
 pub mod settings_page;
 pub mod shield;
 pub mod shield_page;

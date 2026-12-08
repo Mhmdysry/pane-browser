@@ -1237,3 +1237,47 @@ button.pane-download-action:hover {
 entry.pane-address.pane-reader-active {
     border-color: @pane_accent;
 }
+
+.pane-segment-bar progress {
+    min-height: 5px;
+    border-radius: 3px;
+}
+
+.pane-segment-bar trough {
+    min-height: 5px;
+    border-radius: 3px;
+}
+
+.pane-code-editor {
+    font-family: monospace;
+    font-size: 13px;
+    background-color: @pane_surface;
+    color: @pane_fg;
+}
+
+.pane-code-editor-frame {
+    border: 1px solid alpha(@window_fg_color, 0.14);
+    border-radius: 8px;
+}
+
+.pane-script-row {
+    border-radius: 7px;
+    padding: 4px 6px;
+}
+
+.pane-script-row.selected {
+    background-color: alpha(@window_fg_color, 0.12);
+}
+
+button.pane-tab-audio {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 2px;
+    border-radius: 6px;
+    opacity: 0.78;
+}
+
+button.pane-tab-audio:hover {
+    background-color: alpha(@window_fg_color, 0.12);
+    opacity: 1.0;
+}

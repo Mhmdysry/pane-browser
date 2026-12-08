@@ -11,6 +11,7 @@ pub struct SiteInfoCallbacks {
     pub on_toggle_bookmark: Rc<dyn Fn()>,
     pub on_toggle_dusk_site: Rc<dyn Fn()>,
     pub on_create_webapp: Rc<dyn Fn()>,
+    pub on_open_media: Rc<dyn Fn()>,
 }
 
 pub struct SiteInfoState<'a> {
@@ -21,6 +22,7 @@ pub struct SiteInfoState<'a> {
     pub is_bookmarked: bool,
     pub dusk_global_on: bool,
     pub dusk_excluded: bool,
+    pub media_count: usize,
 }
 
 #[derive(Clone)]
@@ -33,6 +35,7 @@ pub struct SiteInfoPopover {
     bookmark: Button,
     dusk_site: Button,
     webapp: Button,
+    media: Button,
     clear: Button,
     status: Label,
 }
@@ -108,6 +111,23 @@ impl SiteInfoPopover {
             });
         }
 
+        let media = Button::with_label("Captured Media…");
+        media.add_css_class("flat");
+        media.add_css_class("pane-settings-action");
+        {
+            let cb = callbacks.on_open_media;
+            let pop = content.clone();
+            media.connect_clicked(move |_| {
+                if let Some(p) = pop
+                    .ancestor(Popover::static_type())
+                    .and_downcast::<Popover>()
+                {
+                    p.popdown();
+                }
+                cb();
+            });
+        }
+
         let clear = Button::with_label("Clear Cookies & Site Data for This Site");
         clear.add_css_class("flat");
         clear.add_css_class("pane-settings-action");
@@ -129,6 +149,7 @@ impl SiteInfoPopover {
         content.append(&bookmark);
         content.append(&dusk_site);
         content.append(&webapp);
+        content.append(&media);
         content.append(&clear);
         content.append(&status);
 
@@ -145,6 +166,7 @@ impl SiteInfoPopover {
             bookmark,
             dusk_site,
             webapp,
+            media,
             clear,
             status,
         }
@@ -163,6 +185,8 @@ impl SiteInfoPopover {
             self.bookmark.set_sensitive(false);
             self.dusk_site.set_visible(false);
             self.webapp.set_sensitive(false);
+            self.media.set_sensitive(false);
+            self.media.set_label("Captured Media…");
             self.clear.set_sensitive(false);
             return;
         };
@@ -193,9 +217,15 @@ impl SiteInfoPopover {
         } else {
             "Pause Dusk Dark Mode on this site"
         });
+        self.media.set_label(&if state.media_count > 0 {
+            format!("Captured Media ({})…", state.media_count)
+        } else {
+            "Captured Media…".to_string()
+        });
         self.shield.set_sensitive(true);
         self.bookmark.set_sensitive(true);
         self.webapp.set_sensitive(true);
+        self.media.set_sensitive(true);
         self.clear.set_sensitive(true);
     }
 

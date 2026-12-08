@@ -14,13 +14,18 @@ use webkit6::{
 use crate::core::address::normalized_host;
 use crate::core::blocker::BlockReason;
 use crate::core::ids::PERSONAL_SPACE_ID;
+use crate::core::media_capture::{SniffedMediaPayload, MEDIA_CAPTURE_SCRIPT};
 use crate::core::privacy::strip_tracking_params;
 use crate::core::session::{cache_dir, data_dir};
 use crate::core::settings::PrivacySettings;
+use crate::core::userscripts::{ScriptRunAt, Userscript};
 use crate::ui::dusk::DuskManager;
 use crate::ui::shield::ShieldManager;
 
 pub type CheckBlockedSiteFn = Rc<dyn Fn(&str) -> Option<BlockReason>>;
+pub type MediaCapturedFn = Rc<dyn Fn(Uuid, SniffedMediaPayload)>;
+pub type AudioChangedFn = Rc<dyn Fn(Uuid, bool)>;
+pub type GmMessageFn = Rc<dyn Fn(Uuid, String)>;
 
 /// Callbacks bridging WebKitGTK page events back to the browser window controller.
 pub struct WebViewCallbacks {
@@ -39,6 +44,10 @@ pub struct WebViewCallbacks {
     pub dusk: DuskManager,
     pub on_load_finished: Rc<dyn Fn(Uuid, String, String)>,
     pub on_favicon_changed: Rc<dyn Fn(Uuid, Option<gdk::Texture>)>,
+    pub on_audio_changed: AudioChangedFn,
+    pub on_media_captured: MediaCapturedFn,
+    pub on_gm_message: GmMessageFn,
+    pub userscripts: Vec<Userscript>,
 }
 
 /// Builds the shared persistent `NetworkSession` so logins, cookies, and storage
@@ -88,11 +97,12 @@ pub fn apply_session_privacy(session: &NetworkSession, privacy: &PrivacySettings
     }
 }
 
-pub fn apply_privacy_scripts(manager: &UserContentManager, privacy: &PrivacySettings) {
+pub fn apply_user_content_scripts(
+    manager: &UserContentManager,
+    privacy: &PrivacySettings,
+    userscripts: &[Userscript],
+) {
     manager.remove_all_scripts();
-    if !privacy.global_privacy_control && !privacy.do_not_track {
-        return;
-    }
 
     let mut assignments = Vec::new();
     if privacy.global_privacy_control {
@@ -105,14 +115,41 @@ pub fn apply_privacy_scripts(manager: &UserContentManager, privacy: &PrivacySett
             "Object.defineProperty(navigator,'doNotTrack',{configurable:true,get:()=>\"1\"});",
         );
     }
-    let script = UserScript::new(
-        &assignments.join(""),
+    if !assignments.is_empty() {
+        let privacy_script = UserScript::new(
+            &assignments.join(""),
+            UserContentInjectedFrames::AllFrames,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        );
+        manager.add_script(&privacy_script);
+    }
+
+    let media_script = UserScript::new(
+        MEDIA_CAPTURE_SCRIPT,
         UserContentInjectedFrames::AllFrames,
         UserScriptInjectionTime::Start,
         &[],
         &[],
     );
-    manager.add_script(&script);
+    manager.add_script(&media_script);
+
+    for script in userscripts.iter().filter(|s| s.enabled) {
+        let injection_time = match script.run_at {
+            ScriptRunAt::DocumentStart => UserScriptInjectionTime::Start,
+            ScriptRunAt::DocumentEnd | ScriptRunAt::DocumentIdle => UserScriptInjectionTime::End,
+        };
+        let wrapped = script.wrap_with_gm_bridge();
+        let user_script = UserScript::new(
+            &wrapped,
+            UserContentInjectedFrames::TopFrame,
+            injection_time,
+            &[],
+            &[],
+        );
+        manager.add_script(&user_script);
+    }
 }
 
 /// Builds a lazily instantiated `webkit6::WebView` with modern web-app settings and Shield attached.
@@ -140,7 +177,25 @@ pub fn build_webview(
     settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
 
     let ucm = UserContentManager::new();
-    apply_privacy_scripts(&ucm, privacy);
+    apply_user_content_scripts(&ucm, privacy, &callbacks.userscripts);
+    let _ = ucm.register_script_message_handler("paneMedia", None);
+    {
+        let cb_media = callbacks.on_media_captured.clone();
+        ucm.connect_script_message_received(Some("paneMedia"), move |_ucm, val| {
+            let raw = val.to_str();
+            if let Ok(payload) = serde_json::from_str::<SniffedMediaPayload>(raw.as_str()) {
+                cb_media(tab_id, payload);
+            }
+        });
+    }
+    let _ = ucm.register_script_message_handler("paneGm", None);
+    {
+        let cb_gm = callbacks.on_gm_message.clone();
+        ucm.connect_script_message_received(Some("paneGm"), move |_ucm, val| {
+            cb_gm(tab_id, val.to_str().to_string());
+        });
+    }
+
     let initial_host = normalized_host(initial_url);
     shield.attach(&ucm, initial_host.as_deref());
 
@@ -155,6 +210,13 @@ pub fn build_webview(
     webview.set_vexpand(true);
     if (initial_zoom - 1.0).abs() > f64::EPSILON {
         webview.set_zoom_level(initial_zoom);
+    }
+
+    {
+        let cb = callbacks.on_audio_changed.clone();
+        webview.connect_is_playing_audio_notify(move |wv| {
+            cb(tab_id, wv.is_playing_audio());
+        });
     }
 
     {

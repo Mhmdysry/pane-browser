@@ -64,7 +64,7 @@ impl InternalRoute {
             Self::SettingsBackup => "pane-restore-symbolic",
             Self::Bookmarks => "pane-bookmark-symbolic",
             Self::Downloads => "pane-download-symbolic",
-            Self::Scripts => "pane-inspector-symbolic",
+            Self::Scripts => "pane-code-symbolic",
         }
     }
 

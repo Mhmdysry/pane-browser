@@ -6,7 +6,7 @@ use gtk4::{Button, Image};
 
 use crate::core::session::cache_dir;
 
-const ICON_CACHE_VERSION: &str = "m2b-v6";
+const ICON_CACHE_VERSION: &str = "m2b-v7";
 
 const SYMBOLS: &[(&str, &str)] = &[
     (
@@ -208,6 +208,22 @@ const SYMBOLS: &[(&str, &str)] = &[
     (
         "webapp",
         r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17M12 12v5m-2.5-2.5h5"/>"#,
+    ),
+    (
+        "volume",
+        r#"<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a9 9 0 0 1 0 12"/>"#,
+    ),
+    (
+        "volume-muted",
+        r#"<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M21 9l-6 6M15 9l6 6"/>"#,
+    ),
+    (
+        "film",
+        r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 12h18M3 8h4M3 16h4M17 8h4M17 16h4"/>"#,
+    ),
+    (
+        "code",
+        r#"<path d="M16 18l5-6-5-6M8 6l-5 6 5 6M13.5 4l-3 16"/>"#,
     ),
 ];
 
