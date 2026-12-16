@@ -15,6 +15,7 @@ struct RippleState {
     origin_y: f64,
     rgb: (u8, u8, u8),
     is_dark: bool,
+    strength_scale: f64,
     started_at: Instant,
 }
 
@@ -67,8 +68,9 @@ impl ProfileRippleOverlay {
                 let r = f64::from(st.rgb.0) / 255.0;
                 let g = f64::from(st.rgb.1) / 255.0;
                 let b = f64::from(st.rgb.2) / 255.0;
-                let crest_alpha = (if st.is_dark { 0.28 } else { 0.22 }) * fade;
-                let fill_alpha = (if st.is_dark { 0.09 } else { 0.07 }) * fade;
+                let scale = st.strength_scale.clamp(0.45, 1.35);
+                let crest_alpha = (if st.is_dark { 0.30 } else { 0.24 }) * scale * fade;
+                let fill_alpha = (if st.is_dark { 0.11 } else { 0.08 }) * scale * fade;
 
                 let grad =
                     cairo::RadialGradient::new(ox, oy, inner_radius, ox, oy, radius.max(1.0));
@@ -91,7 +93,14 @@ impl ProfileRippleOverlay {
         &self.area
     }
 
-    pub fn trigger(&self, origin_x: f64, origin_y: f64, rgb: (u8, u8, u8), is_dark: bool) {
+    pub fn trigger(
+        &self,
+        origin_x: f64,
+        origin_y: f64,
+        rgb: (u8, u8, u8),
+        is_dark: bool,
+        strength_scale: f64,
+    ) {
         if let Some(prev) = self.tick_id.borrow_mut().take() {
             prev.remove();
         }
@@ -100,6 +109,7 @@ impl ProfileRippleOverlay {
             origin_y,
             rgb,
             is_dark,
+            strength_scale,
             started_at: Instant::now(),
         });
         self.area.set_visible(true);

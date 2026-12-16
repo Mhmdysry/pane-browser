@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, Entry, FlowBox, Label, MenuButton, Orientation, Overlay, Picture,
-    Popover, SelectionMode,
+    glib, Align, Box as GtkBox, Button, Entry, FlowBox, Label, MenuButton, Orientation, Overlay,
+    Picture, Popover, ScrolledWindow, SelectionMode,
 };
 use uuid::Uuid;
 
@@ -108,7 +108,8 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
 
         let pill_inner = GtkBox::new(Orientation::Horizontal, 6);
         pill_inner.append(&color_dot(active_space.effective_rgb(), 8));
-        pill_inner.append(&icon_image(&active_space.icon_name(), 12));
+        let pill_icon = icon_image(&active_space.icon_name(), 12);
+        pill_inner.append(&pill_icon);
         pill_inner.append(&Label::new(Some(&active_space.name)));
         let chev = icon_image("pane-chevron-down-symbolic", 11);
         chev.add_css_class("dim-label");
@@ -153,10 +154,22 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
             let on_switch = callbacks.on_switch_space.clone();
             let space_id = space.id;
             let anchor = pill_btn.clone();
+            let icon_for_pulse = pill_icon.clone();
             let pop_ref = pop.clone();
+            let active_space_id = active_space.id;
             row_btn.connect_clicked(move |_| {
                 let origin = widget_center_in_window(&anchor);
                 pop_ref.popdown();
+                if space_id == active_space_id {
+                    icon_for_pulse.add_css_class("pane-profile-pulse");
+                    let icon_clear = icon_for_pulse.clone();
+                    glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(240),
+                        move || {
+                            icon_clear.remove_css_class("pane-profile-pulse");
+                        },
+                    );
+                }
                 on_switch(space_id, origin);
             });
             pop_box.append(&row_btn);
@@ -224,8 +237,8 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         let sites = FlowBox::new();
         sites.add_css_class("pane-topsite-grid");
         sites.set_halign(Align::Center);
-        sites.set_max_children_per_line(if config.compact { 2 } else { 4 });
-        sites.set_min_children_per_line(if config.compact { 1 } else { 2 });
+        sites.set_max_children_per_line(if config.compact { 1 } else { 4 });
+        sites.set_min_children_per_line(1);
         sites.set_selection_mode(SelectionMode::None);
         sites.set_homogeneous(true);
         sites.set_row_spacing(10);
@@ -251,10 +264,16 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
             title.add_css_class("pane-topsite-title");
             title.set_halign(Align::Start);
             title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            if config.compact {
+                title.set_max_width_chars(18);
+            }
             let host = Label::new(Some(&site.host));
             host.add_css_class("pane-topsite-host");
             host.set_halign(Align::Start);
             host.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            if config.compact {
+                host.set_max_width_chars(18);
+            }
             labels.append(&title);
             labels.append(&host);
             tile_content.append(&labels);
@@ -273,7 +292,7 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         let tiles = FlowBox::new();
         tiles.add_css_class("pane-custom-tile-grid");
         tiles.set_halign(Align::Center);
-        tiles.set_max_children_per_line(if config.compact { 2 } else { 4 });
+        tiles.set_max_children_per_line(if config.compact { 1 } else { 4 });
         tiles.set_selection_mode(SelectionMode::None);
         tiles.set_row_spacing(8);
         tiles.set_column_spacing(8);
@@ -348,10 +367,20 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         content.append(&hints);
     }
 
+    let content_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .propagate_natural_width(false)
+        .min_content_width(0)
+        .hexpand(true)
+        .vexpand(true)
+        .child(&content)
+        .build();
+
     if has_wallpaper {
-        overlay.add_overlay(&content);
+        overlay.add_overlay(&content_scroll);
     } else {
-        overlay.set_child(Some(&content));
+        overlay.set_child(Some(&content_scroll));
     }
     root.append(&overlay);
     root

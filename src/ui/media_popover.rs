@@ -79,15 +79,22 @@ impl MediaPopover {
         let popover = Popover::new();
         popover.set_child(Some(&root));
 
-        let button_content = GtkBox::new(Orientation::Horizontal, 4);
-        button_content.append(&icon_image("pane-film-symbolic", 16));
+        let icon = icon_image("pane-film-symbolic", 16);
+        icon.set_halign(Align::Center);
+        icon.set_valign(Align::Center);
         let badge = Label::new(None);
         badge.add_css_class("pane-download-badge");
+        badge.set_halign(Align::End);
+        badge.set_valign(Align::Start);
+        badge.set_can_target(false);
         badge.set_visible(false);
-        button_content.append(&badge);
+        let button_overlay = gtk4::Overlay::new();
+        button_overlay.set_child(Some(&icon));
+        button_overlay.add_overlay(&badge);
+        button_overlay.set_measure_overlay(&badge, false);
 
         let button = MenuButton::new();
-        button.set_child(Some(&button_content));
+        button.set_child(Some(&button_overlay));
         button.set_tooltip_text(Some("Media Capture"));
         button.add_css_class("flat");
         button.add_css_class("pane-nav-btn");

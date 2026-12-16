@@ -6,7 +6,7 @@ use gtk4::{Button, Image};
 
 use crate::core::session::cache_dir;
 
-const ICON_CACHE_VERSION: &str = "m2b-v8";
+const ICON_CACHE_VERSION: &str = "m2b-v9";
 
 const SYMBOLS: &[(&str, &str)] = &[
     (
@@ -238,6 +238,68 @@ const SYMBOLS: &[(&str, &str)] = &[
         r#"<path d="M3.5 3.5l17 17"/><path d="M10.6 5.2A9.5 9.5 0 0 1 21 12a11 11 0 0 1-3.1 4.2M14.2 18.2A9.2 9.2 0 0 1 3 12a11 11 0 0 1 4.4-5.2"/>"#,
     ),
     ("chevron-down", r#"<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>"#),
+    ("chevron-up", r#"<path d="M6.5 14.5l5.5-5.5 5.5 5.5"/>"#),
+    // Material 3 Expressive rounded symbolic icons for Quick Settings & Settings
+    (
+        "m3-shield",
+        r#"<path d="M12 3.2 5 6.2v5.4c0 4.4 2.9 8.2 7 9.4 4.1-1.2 7-5 7-9.4V6.2l-7-3z"/><path d="M9.3 12.1 11.2 14l3.8-4"/>"#,
+    ),
+    (
+        "m3-dusk",
+        r#"<path d="M13.5 4a8 8 0 1 0 6.5 12.6A6.5 6.5 0 0 1 13.5 4z"/><circle cx="17.5" cy="6.5" r="1"/>"#,
+    ),
+    (
+        "m3-reader",
+        r#"<rect x="4" y="3.5" width="16" height="17" rx="3.5"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/>"#,
+    ),
+    (
+        "m3-curtain",
+        r#"<path d="M3.5 3.5l17 17"/><path d="M10.4 5.3A9.5 9.5 0 0 1 21 12a10.6 10.6 0 0 1-3 4M14 18.2A9.2 9.2 0 0 1 3 12a10.6 10.6 0 0 1 4.4-5.1"/><circle cx="12" cy="12" r="2.2"/>"#,
+    ),
+    (
+        "m3-translate",
+        r#"<rect x="3.5" y="4" width="17" height="16" rx="4"/><path d="M7.5 15.5 10.5 8.5l3 7M8.4 13.5h4.2M15.2 9.5h2.3M16.3 9.5v6"/>"#,
+    ),
+    (
+        "m3-webapp",
+        r#"<rect x="3.5" y="4" width="17" height="16" rx="4"/><path d="M12 9v6.5m-2.8-2.6L12 15.8l2.8-2.9"/>"#,
+    ),
+    (
+        "m3-bookmarks",
+        r#"<path d="M6.5 4.2h11a2 2 0 0 1 2 2v13.6l-7.5-3.8-7.5 3.8V6.2a2 2 0 0 1 2-2z"/>"#,
+    ),
+    (
+        "m3-downloads",
+        r#"<path d="M12 4.5v9.5m-3.5-3.3L12 14.3l3.5-3.6"/><rect x="4.5" y="16.5" width="15" height="3" rx="1.5"/>"#,
+    ),
+    (
+        "m3-scripts",
+        r#"<rect x="3.5" y="4.5" width="17" height="15" rx="4"/><path d="m10 9.5-2.5 2.5 2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>"#,
+    ),
+    (
+        "m3-settings",
+        r#"<circle cx="12" cy="12" r="3"/><rect x="3.5" y="3.5" width="17" height="17" rx="5"/><path d="M12 5.5v1.5M12 17v1.5M5.5 12H7M17 12h1.5"/>"#,
+    ),
+    (
+        "m3-incognito",
+        r#"<path d="M4.5 11.5h15l-1.6-5a2 2 0 0 0-1.9-1.4H8a2 2 0 0 0-1.9 1.4l-1.6 5z"/><circle cx="8.5" cy="16" r="2.5"/><circle cx="15.5" cy="16" r="2.5"/><path d="M11 16h2"/>"#,
+    ),
+    (
+        "m3-reopen",
+        r#"<path d="M4.5 9.5a7.5 7.5 0 1 1-.5 4.8"/><path d="M4.5 5v4.5H9"/>"#,
+    ),
+    (
+        "m3-sync",
+        r#"<path d="M19.5 10a7.5 7.5 0 0 0-13.2-2.7"/><path d="M19.5 5.5V10H15M4.5 14a7.5 7.5 0 0 0 13.2 2.7"/><path d="M4.5 18.5V14H9"/>"#,
+    ),
+    (
+        "m3-vault",
+        r#"<circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h8.5M18 12v3M15.5 12v2.2"/>"#,
+    ),
+    (
+        "m3-sparkle",
+        r#"<path d="M12 3.5c.8 4.4 4.1 7.7 8.5 8.5-4.4.8-7.7 4.1-8.5 8.5-.8-4.4-4.1-7.7-8.5-8.5 4.4-.8 7.7-4.1 8.5-8.5z"/>"#,
+    ),
 ];
 
 pub fn register_icon_theme() -> io::Result<()> {

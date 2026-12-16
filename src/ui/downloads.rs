@@ -4,7 +4,9 @@ use std::process::Command;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, Label, MenuButton, Orientation, Popover, ProgressBar};
+use gtk4::{
+    Align, Box as GtkBox, Button, Label, MenuButton, Orientation, Overlay, Popover, ProgressBar,
+};
 use webkit6::{Download, NetworkSession};
 
 use crate::core::downloads::{
@@ -44,14 +46,21 @@ impl DownloadManager {
 
         let popover = Popover::new();
         popover.set_child(Some(&list));
-        let button_content = GtkBox::new(Orientation::Horizontal, 4);
-        button_content.append(&icon_image("pane-download-symbolic", 16));
+        let icon = icon_image("pane-download-symbolic", 16);
+        icon.set_halign(Align::Center);
+        icon.set_valign(Align::Center);
         let count = Label::new(None);
         count.add_css_class("pane-download-badge");
+        count.set_halign(Align::End);
+        count.set_valign(Align::Start);
+        count.set_can_target(false);
         count.set_visible(false);
-        button_content.append(&count);
+        let button_overlay = Overlay::new();
+        button_overlay.set_child(Some(&icon));
+        button_overlay.add_overlay(&count);
+        button_overlay.set_measure_overlay(&count, false);
         let button = MenuButton::new();
-        button.set_child(Some(&button_content));
+        button.set_child(Some(&button_overlay));
         button.set_tooltip_text(Some("Downloads (Ctrl+J)"));
         button.add_css_class("flat");
         button.add_css_class("pane-nav-btn");

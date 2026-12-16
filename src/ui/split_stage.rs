@@ -222,7 +222,7 @@ impl SplitStage {
         for pane in panes {
             let card = GtkBox::new(Orientation::Vertical, 0);
             card.add_css_class("pane-card");
-            card.set_size_request(120, 100);
+            card.set_size_request(80, 80);
             card.set_hexpand(true);
             card.set_vexpand(true);
             card.set_overflow(gtk4::Overflow::Hidden);

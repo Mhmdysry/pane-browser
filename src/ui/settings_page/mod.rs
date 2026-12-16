@@ -8,11 +8,13 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
+use gtk4::gdk;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Box as GtkBox, Button, FileDialog, Label, Orientation, ScrolledWindow, Stack,
-    StackTransitionType, Switch,
+    Align, Box as GtkBox, Button, Entry, EntryIconPosition, EventControllerKey, FileDialog, Label,
+    Orientation, PropagationPhase, ScrolledWindow, Stack, StackTransitionType, Switch,
 };
 use uuid::Uuid;
 
@@ -35,6 +37,153 @@ pub(super) type RebuildCallback = Rc<dyn Fn()>;
 pub(super) type RebuildSlot = Rc<RefCell<Option<RebuildCallback>>>;
 pub type ProfileAppearanceFn =
     Rc<dyn Fn(Uuid, Option<String>, ProfileTintStrength, Option<String>)>;
+
+#[derive(Clone, Copy)]
+pub struct SettingIndexItem {
+    pub category: &'static str,
+    pub route: InternalRoute,
+    pub title: &'static str,
+    pub subtitle: &'static str,
+    pub keywords: &'static str,
+}
+
+const SETTINGS_INDEX: &[SettingIndexItem] = &[
+    SettingIndexItem {
+        category: "General",
+        route: InternalRoute::Settings,
+        title: "Compact Navigation Bar",
+        subtitle: "Tighter vertical toolbar spacing while browsing.",
+        keywords: "toolbar headerbar compact navigation bar",
+    },
+    SettingIndexItem {
+        category: "General",
+        route: InternalRoute::Settings,
+        title: "Welcome Onboarding Wizard",
+        subtitle: "Revisit theme, search, and privacy defaults anytime.",
+        keywords: "welcome setup onboarding wizard start",
+    },
+    SettingIndexItem {
+        category: "General",
+        route: InternalRoute::Settings,
+        title: "Downloads Folder & Auto-Retry",
+        subtitle: "Default save directory and stalled transfer recovery.",
+        keywords: "downloads save folder directory retry speed",
+    },
+    SettingIndexItem {
+        category: "Appearance",
+        route: InternalRoute::SettingsAppearance,
+        title: "Theme Mode & Surface Intensity",
+        subtitle: "System, Light, Dark, No Tint (#171717), Soft, Balanced, or Pure OLED.",
+        keywords: "theme dark light oled no tint charcoal surface 171717 color",
+    },
+    SettingIndexItem {
+        category: "Appearance",
+        route: InternalRoute::SettingsAppearance,
+        title: "Global Accent & Custom Themes",
+        subtitle: "Pick from 50 accent presets or customize surface hex colors.",
+        keywords: "accent preset color theme custom",
+    },
+    SettingIndexItem {
+        category: "Appearance",
+        route: InternalRoute::SettingsAppearance,
+        title: "Dusk Dark Mode for Websites",
+        subtitle: "Gently darken bright websites while preserving photos and media.",
+        keywords: "dusk dark web force dark mode websites",
+    },
+    SettingIndexItem {
+        category: "Profiles",
+        route: InternalRoute::SettingsProfiles,
+        title: "Profiles, Colors & Tint Strength",
+        subtitle: "Customize Safari hues, hex colors, tint strength, and cookie isolation.",
+        keywords: "profile space tint strength color hex cookies work personal",
+    },
+    SettingIndexItem {
+        category: "Profiles",
+        route: InternalRoute::SettingsProfiles,
+        title: "Per-Profile Start Page Wallpaper",
+        subtitle: "Assign an individual Start Page wallpaper to each profile.",
+        keywords: "wallpaper background image profile start page",
+    },
+    SettingIndexItem {
+        category: "Layout & Tabs",
+        route: InternalRoute::SettingsLayout,
+        title: "Sidebar Position & New Tab Layout",
+        subtitle: "Left or Right sidebar placement, Balanced/Minimal/Focused Start Page.",
+        keywords: "sidebar left right new tab balanced minimal focused",
+    },
+    SettingIndexItem {
+        category: "Layout & Tabs",
+        route: InternalRoute::SettingsLayout,
+        title: "Top Sites, Custom Shortcuts & Toolbar Order",
+        subtitle: "Reorder top toolbar icons and manage custom New Tab tiles.",
+        keywords: "shortcuts tiles toolbar top sites icons order",
+    },
+    SettingIndexItem {
+        category: "Search",
+        route: InternalRoute::SettingsSearch,
+        title: "Default Search Engine",
+        subtitle: "Google, DuckDuckGo, Kagi, Brave, Ecosia, or custom %s template.",
+        keywords: "search engine google duckduckgo kagi brave ecosia custom",
+    },
+    SettingIndexItem {
+        category: "Privacy",
+        route: InternalRoute::SettingsPrivacy,
+        title: "Global Shield & Tracking Protection",
+        subtitle: "Ad/tracker blocking, third-party cookies, GPC, DNT, and WebRTC guard.",
+        keywords: "shield adblock tracker cookies gpc dnt webrtc privacy",
+    },
+    SettingIndexItem {
+        category: "Privacy",
+        route: InternalRoute::SettingsPrivacy,
+        title: "HTTPS-Only Mode & Clear Browsing Data",
+        subtitle: "Upgrade connections to HTTPS and erase history, cookies, or cache.",
+        keywords: "https encryption clear browsing data history cache cookies",
+    },
+    SettingIndexItem {
+        category: "Websites",
+        route: InternalRoute::SettingsWebsites,
+        title: "Curtain — Hidden Page Elements",
+        subtitle: "Inspect and reset CSS selectors hidden with Ctrl+Shift+H.",
+        keywords: "curtain hide distracting items elements selector websites",
+    },
+    SettingIndexItem {
+        category: "Websites",
+        route: InternalRoute::SettingsWebsites,
+        title: "Per-Site Dusk Exclusions & Page Zoom",
+        subtitle: "Manage paused dark-mode domains and reset saved per-site zoom.",
+        keywords: "zoom font scale dusk paused sites overrides websites",
+    },
+    SettingIndexItem {
+        category: "Backup & Advanced",
+        route: InternalRoute::SettingsBackup,
+        title: "Encrypted Backup (.panebackup) & JSON Export",
+        subtitle: "AES-256-GCM encrypted backup across settings, profiles, pins, and rules.",
+        keywords: "backup export import restore aes encrypted json",
+    },
+    SettingIndexItem {
+        category: "Backup & Advanced",
+        route: InternalRoute::SettingsBackup,
+        title: "In-Page Translation Provider",
+        subtitle: "Configure LibreTranslate, Google, or custom endpoint and default language.",
+        keywords: "translation translate libretranslate language endpoint",
+    },
+];
+
+pub fn filter_settings_index(query: &str) -> Vec<&'static SettingIndexItem> {
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    SETTINGS_INDEX
+        .iter()
+        .filter(|item| {
+            item.title.to_ascii_lowercase().contains(&needle)
+                || item.subtitle.to_ascii_lowercase().contains(&needle)
+                || item.category.to_ascii_lowercase().contains(&needle)
+                || item.keywords.contains(&needle)
+        })
+        .collect()
+}
 
 pub struct SettingsPageCallbacks {
     pub on_change: Rc<dyn Fn(Settings)>,
@@ -129,7 +278,7 @@ pub fn build_settings_page(
         blocked_site,
     } = callbacks;
     let draft = Rc::new(RefCell::new(settings));
-    let root = GtkBox::new(Orientation::Vertical, 0);
+    let root = GtkBox::new(Orientation::Horizontal, 0);
     root.add_css_class("pane-internal-page");
     root.set_hexpand(true);
     root.set_vexpand(true);
@@ -196,16 +345,30 @@ pub fn build_settings_page(
         };
     }
 
-    // Safari-inspired centered icon tab bar across the top
-    let tabbar_strip = GtkBox::new(Orientation::Horizontal, 0);
-    tabbar_strip.add_css_class("pane-safari-tabbar");
-    let tabbar_center = GtkBox::new(Orientation::Horizontal, 4);
-    tabbar_center.set_halign(Align::Center);
-    tabbar_center.set_hexpand(true);
+    // Left Navigation Rail + Live Filter Search (macOS / GNOME Settings style)
+    let rail = GtkBox::new(Orientation::Vertical, 6);
+    rail.add_css_class("pane-settings-rail");
 
-    let mut tab_buttons = Vec::new();
+    let search_entry = Entry::new();
+    search_entry.add_css_class("pane-settings-search");
+    search_entry.set_placeholder_text(Some("Search settings… (Ctrl+K)"));
+    search_entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("pane-search-symbolic"));
+    search_entry.set_icon_activatable(EntryIconPosition::Secondary, true);
+    rail.append(&search_entry);
+
+    let rail_heading = Label::new(Some("Preferences"));
+    rail_heading.add_css_class("pane-section-label");
+    rail_heading.set_halign(Align::Start);
+    rail_heading.set_margin_top(6);
+    rail.append(&rail_heading);
+
+    let mut rail_buttons = Vec::new();
     for (title, icon, target_route) in [
-        ("General", "pane-settings-symbolic", InternalRoute::Settings),
+        (
+            "General",
+            "pane-m3-settings-symbolic",
+            InternalRoute::Settings,
+        ),
         (
             "Appearance",
             "pane-palette-symbolic",
@@ -217,7 +380,7 @@ pub fn build_settings_page(
             InternalRoute::SettingsProfiles,
         ),
         (
-            "Layout",
+            "Layout & Tabs",
             "pane-layout-symbolic",
             InternalRoute::SettingsLayout,
         ),
@@ -228,7 +391,7 @@ pub fn build_settings_page(
         ),
         (
             "Privacy",
-            "pane-shield-on-symbolic",
+            "pane-m3-shield-symbolic",
             InternalRoute::SettingsPrivacy,
         ),
         (
@@ -237,22 +400,69 @@ pub fn build_settings_page(
             InternalRoute::SettingsWebsites,
         ),
         (
-            "Advanced",
+            "Backup & Advanced",
             "pane-restore-symbolic",
             InternalRoute::SettingsBackup,
         ),
     ] {
-        let button = safari_tab_button(title, icon, route == target_route);
+        let button = rail_nav_button(title, icon, route == target_route);
+        button.connect_clicked({
+            let on_route = on_route.clone();
+            let search_entry = search_entry.clone();
+            let url = target_route.url().to_string();
+            move |_| {
+                search_entry.set_text("");
+                on_route(url.clone());
+            }
+        });
+        rail_buttons.push((target_route, button.clone()));
+        rail.append(&button);
+    }
+
+    let spacer = GtkBox::new(Orientation::Vertical, 0);
+    spacer.set_vexpand(true);
+    rail.append(&spacer);
+
+    let div = GtkBox::new(Orientation::Horizontal, 0);
+    div.add_css_class("pane-section-divider");
+    rail.append(&div);
+
+    let mgr_heading = Label::new(Some("Managers"));
+    mgr_heading.add_css_class("pane-section-label");
+    mgr_heading.set_halign(Align::Start);
+    rail.append(&mgr_heading);
+
+    for (title, icon, target_route) in [
+        (
+            "Shield Rules",
+            "pane-shield-on-symbolic",
+            InternalRoute::Shield,
+        ),
+        (
+            "Bookmarks",
+            "pane-m3-bookmarks-symbolic",
+            InternalRoute::Bookmarks,
+        ),
+        (
+            "Downloads",
+            "pane-m3-downloads-symbolic",
+            InternalRoute::Downloads,
+        ),
+        (
+            "Userscripts",
+            "pane-m3-scripts-symbolic",
+            InternalRoute::Scripts,
+        ),
+    ] {
+        let button = rail_nav_button(title, icon, false);
         button.connect_clicked({
             let on_route = on_route.clone();
             let url = target_route.url().to_string();
             move |_| on_route(url.clone())
         });
-        tab_buttons.push((target_route, button.clone()));
-        tabbar_center.append(&button);
+        rail.append(&button);
     }
-    tabbar_strip.append(&tabbar_center);
-    root.append(&tabbar_strip);
+    root.append(&rail);
 
     let stack = Stack::new();
     stack.set_hexpand(true);
@@ -260,7 +470,10 @@ pub fn build_settings_page(
     stack.set_transition_type(StackTransitionType::Crossfade);
     stack.set_transition_duration(STRUCTURAL_MS);
 
-    let general_content = build_page_container("General");
+    let general_content = build_page_container(
+        "General",
+        Some("Startup, compact navigation spacing, download defaults, and quick workspace links."),
+    );
     append_general(
         &general_content,
         &draft,
@@ -271,11 +484,17 @@ pub fn build_settings_page(
     );
     stack.add_named(&wrap_scroller(&general_content), Some("general"));
 
-    let appearance_content = build_page_container(InternalRoute::SettingsAppearance.title());
+    let appearance_content = build_page_container(
+        InternalRoute::SettingsAppearance.title(),
+        Some("Theme mode, neutral #171717 charcoal or OLED surfaces, accent colors, and Dusk web dark mode."),
+    );
     appearance_content.append(&appearance::build(&draft, on_change.clone()));
     stack.add_named(&wrap_scroller(&appearance_content), Some("appearance"));
 
-    let profiles_content = build_page_container(InternalRoute::SettingsProfiles.title());
+    let profiles_content = build_page_container(
+        InternalRoute::SettingsProfiles.title(),
+        Some("Create profiles with calibrated Safari hues, tint strength, Start Page wallpapers, and isolated logins."),
+    );
     profiles_content.append(&profiles_tab::build(profiles_tab::ProfilesTabCallbacks {
         spaces,
         active_space_id,
@@ -287,15 +506,24 @@ pub fn build_settings_page(
     }));
     stack.add_named(&wrap_scroller(&profiles_content), Some("profiles"));
 
-    let layout_content = build_page_container(InternalRoute::SettingsLayout.title());
+    let layout_content = build_page_container(
+        InternalRoute::SettingsLayout.title(),
+        Some("Sidebar placement, Start Page layout density, custom shortcuts, and HeaderBar toolbar items."),
+    );
     layout_content.append(&layout_tab::build(&draft, on_change.clone()));
     stack.add_named(&wrap_scroller(&layout_content), Some("layout"));
 
-    let search_content = build_page_container(InternalRoute::SettingsSearch.title());
+    let search_content = build_page_container(
+        InternalRoute::SettingsSearch.title(),
+        Some("Choose your default address bar and Start Page search provider."),
+    );
     append_search(&search_content, &draft, on_change.clone());
     stack.add_named(&wrap_scroller(&search_content), Some("search"));
 
-    let privacy_content = build_page_container(InternalRoute::SettingsPrivacy.title());
+    let privacy_content = build_page_container(
+        InternalRoute::SettingsPrivacy.title(),
+        Some("Tracking protection, Shield defaults, HTTPS-Only enforcement, and browsing data erasure."),
+    );
     privacy_content.append(&privacy_tab::build(
         &draft,
         on_change.clone(),
@@ -305,17 +533,23 @@ pub fn build_settings_page(
     ));
     stack.add_named(&wrap_scroller(&privacy_content), Some("privacy"));
 
-    let websites_content = build_page_container(InternalRoute::SettingsWebsites.title());
+    let websites_content = build_page_container(
+        InternalRoute::SettingsWebsites.title(),
+        Some("Inspect Curtain hidden elements, Dusk site pauses, and per-site zoom overrides."),
+    );
     websites_content.append(&websites_tab::build(
         &draft,
         on_change.clone(),
         curtain_store,
         on_curtain_change,
-        on_route,
+        on_route.clone(),
     ));
     stack.add_named(&wrap_scroller(&websites_content), Some("websites"));
 
-    let advanced_content = build_page_container("Advanced & Backup");
+    let advanced_content = build_page_container(
+        "Backup & Advanced",
+        Some("Encrypted portable .panebackup archives, plain JSON config transfer, and translation endpoints."),
+    );
     append_backup(
         &advanced_content,
         &draft,
@@ -327,14 +561,120 @@ pub fn build_settings_page(
     append_translation(&advanced_content, &draft, on_change);
     stack.add_named(&wrap_scroller(&advanced_content), Some("backup"));
 
-    stack.set_visible_child_name(route.settings_section().unwrap_or("general"));
+    // Live Search Results Page
+    let search_results_page = build_page_container(
+        "Search Results",
+        Some("Matching settings across every category."),
+    );
+    let search_results_host = GtkBox::new(Orientation::Vertical, 12);
+    search_results_page.append(&search_results_host);
+    stack.add_named(&wrap_scroller(&search_results_page), Some("search_results"));
+
+    let last_section = Rc::new(RefCell::new(
+        route.settings_section().unwrap_or("general").to_string(),
+    ));
+    stack.set_visible_child_name(&last_section.borrow());
     root.append(&stack);
+
+    // Search entry filtering (< 2ms budget)
+    {
+        let stack = stack.clone();
+        let search_results_host = search_results_host.clone();
+        let last_section = last_section.clone();
+        let on_route = on_route.clone();
+        let search_entry_clear = search_entry.clone();
+        search_entry.connect_changed(move |entry| {
+            let t0 = Instant::now();
+            let query = entry.text().to_string();
+            let trimmed = query.trim();
+            if trimmed.is_empty() {
+                entry.set_icon_from_icon_name(EntryIconPosition::Secondary, None);
+                stack.set_visible_child_name(&last_section.borrow());
+                return;
+            }
+            entry.set_icon_from_icon_name(
+                EntryIconPosition::Secondary,
+                Some("pane-close-symbolic"),
+            );
+            let matches = filter_settings_index(trimmed);
+            while let Some(child) = search_results_host.first_child() {
+                search_results_host.remove(&child);
+            }
+            if matches.is_empty() {
+                let empty = Label::new(Some(&format!(
+                    "No settings matched \"{trimmed}\". Try \"cookies\", \"tint\", \"curtain\", or \"zoom\"."
+                )));
+                empty.add_css_class("pane-settings-caption");
+                empty.set_halign(Align::Start);
+                empty.set_wrap(true);
+                let box_card = GtkBox::new(Orientation::Vertical, 6);
+                box_card.add_css_class("pane-settings-section");
+                box_card.append(&empty);
+                search_results_host.append(&box_card);
+            } else {
+                let count_label = Label::new(Some(&format!(
+                    "{} matching setting{}",
+                    matches.len(),
+                    if matches.len() == 1 { "" } else { "s" }
+                )));
+                count_label.add_css_class("pane-section-label");
+                count_label.set_halign(Align::Start);
+                search_results_host.append(&count_label);
+
+                let mut rows = Vec::with_capacity(matches.len());
+                for item in matches {
+                    let open = Button::with_label(&format!("Open {}", item.category));
+                    open.add_css_class("flat");
+                    open.add_css_class("pane-outlined-action");
+                    let on_route = on_route.clone();
+                    let url = item.route.url().to_string();
+                    let search_clear = search_entry_clear.clone();
+                    open.connect_clicked(move |_| {
+                        search_clear.set_text("");
+                        on_route(url.clone());
+                    });
+                    rows.push(pref_row(item.title, Some(item.subtitle), &open));
+                }
+                search_results_host.append(&pref_group(None, rows));
+            }
+            stack.set_visible_child_name("search_results");
+            if std::env::var_os("PANE_PERF_LOG").is_some() {
+                eprintln!("pane-perf: settings_search_us={}", t0.elapsed().as_micros());
+            }
+        });
+    }
+    search_entry.connect_icon_press(|entry, pos| {
+        if pos == EntryIconPosition::Secondary {
+            entry.set_text("");
+        }
+    });
+
+    // Ctrl+K inside Settings focuses search bar smoothly
+    {
+        let key_ctrl = EventControllerKey::new();
+        key_ctrl.set_propagation_phase(PropagationPhase::Capture);
+        let search_entry = search_entry.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _, modifier| {
+            if modifier.contains(gdk::ModifierType::CONTROL_MASK)
+                && matches!(key, gdk::Key::k | gdk::Key::K)
+            {
+                search_entry.grab_focus();
+                return gtk4::glib::Propagation::Stop;
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+        root.add_controller(key_ctrl);
+    }
 
     let select_section = Rc::new(move |next_route: InternalRoute| -> bool {
         let Some(section) = next_route.settings_section() else {
             return false;
         };
-        for (candidate, button) in &tab_buttons {
+        *last_section.borrow_mut() = section.to_string();
+        if !search_entry.text().is_empty() {
+            search_entry.set_text("");
+        }
+        for (candidate, button) in &rail_buttons {
             if *candidate == next_route {
                 button.add_css_class("active");
             } else {
@@ -373,9 +713,9 @@ pub(super) fn pref_row(
     subtitle: Option<&str>,
     control: &impl IsA<gtk4::Widget>,
 ) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 12);
+    let row = GtkBox::new(Orientation::Horizontal, 14);
     row.add_css_class("pane-pref-row");
-    let text_col = GtkBox::new(Orientation::Vertical, 2);
+    let text_col = GtkBox::new(Orientation::Vertical, 3);
     text_col.set_hexpand(true);
     text_col.set_valign(Align::Center);
     let title_label = Label::new(Some(title));
@@ -395,14 +735,26 @@ pub(super) fn pref_row(
     row
 }
 
-fn build_page_container(title: &str) -> GtkBox {
+fn build_page_container(title: &str, subtitle: Option<&str>) -> GtkBox {
     let content = GtkBox::new(Orientation::Vertical, 16);
     content.add_css_class("pane-settings-content");
+    content.set_halign(Align::Center);
     content.set_hexpand(true);
+    content.set_size_request(720, -1);
+
+    let header = GtkBox::new(Orientation::Vertical, 4);
     let heading = Label::new(Some(title));
     heading.add_css_class("pane-settings-title");
     heading.set_halign(Align::Start);
-    content.append(&heading);
+    header.append(&heading);
+    if let Some(subtitle) = subtitle {
+        let lead = Label::new(Some(subtitle));
+        lead.add_css_class("pane-settings-subtitle");
+        lead.set_halign(Align::Start);
+        lead.set_wrap(true);
+        header.append(&lead);
+    }
+    content.append(&header);
     content
 }
 
@@ -415,20 +767,20 @@ fn wrap_scroller(child: &GtkBox) -> ScrolledWindow {
     scroller
 }
 
-fn safari_tab_button(title: &str, icon: &str, active: bool) -> Button {
+fn rail_nav_button(title: &str, icon: &str, active: bool) -> Button {
     let button = Button::new();
     button.add_css_class("flat");
-    button.add_css_class("pane-safari-tab");
+    button.add_css_class("pane-rail-btn");
     if active {
         button.add_css_class("active");
     }
-    let col = GtkBox::new(Orientation::Vertical, 4);
-    col.set_halign(Align::Center);
-    col.append(&icon_image(icon, 18));
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+    row.append(&icon_image(icon, 16));
     let label = Label::new(Some(title));
-    label.add_css_class("pane-safari-tab-label");
-    col.append(&label);
-    button.set_child(Some(&col));
+    label.set_halign(Align::Start);
+    label.set_hexpand(true);
+    row.append(&label);
+    button.set_child(Some(&row));
     button
 }
 
@@ -446,7 +798,7 @@ fn append_general(
     compact_switch.set_active(settings.toolbar.compact_header);
     compact_switch.connect_active_notify({
         let draft = draft.clone();
-        let on_change = on_change.clone();
+        let on_change = on_change;
         move |sw| {
             let active = sw.is_active();
             edit(&draft, &on_change, |next| {
@@ -476,7 +828,6 @@ fn append_general(
         ],
     ));
 
-    // Downloads preferences group
     let dl_dir_text = settings
         .downloads
         .effective_dir()
@@ -519,7 +870,7 @@ fn append_general(
     retry_switch.set_active(settings.downloads.auto_stall_retry);
     retry_switch.connect_active_notify({
         let draft = draft.clone();
-        let on_dl = on_download_settings_change.clone();
+        let on_dl = on_download_settings_change;
         move |sw| {
             let active = sw.is_active();
             let next_dl = {
@@ -553,7 +904,6 @@ fn append_general(
         ],
     ));
 
-    // Quick manager links
     let shortcuts_row = GtkBox::new(Orientation::Horizontal, 6);
     for (title, target) in [
         ("Shield Rules", InternalRoute::Shield),
@@ -840,7 +1190,7 @@ fn append_backup(
     });
     import.connect_clicked({
         let draft = draft.clone();
-        let on_change = on_change.clone();
+        let on_change = on_change;
         let status = status.clone();
         move |button| {
             let dialog = FileDialog::new();
@@ -986,4 +1336,28 @@ pub(super) fn edit(
         settings.clone()
     };
     on_change(settings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filter_settings_index;
+
+    #[test]
+    fn settings_search_matches_titles_keywords_and_categories() {
+        assert!(filter_settings_index("").is_empty());
+        assert!(filter_settings_index("   ").is_empty());
+
+        let curtain = filter_settings_index("curtain");
+        assert_eq!(curtain.len(), 1);
+        assert_eq!(curtain[0].route.settings_section(), Some("websites"));
+
+        let cookies = filter_settings_index("cookies");
+        assert!(cookies.len() >= 2);
+        assert!(cookies
+            .iter()
+            .any(|item| item.route.settings_section() == Some("privacy")));
+        assert!(cookies
+            .iter()
+            .any(|item| item.route.settings_section() == Some("profiles")));
+    }
 }

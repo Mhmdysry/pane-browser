@@ -602,11 +602,34 @@ entry.pane-find-entry image.left {
 }
 
 .pane-settings-rail {
-    min-width: 204px;
+    min-width: 232px;
     padding: 16px 12px;
     background-color: @pane_sidebar_bg;
     border-right: 1px solid @pane_card_border;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+entry.pane-settings-search {
+    min-height: 34px;
+    border-radius: 999px;
+    padding: 0 12px;
+    font-size: 13px;
+    color: @pane_fg;
+    background-color: alpha(@window_fg_color, 0.06);
+    border: 1px solid @pane_card_border;
+    margin-bottom: 4px;
+    transition: border-color 160ms ease-out, background-color 160ms ease-out;
+}
+
+entry.pane-settings-search:focus-within {
+    border-color: @pane_accent;
+    background-color: @pane_card_bg;
+}
+
+.pane-settings-subtitle {
+    font-size: 13px;
+    color: @pane_fg_muted;
+    margin-bottom: 4px;
 }
 
 button.pane-rail-btn {
@@ -615,9 +638,9 @@ button.pane-rail-btn {
     background-image: none;
     border: none;
     box-shadow: none;
-    border-radius: 8px;
-    padding: 8px 10px;
-    min-height: 32px;
+    border-radius: 10px;
+    padding: 8px 12px;
+    min-height: 36px;
     transition: background-color 180ms ease-out, color 180ms ease-out;
 }
 
@@ -631,49 +654,15 @@ button.pane-rail-btn.active {
     font-weight: 600;
 }
 
-.pane-safari-tabbar {
-    padding: 10px 18px 8px 18px;
-    background-color: @pane_sidebar_bg;
-    border-bottom: 1px solid @pane_card_border;
-    transition: background-color 180ms ease-out, border-color 180ms ease-out;
-}
-
-button.pane-safari-tab {
-    color: @pane_fg_muted;
-    background: transparent;
-    background-image: none;
-    border: none;
-    box-shadow: none;
-    border-radius: 10px;
-    padding: 6px 14px;
-    min-width: 68px;
-    transition: background-color 160ms ease-out, color 160ms ease-out;
-}
-
-button.pane-safari-tab:hover {
-    background-color: @pane_hover_bg;
-    color: @pane_fg;
-}
-
-button.pane-safari-tab.active {
-    background-color: @pane_accent_soft;
-    color: @pane_accent;
-    font-weight: 600;
-}
-
-.pane-safari-tab-label {
-    font-size: 11px;
-}
-
 .pane-pref-group {
-    border-radius: 12px;
+    border-radius: 14px;
     border: 1px solid @pane_card_border;
     background-color: @pane_sidebar_bg;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
 .pane-pref-row {
-    padding: 11px 16px;
+    padding: 14px 18px;
 }
 
 .pane-pref-group > .pane-pref-row + .pane-pref-row {
@@ -681,7 +670,7 @@ button.pane-safari-tab.active {
 }
 
 .pane-settings-content {
-    padding: 24px;
+    padding: 28px 32px;
 }
 
 .pane-welcome-content {
@@ -1047,7 +1036,13 @@ button.pane-space-btn.active {
     background-color: alpha(@window_fg_color, 0.12);
 }
 
-.pane-space-badge,
+menubutton.pane-space-badge {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+}
+
 menubutton.pane-space-badge > button {
     padding: 4px 11px;
     border-radius: 999px;
@@ -1064,6 +1059,121 @@ menubutton.pane-space-badge > button {
 menubutton.pane-space-badge > button:hover {
     background-color: @pane_hover_bg;
     border-color: @pane_space_ring;
+}
+
+.pane-inline-switcher {
+    padding: 4px;
+    margin: 2px 4px 4px 4px;
+    border-radius: 10px;
+    background-color: alpha(@window_fg_color, 0.05);
+    border: 1px solid @pane_card_border;
+}
+
+button.pane-inline-switcher-item {
+    border-radius: 8px;
+    padding: 5px 8px;
+    font-size: 12px;
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    transition: background-color 150ms ease-out;
+}
+
+button.pane-inline-switcher-item:hover {
+    background-color: @pane_hover_bg;
+}
+
+button.pane-inline-switcher-item.active {
+    background-color: @pane_active_bg;
+    font-weight: 600;
+}
+
+.pane-profile-pulse {
+    color: @pane_accent;
+    background-color: @pane_accent_soft;
+    border-radius: 8px;
+    transition: color 180ms ease-out, background-color 180ms ease-out;
+}
+
+button.pane-qs-seg {
+    border-radius: 7px;
+    padding: 3px 8px;
+    font-size: 11px;
+    min-height: 24px;
+    color: @pane_fg_muted;
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+button.pane-qs-seg:hover {
+    color: @pane_fg;
+    background-color: @pane_hover_bg;
+}
+
+button.pane-qs-seg.selected {
+    color: @pane_accent_fg;
+    background-color: @pane_accent;
+    font-weight: 600;
+}
+
+button.pane-qs-tile {
+    border-radius: 12px;
+    padding: 8px 10px;
+    min-height: 36px;
+    font-size: 12px;
+    color: @pane_fg;
+    background-color: alpha(@window_fg_color, 0.05);
+    background-image: none;
+    border: 1px solid @pane_card_border;
+    box-shadow: none;
+    transition: background-color 160ms ease-out, border-color 160ms ease-out;
+}
+
+button.pane-qs-tile:hover {
+    background-color: @pane_hover_bg;
+}
+
+button.pane-qs-tile.active {
+    background-color: @pane_accent_soft;
+    border-color: @pane_space_ring;
+    color: @pane_accent;
+    font-weight: 600;
+}
+
+button.pane-qs-mini {
+    border-radius: 12px;
+    padding: 7px 6px;
+    color: @pane_fg;
+    background-color: alpha(@window_fg_color, 0.04);
+    background-image: none;
+    border: 1px solid @pane_card_border;
+    box-shadow: none;
+    transition: background-color 160ms ease-out;
+}
+
+button.pane-qs-mini:hover {
+    background-color: @pane_hover_bg;
+}
+
+.pane-qs-mini-label {
+    font-size: 11px;
+}
+
+button.pane-qs-icon-btn {
+    border-radius: 12px;
+    min-width: 36px;
+    min-height: 36px;
+    background-color: alpha(@window_fg_color, 0.05);
+    background-image: none;
+    border: 1px solid @pane_card_border;
+    box-shadow: none;
+}
+
+button.pane-qs-icon-btn:hover {
+    background-color: @pane_hover_bg;
 }
 
 .pane-newtab {
@@ -1219,8 +1329,13 @@ button.pane-suggestion:hover,
 }
 
 .pane-download-badge {
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 700;
+    padding: 1px 4px;
+    border-radius: 999px;
+    min-height: 12px;
+    background-color: @pane_accent;
+    color: @pane_accent_fg;
 }
 
 .pane-download-row {

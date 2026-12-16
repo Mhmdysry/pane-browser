@@ -369,9 +369,22 @@ pub fn resolve_palette_for_profile(
 
     let mut palette = ResolvedPalette {
         is_dark,
-        fg: if is_dark { "#f0f2f6" } else { "#1a1d23" }.to_string(),
+        fg: if is_dark {
+            if theme.surface_intensity == SurfaceIntensity::NoTint {
+                "#f2f2f2"
+            } else {
+                "#f0f2f6"
+            }
+        } else {
+            "#1a1d23"
+        }
+        .to_string(),
         fg_muted: if is_dark {
-            "rgba(240, 242, 246, 0.64)"
+            if theme.surface_intensity == SurfaceIntensity::NoTint {
+                "rgba(242, 242, 242, 0.68)"
+            } else {
+                "rgba(240, 242, 246, 0.64)"
+            }
         } else {
             "rgba(26, 29, 35, 0.64)"
         }
@@ -475,13 +488,12 @@ fn safari_surface_tint(rgb: (u8, u8, u8), is_dark: bool) -> (u8, u8, u8) {
 }
 
 fn base_window_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
-    if intensity == SurfaceIntensity::PureOled {
-        return if dark { (0, 0, 0) } else { (255, 255, 255) };
-    }
-    if dark {
-        (23, 25, 29)
-    } else {
-        (244, 245, 247)
+    match (dark, intensity) {
+        (true, SurfaceIntensity::PureOled) => (0, 0, 0),
+        (false, SurfaceIntensity::PureOled) => (255, 255, 255),
+        (true, SurfaceIntensity::NoTint) => (23, 23, 23),
+        (true, _) => (23, 25, 29),
+        (false, _) => (244, 245, 247),
     }
 }
 
@@ -490,6 +502,7 @@ fn base_sidebar_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
         return if dark { (0, 0, 0) } else { (255, 255, 255) };
     }
     match (dark, intensity) {
+        (true, SurfaceIntensity::NoTint) => (26, 26, 26),
         (true, SurfaceIntensity::StrongTint) => (17, 21, 28),
         (true, _) => (28, 31, 36),
         (false, SurfaceIntensity::StrongTint) => (233, 237, 243),
@@ -502,7 +515,7 @@ fn base_card_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
         return if dark { (0, 0, 0) } else { (255, 255, 255) };
     }
     match (dark, intensity) {
-        (true, SurfaceIntensity::NoTint) => (32, 34, 38),
+        (true, SurfaceIntensity::NoTint) => (31, 31, 31),
         (true, SurfaceIntensity::StrongTint) => (36, 41, 51),
         (true, _) => (34, 37, 42),
         (false, SurfaceIntensity::StrongTint) => (248, 250, 255),
@@ -692,5 +705,17 @@ mod tests {
                 }
             }
         }
+        let no_tint_palette = resolve_palette_for_profile(
+            &ThemeSettings {
+                mode: ThemeMode::Dark,
+                surface_intensity: SurfaceIntensity::NoTint,
+                ..ThemeSettings::default()
+            },
+            ProfileThemeOverride::default(),
+            true,
+        );
+        assert_eq!(no_tint_palette.window_bg, "#171717");
+        assert_eq!(no_tint_palette.sidebar_bg, "#1a1a1a");
+        assert_eq!(no_tint_palette.card_bg, "#1f1f1f");
     }
 }

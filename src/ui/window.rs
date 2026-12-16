@@ -8,9 +8,9 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, DropDown, Entry,
-    EntryIconPosition, EventControllerKey, HeaderBar, Label, MenuButton, Orientation, Paned,
-    Popover, ProgressBar, PropagationPhase,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, Entry, EntryIconPosition,
+    EventControllerKey, Grid, HeaderBar, Label, MenuButton, Orientation, Paned, Popover,
+    ProgressBar, PropagationPhase, ScrolledWindow,
 };
 use uuid::Uuid;
 use webkit6::prelude::*;
@@ -42,7 +42,7 @@ use crate::core::settings::{
 use crate::core::spaces::{ProfileTintStrength, Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
 use crate::core::splits::{SplitAxis, SplitStore};
 use crate::core::tab_model::{TabEntry, TabList};
-use crate::core::theme_model::{accent_by_id, ProfileThemeOverride, ThemeMode};
+use crate::core::theme_model::{ProfileThemeOverride, ThemeMode};
 use crate::core::translate::{
     build_apply_translation_js, translate_segments, COLLECT_TEXT_SEGMENTS_JS,
     RESTORE_ORIGINAL_TEXTS_JS,
@@ -142,8 +142,6 @@ struct BrowserController {
     translation_bar: TranslationBar,
     progress_bar: ProgressBar,
     history_path: std::path::PathBuf,
-    search_engine_dropdown: DropDown,
-    custom_search_entry: Entry,
     zoom_label: Label,
     autocomplete_popover: Popover,
     autocomplete_box: GtkBox,
@@ -155,9 +153,9 @@ struct BrowserController {
     quick_reader_btn: Button,
     quick_dusk_btn: Button,
     quick_curtain_btn: Button,
-    quick_bookmark_btn: Button,
     quick_reopen_btn: Button,
     quick_webapp_btn: Button,
+    quick_theme_buttons: Vec<(ThemeMode, Button)>,
     split_btn: MenuButton,
     split_new_btn: Button,
     split_axis_btn: Button,
@@ -353,130 +351,125 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
 
     let inspector_btn = icon_button("pane-inspector-symbolic", "Web Inspector (F12)");
 
-    let settings_content = GtkBox::new(Orientation::Vertical, 6);
+    let settings_content = GtkBox::new(Orientation::Vertical, 10);
     settings_content.add_css_class("pane-settings-popover");
     settings_content.set_margin_top(12);
     settings_content.set_margin_bottom(12);
     settings_content.set_margin_start(12);
     settings_content.set_margin_end(12);
-    settings_content.set_size_request(264, -1);
+    settings_content.set_size_request(288, -1);
 
-    let engine_label = Label::new(Some("Search Engine"));
-    engine_label.add_css_class("pane-section-label");
-    engine_label.set_halign(Align::Start);
-    let preset_names = SearchEngine::all_presets().map(|engine| engine.display_name());
-    let search_engine_dropdown = DropDown::from_strings(&[
-        preset_names[0],
-        preset_names[1],
-        preset_names[2],
-        preset_names[3],
-        preset_names[4],
-        "Custom",
-    ]);
-    search_engine_dropdown.add_css_class("pane-settings-dropdown");
-    let custom_search_entry = Entry::new();
-    custom_search_entry.set_placeholder_text(Some("https://example.com/?q=%s"));
-    custom_search_entry.set_text(&settings.custom_search_template);
-    custom_search_entry.set_visible(matches!(&settings.search_engine, SearchEngine::Custom(_)));
-
-    let zoom_title = Label::new(Some("Page Zoom"));
-    zoom_title.add_css_class("pane-section-label");
-    zoom_title.set_halign(Align::Start);
-    let zoom_row = GtkBox::new(Orientation::Horizontal, 4);
+    // Top bar: compact Zoom control + segmented Theme selector
+    let top_row = GtkBox::new(Orientation::Horizontal, 8);
+    let zoom_row = GtkBox::new(Orientation::Horizontal, 2);
     zoom_row.add_css_class("pane-zoom-group");
+    zoom_row.set_hexpand(true);
     let zoom_out_btn = icon_button("pane-minus-symbolic", "Zoom out (Ctrl+-)");
     let zoom_label = Label::new(Some("100%"));
     zoom_label.set_hexpand(true);
-    let zoom_reset_btn = Button::with_label("Reset");
+    let zoom_reset_btn = Button::new();
     zoom_reset_btn.add_css_class("flat");
     zoom_reset_btn.add_css_class("pane-nav-btn");
+    zoom_reset_btn.set_tooltip_text(Some("Reset Zoom (100%)"));
+    zoom_reset_btn.set_child(Some(&zoom_label));
     let zoom_in_btn = icon_button("pane-plus-symbolic", "Zoom in (Ctrl++)");
     zoom_row.append(&zoom_out_btn);
-    zoom_row.append(&zoom_label);
     zoom_row.append(&zoom_reset_btn);
     zoom_row.append(&zoom_in_btn);
 
-    let settings_divider = GtkBox::new(Orientation::Horizontal, 0);
-    settings_divider.add_css_class("pane-section-divider");
-
-    let settings_shield_btn = left_aligned_flat_button("Shield: On", "pane-settings-action");
-    let clear_history_btn =
-        left_aligned_flat_button("Clear Browsing History", "pane-settings-action");
-    clear_history_btn.add_css_class("pane-settings-danger");
-
-    settings_content.append(&engine_label);
-    settings_content.append(&search_engine_dropdown);
-    settings_content.append(&custom_search_entry);
-    settings_content.append(&zoom_title);
-    settings_content.append(&zoom_row);
-    settings_content.append(&settings_divider);
-    settings_content.append(&settings_shield_btn);
-    settings_content.append(&clear_history_btn);
-
-    let tools_divider = GtkBox::new(Orientation::Horizontal, 0);
-    tools_divider.add_css_class("pane-section-divider");
-    let tools_label = Label::new(Some("Page Tools & Library"));
-    tools_label.add_css_class("pane-section-label");
-    tools_label.set_halign(Align::Start);
-    let quick_reader_btn =
-        left_aligned_flat_button("Reader Mode (Ctrl+Alt+R)", "pane-settings-action");
-    let quick_dusk_btn = left_aligned_flat_button("Dusk Dark Web: Off", "pane-settings-action");
-    let quick_curtain_btn = left_aligned_flat_button(
-        "Hide Distracting Items… (Ctrl+Shift+H)",
-        "pane-settings-action",
-    );
-    let quick_translate_btn =
-        left_aligned_flat_button("Translate Page… (Ctrl+Shift+L)", "pane-settings-action");
-    let quick_bookmark_btn =
-        left_aligned_flat_button("Bookmark Page (Ctrl+B)", "pane-settings-action");
-    let quick_bookmarks_mgr_btn =
-        left_aligned_flat_button("Bookmarks (Ctrl+Shift+B)", "pane-settings-action");
-    let quick_downloads_btn =
-        left_aligned_flat_button("Multi-Part Downloads", "pane-settings-action");
-    let quick_scripts_btn =
-        left_aligned_flat_button("Userscripts & Editor", "pane-settings-action");
-    let quick_reopen_btn =
-        left_aligned_flat_button("Reopen Closed Tab (Ctrl+Shift+T)", "pane-settings-action");
-    let quick_webapp_btn =
-        left_aligned_flat_button("Install Web App Shortcut…", "pane-settings-action");
-    settings_content.append(&tools_divider);
-    settings_content.append(&tools_label);
-    settings_content.append(&quick_reader_btn);
-    settings_content.append(&quick_dusk_btn);
-    settings_content.append(&quick_curtain_btn);
-    settings_content.append(&quick_translate_btn);
-    settings_content.append(&quick_bookmark_btn);
-    settings_content.append(&quick_bookmarks_mgr_btn);
-    settings_content.append(&quick_downloads_btn);
-    settings_content.append(&quick_scripts_btn);
-    settings_content.append(&quick_reopen_btn);
-    settings_content.append(&quick_webapp_btn);
-
-    let quick_theme_label = Label::new(Some("Theme"));
-    quick_theme_label.add_css_class("pane-section-label");
-    quick_theme_label.set_halign(Align::Start);
-    let quick_theme_row = GtkBox::new(Orientation::Horizontal, 4);
+    let quick_theme_row = GtkBox::new(Orientation::Horizontal, 2);
+    quick_theme_row.add_css_class("pane-zoom-group");
     let mut quick_theme_buttons = Vec::new();
-    for title in ["System", "Light", "Dark"] {
+    for (title, mode) in [
+        ("Auto", ThemeMode::System),
+        ("Light", ThemeMode::Light),
+        ("Dark", ThemeMode::Dark),
+    ] {
         let button = Button::with_label(title);
         button.add_css_class("flat");
-        button.add_css_class("pane-settings-action");
-        quick_theme_buttons.push(button.clone());
+        button.add_css_class("pane-qs-seg");
+        if settings.theme.mode == mode && settings.theme.active_custom_theme_id.is_none() {
+            button.add_css_class("selected");
+        }
+        quick_theme_buttons.push((mode, button.clone()));
         quick_theme_row.append(&button);
     }
-    let open_settings_btn =
-        left_aligned_flat_button("Open Full Settings (Ctrl+,)", "pane-settings-action");
-    let run_welcome_btn = left_aligned_flat_button("Run Welcome Setup", "pane-settings-action");
-    let incognito_btn = left_aligned_flat_button("New Incognito Window", "pane-settings-action");
+    top_row.append(&zoom_row);
+    top_row.append(&quick_theme_row);
+    settings_content.append(&top_row);
+
+    // 2-column Material Expressive pill grid for high-frequency Page Tools
+    let qs_grid = Grid::new();
+    qs_grid.set_row_spacing(6);
+    qs_grid.set_column_spacing(6);
+    qs_grid.set_column_homogeneous(true);
+
+    let settings_shield_btn = qs_tile_button("pane-m3-shield-symbolic", "Shield: On");
+    let quick_dusk_btn = qs_tile_button("pane-m3-dusk-symbolic", "Dusk: Off");
+    let quick_reader_btn = qs_tile_button("pane-m3-reader-symbolic", "Reader");
+    quick_reader_btn.set_tooltip_text(Some("Reader Mode (Ctrl+Alt+R)"));
+    let quick_curtain_btn = qs_tile_button("pane-m3-curtain-symbolic", "Hide Items");
+    quick_curtain_btn.set_tooltip_text(Some("Hide Distracting Items (Ctrl+Shift+H)"));
+    let quick_translate_btn = qs_tile_button("pane-m3-translate-symbolic", "Translate");
+    quick_translate_btn.set_tooltip_text(Some("Translate Page (Ctrl+Shift+L)"));
+    let quick_webapp_btn = qs_tile_button("pane-m3-webapp-symbolic", "Install App");
+
+    qs_grid.attach(&settings_shield_btn, 0, 0, 1, 1);
+    qs_grid.attach(&quick_dusk_btn, 1, 0, 1, 1);
+    qs_grid.attach(&quick_reader_btn, 0, 1, 1, 1);
+    qs_grid.attach(&quick_curtain_btn, 1, 1, 1, 1);
+    qs_grid.attach(&quick_translate_btn, 0, 2, 1, 1);
+    qs_grid.attach(&quick_webapp_btn, 1, 2, 1, 1);
+    settings_content.append(&qs_grid);
+
+    // 3-column Library strip
+    let lib_divider = GtkBox::new(Orientation::Horizontal, 0);
+    lib_divider.add_css_class("pane-section-divider");
+    settings_content.append(&lib_divider);
+
+    let lib_row = GtkBox::new(Orientation::Horizontal, 6);
+    lib_row.set_homogeneous(true);
+    let quick_bookmarks_mgr_btn = qs_mini_button("pane-m3-bookmarks-symbolic", "Bookmarks");
+    quick_bookmarks_mgr_btn.set_tooltip_text(Some("Bookmarks Manager (Ctrl+Shift+B)"));
+    let quick_downloads_btn = qs_mini_button("pane-m3-downloads-symbolic", "Downloads");
+    let quick_scripts_btn = qs_mini_button("pane-m3-scripts-symbolic", "Scripts");
+    lib_row.append(&quick_bookmarks_mgr_btn);
+    lib_row.append(&quick_downloads_btn);
+    lib_row.append(&quick_scripts_btn);
+    settings_content.append(&lib_row);
+
+    // Bottom footer: Full Settings, Incognito, Reopen Closed Tab
+    let foot_divider = GtkBox::new(Orientation::Horizontal, 0);
+    foot_divider.add_css_class("pane-section-divider");
+    settings_content.append(&foot_divider);
+
+    let foot_row = GtkBox::new(Orientation::Horizontal, 6);
+    let open_settings_btn = qs_tile_button("pane-m3-settings-symbolic", "Settings");
+    open_settings_btn.set_hexpand(true);
+    open_settings_btn.set_tooltip_text(Some("Open Full Settings (Ctrl+,)"));
+    let incognito_btn = qs_tile_button("pane-m3-incognito-symbolic", "Incognito");
+    incognito_btn.set_hexpand(true);
     incognito_btn.set_tooltip_text(Some("New Incognito Window (Ctrl+Shift+N)"));
-    settings_content.append(&quick_theme_label);
-    settings_content.append(&quick_theme_row);
-    settings_content.append(&open_settings_btn);
-    settings_content.append(&run_welcome_btn);
-    settings_content.append(&incognito_btn);
+    let quick_reopen_btn = icon_button(
+        "pane-m3-reopen-symbolic",
+        "Reopen Closed Tab (Ctrl+Shift+T)",
+    );
+    quick_reopen_btn.add_css_class("pane-qs-icon-btn");
+    foot_row.append(&open_settings_btn);
+    foot_row.append(&incognito_btn);
+    foot_row.append(&quick_reopen_btn);
+    settings_content.append(&foot_row);
+
+    let settings_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .propagate_natural_height(true)
+        .max_content_height(480)
+        .child(&settings_content)
+        .build();
 
     let settings_popover = Popover::new();
-    settings_popover.set_child(Some(&settings_content));
+    settings_popover.set_child(Some(&settings_scroll));
     let settings_btn = MenuButton::new();
     settings_btn.set_child(Some(&icon_image("pane-settings-symbolic", 16)));
     settings_btn.set_tooltip_text(Some("Quick Settings"));
@@ -820,8 +813,6 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             translation_bar,
             progress_bar,
             history_path,
-            search_engine_dropdown,
-            custom_search_entry,
             zoom_label,
             autocomplete_popover,
             autocomplete_box,
@@ -833,9 +824,9 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             quick_reader_btn: quick_reader_btn.clone(),
             quick_dusk_btn: quick_dusk_btn.clone(),
             quick_curtain_btn: quick_curtain_btn.clone(),
-            quick_bookmark_btn: quick_bookmark_btn.clone(),
             quick_reopen_btn: quick_reopen_btn.clone(),
             quick_webapp_btn: quick_webapp_btn.clone(),
+            quick_theme_buttons: quick_theme_buttons.clone(),
             split_btn,
             split_new_btn,
             split_axis_btn,
@@ -866,14 +857,9 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         zoom_in_btn.clone(),
         zoom_reset_btn.clone(),
         settings_shield_btn.clone(),
-        clear_history_btn.clone(),
     ];
     controller.wire_controls(&toggle_sidebar_btn, &inspector_btn, &settings_controls);
-    for (button, mode) in
-        quick_theme_buttons
-            .into_iter()
-            .zip([ThemeMode::System, ThemeMode::Light, ThemeMode::Dark])
-    {
+    for (mode, button) in quick_theme_buttons {
         let ctrl = controller.clone();
         button.connect_clicked(move |_| ctrl.set_theme_mode(mode));
     }
@@ -883,14 +869,6 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         open_settings_btn.connect_clicked(move |_| {
             popover.popdown();
             ctrl.open_settings_tab("pane://settings");
-        });
-    }
-    {
-        let ctrl = controller.clone();
-        let popover = settings_popover.clone();
-        run_welcome_btn.connect_clicked(move |_| {
-            popover.popdown();
-            ctrl.open_welcome_setup();
         });
     }
     {
@@ -931,14 +909,6 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         quick_translate_btn.connect_clicked(move |_| {
             popover.popdown();
             ctrl.toggle_translation_bar();
-        });
-    }
-    {
-        let ctrl = controller.clone();
-        let popover = settings_popover.clone();
-        quick_bookmark_btn.connect_clicked(move |_| {
-            popover.popdown();
-            ctrl.toggle_active_bookmark();
         });
     }
     {
@@ -1320,10 +1290,9 @@ impl BrowserController {
         &self,
         toggle_sidebar_btn: &Button,
         inspector_btn: &Button,
-        settings_controls: &[Button; 5],
+        settings_controls: &[Button; 4],
     ) {
-        let [zoom_out_btn, zoom_in_btn, zoom_reset_btn, settings_shield_btn, clear_history_btn] =
-            settings_controls;
+        let [zoom_out_btn, zoom_in_btn, zoom_reset_btn, settings_shield_btn] = settings_controls;
         {
             let ctrl = self.clone();
             toggle_sidebar_btn.connect_clicked(move |_| {
@@ -1423,39 +1392,6 @@ impl BrowserController {
 
         {
             let ctrl = self.clone();
-            let entry = self.custom_search_entry.clone();
-            let custom_entry = entry.clone();
-            self.search_engine_dropdown
-                .connect_selected_notify(move |dropdown| {
-                    let selected = dropdown.selected();
-                    custom_entry.set_visible(selected == 5);
-                    if selected == 5 {
-                        ctrl.update_search_engine(SearchEngine::Custom(
-                            custom_entry.text().to_string(),
-                        ));
-                    } else if let Some(engine) = preset_search_engine(selected) {
-                        ctrl.update_search_engine(engine);
-                    }
-                });
-            let ctrl = self.clone();
-            entry.connect_changed(move |entry| {
-                if ctrl.search_engine_dropdown.selected() == 5 {
-                    ctrl.update_search_engine(SearchEngine::Custom(entry.text().to_string()));
-                }
-            });
-            let selected = match &self.inner.borrow().settings.search_engine {
-                SearchEngine::Google => 0,
-                SearchEngine::DuckDuckGo => 1,
-                SearchEngine::Kagi => 2,
-                SearchEngine::Brave => 3,
-                SearchEngine::Ecosia => 4,
-                SearchEngine::Custom(_) => 5,
-            };
-            self.search_engine_dropdown.set_selected(selected);
-        }
-
-        {
-            let ctrl = self.clone();
             zoom_out_btn.connect_clicked(move |_| ctrl.adjust_zoom(-0.1));
         }
         {
@@ -1470,12 +1406,6 @@ impl BrowserController {
             let ctrl = self.clone();
             settings_shield_btn.connect_clicked(move |_| {
                 ctrl.toggle_global_shield();
-            });
-        }
-        {
-            let ctrl = self.clone();
-            clear_history_btn.connect_clicked(move |_| {
-                ctrl.clear_history();
             });
         }
 
@@ -2006,31 +1936,6 @@ impl BrowserController {
         }
     }
 
-    fn update_search_engine(&self, engine: SearchEngine) {
-        let invalid_custom = matches!(
-            &engine,
-            SearchEngine::Custom(template) if !template.contains("%s")
-        );
-        if invalid_custom {
-            self.custom_search_entry.add_css_class("error");
-            self.custom_search_entry
-                .set_tooltip_text(Some("Search template must include %s"));
-        } else {
-            self.custom_search_entry.remove_css_class("error");
-            self.custom_search_entry.set_tooltip_text(None);
-            self.address_entry.remove_css_class("error");
-            self.address_entry.set_tooltip_text(None);
-        }
-        {
-            let mut inner = self.inner.borrow_mut();
-            if let SearchEngine::Custom(template) = &engine {
-                inner.settings.custom_search_template = template.clone();
-            }
-            inner.settings.search_engine = engine;
-        }
-        self.persist_settings();
-    }
-
     fn adjust_zoom(&self, delta: f64) {
         let host = self
             .inner
@@ -2352,13 +2257,6 @@ impl BrowserController {
         self.apply_settings(settings);
     }
 
-    fn clear_history(&self) {
-        self.clear_browsing_data(ClearBrowsingDataOptions {
-            history: true,
-            ..ClearBrowsingDataOptions::default()
-        });
-    }
-
     fn clear_browsing_data(&self, options: ClearBrowsingDataOptions) {
         if options.history {
             self.inner.borrow_mut().history.clear();
@@ -2604,20 +2502,40 @@ impl BrowserController {
 
     fn switch_space_with_origin(&self, space_id: Uuid, origin: Option<(f64, f64)>) {
         let started = std::time::Instant::now();
-        let (tab_id, rgb) = {
+        let (already_active, tab_id, rgb, strength_scale) = {
             let mut inner = self.inner.borrow_mut();
             let Some(space) = inner.spaces.get(space_id).cloned() else {
                 return;
             };
-            let fallback_rgb = accent_by_id(&inner.settings.theme.accent_id).rgb;
-            let rgb = space.effective_rgb().unwrap_or(fallback_rgb);
-            inner.active_space_id = space_id;
-            (inner.tabs.ensure_active_in_space(space_id), rgb)
+            if inner.active_space_id == space_id {
+                (true, Uuid::nil(), (0, 0, 0), 0.0)
+            } else {
+                let rgb = space.effective_rgb().unwrap_or((180, 185, 196));
+                let scale = match space.tint_strength {
+                    ProfileTintStrength::Off => 0.55,
+                    ProfileTintStrength::Subtle => 0.75,
+                    ProfileTintStrength::Balanced => 1.0,
+                    ProfileTintStrength::Rich => 1.3,
+                };
+                inner.active_space_id = space_id;
+                (
+                    false,
+                    inner.tabs.ensure_active_in_space(space_id),
+                    rgb,
+                    scale,
+                )
+            }
         };
+        if already_active {
+            if let Some(sidebar) = self.sidebar_view.borrow().as_ref() {
+                sidebar.pulse_active_profile_icon();
+            }
+            return;
+        }
         self.activate_tab(tab_id, true);
         if let Some((ox, oy)) = origin {
             self.profile_ripple
-                .trigger(ox, oy, rgb, self.last_theme_dark.get());
+                .trigger(ox, oy, rgb, self.last_theme_dark.get(), strength_scale);
         }
         if std::env::var_os("PANE_PERF_LOG").is_some() {
             eprintln!(
@@ -4617,13 +4535,14 @@ impl BrowserController {
 
         let host = active_tab.as_ref().and_then(|tab| web_host(&tab.url));
         let global_on = self.shield.is_enabled();
-        set_left_button_text(
+        set_qs_tile_state(
             &self.settings_shield_btn,
             if global_on {
                 "Shield: On"
             } else {
                 "Shield: Off"
             },
+            global_on,
         );
         match host {
             Some(ref h) => {
@@ -4689,36 +4608,38 @@ impl BrowserController {
                 in_reader,
             )
         };
-        set_left_button_text(
+        set_qs_tile_state(
             &self.quick_reader_btn,
-            if in_reader {
-                "Exit Reader Mode (Ctrl+Alt+R)"
-            } else {
-                "Reader Mode (Ctrl+Alt+R)"
-            },
+            if in_reader { "Exit Reader" } else { "Reader" },
+            in_reader,
         );
         self.quick_reader_btn.set_sensitive(is_web_tab);
-        set_left_button_text(
+        set_qs_tile_state(
             &self.quick_dusk_btn,
             if dusk_global_on {
-                "Dusk Dark Web: On"
+                "Dusk: On"
             } else {
-                "Dusk Dark Web: Off"
+                "Dusk: Off"
             },
+            dusk_global_on,
         );
-        set_left_button_text(
-            &self.quick_bookmark_btn,
-            if is_bookmarked {
-                "Remove Bookmark (Ctrl+B)"
-            } else {
-                "Bookmark Page (Ctrl+B)"
-            },
-        );
-        self.quick_bookmark_btn.set_sensitive(
-            active_tab
-                .as_ref()
-                .is_some_and(|tab| !tab.url.trim().is_empty()),
-        );
+        {
+            let active_mode = self.inner.borrow().settings.theme.mode;
+            let has_custom = self
+                .inner
+                .borrow()
+                .settings
+                .theme
+                .active_custom_theme_id
+                .is_some();
+            for (mode, button) in &self.quick_theme_buttons {
+                if !has_custom && *mode == active_mode {
+                    button.add_css_class("selected");
+                } else {
+                    button.remove_css_class("selected");
+                }
+            }
+        }
         self.quick_reopen_btn.set_sensitive(has_closed);
         self.quick_curtain_btn.set_sensitive(is_web_tab);
         self.quick_webapp_btn.set_sensitive(is_web_tab);
@@ -5447,6 +5368,48 @@ fn build_https_interstitial(url: &str, on_continue: Rc<dyn Fn()>, on_back: Rc<dy
     page
 }
 
+fn qs_tile_button(icon_name: &str, text: &str) -> Button {
+    let row = GtkBox::new(Orientation::Horizontal, 8);
+    row.append(&icon_image(icon_name, 16));
+    let label = Label::new(Some(text));
+    label.set_halign(Align::Start);
+    label.set_hexpand(true);
+    label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    row.append(&label);
+    let button = Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("pane-qs-tile");
+    button.set_child(Some(&row));
+    button
+}
+
+fn qs_mini_button(icon_name: &str, text: &str) -> Button {
+    let col = GtkBox::new(Orientation::Vertical, 4);
+    col.set_halign(Align::Center);
+    col.append(&icon_image(icon_name, 16));
+    let label = Label::new(Some(text));
+    label.add_css_class("pane-qs-mini-label");
+    col.append(&label);
+    let button = Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("pane-qs-mini");
+    button.set_child(Some(&col));
+    button
+}
+
+fn set_qs_tile_state(button: &Button, text: &str, active: bool) {
+    if let Some(row) = button.child().and_then(|c| c.downcast::<GtkBox>().ok()) {
+        if let Some(label) = row.last_child().and_then(|c| c.downcast::<Label>().ok()) {
+            label.set_text(text);
+        }
+    }
+    if active {
+        button.add_css_class("active");
+    } else {
+        button.remove_css_class("active");
+    }
+}
+
 fn left_aligned_flat_button(text: &str, css_class: &str) -> Button {
     let label = Label::new(Some(text));
     label.set_halign(Align::Start);
@@ -5484,10 +5447,6 @@ fn web_host(url: &str) -> Option<String> {
     matches!(parsed.scheme(), "http" | "https")
         .then(|| normalized_host(url))
         .flatten()
-}
-
-fn preset_search_engine(index: u32) -> Option<SearchEngine> {
-    SearchEngine::all_presets().get(index as usize).cloned()
 }
 
 fn current_unix_time() -> u64 {
