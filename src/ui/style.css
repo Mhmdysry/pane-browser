@@ -309,6 +309,23 @@ button.pane-tab-select {
     font-weight: 650;
 }
 
+.pane-agent-pill {
+    padding: 2px 8px 2px 10px;
+    border-radius: 999px;
+    color: @pane_accent_fg;
+    background-color: @pane_accent;
+    font-size: 11px;
+    font-weight: 650;
+}
+
+.pane-agent-pill-btn {
+    padding: 2px 6px;
+    border-radius: 999px;
+    color: @pane_accent_fg;
+    font-size: 11px;
+    font-weight: 700;
+}
+
 .pane-shield-manager {
     padding: 24px;
     color: @pane_fg;

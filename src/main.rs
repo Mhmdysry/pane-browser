@@ -22,6 +22,16 @@ fn parse_webapp_url(args: &[std::ffi::OsString]) -> Option<String> {
 }
 
 fn main() -> glib::ExitCode {
+    if std::env::args_os().any(|arg| arg == "--mcp-stdio") {
+        return match core::mcp_bridge::run_stdio_server() {
+            Ok(()) => glib::ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("pane --mcp-stdio error: {err}");
+                glib::ExitCode::FAILURE
+            }
+        };
+    }
+
     let app = gtk4::Application::builder()
         .application_id("app.pane.Browser")
         .flags(ApplicationFlags::HANDLES_COMMAND_LINE)

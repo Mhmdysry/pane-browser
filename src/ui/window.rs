@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{hash_map::Entry as HashEntry, HashMap, HashSet};
+use std::collections::{hash_map::Entry as HashEntry, HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,6 +26,7 @@ use crate::core::curtain::{build_curtain_picker_js, CurtainStore};
 use crate::core::download_engine::{DownloadEngine, DownloadSettings};
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::internal_url::InternalRoute;
+use crate::core::mcp_bridge::{default_socket_path, McpBridgeHandle, McpResponse, PendingMcpCall};
 use crate::core::media_capture::{classify_media_url, CapturedMediaItem, SniffedMediaPayload};
 use crate::core::page_tools::{is_dusk_active_for_host, READER_MODE_TOGGLE_JS};
 use crate::core::pins::PinStore;
@@ -41,6 +42,7 @@ use crate::core::settings::{
 };
 use crate::core::spaces::{ProfileTintStrength, Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
 use crate::core::splits::{SplitAxis, SplitStore};
+use crate::core::sync::{default_sync_state_path, run_folder_sync};
 use crate::core::tab_model::{TabEntry, TabList};
 use crate::core::theme_model::{ProfileThemeOverride, ThemeMode};
 use crate::core::translate::{
@@ -48,6 +50,7 @@ use crate::core::translate::{
     RESTORE_ORIGINAL_TEXTS_JS,
 };
 use crate::core::userscripts::UserscriptStore;
+use crate::core::vault::{origin_for_url, probe_os_keyring_available, VaultState};
 use crate::core::webapp::{install_desktop_shortcut, validate_webapp_url};
 use crate::ui::curtain::CurtainManager;
 use crate::ui::downloads::DownloadManager;
@@ -67,8 +70,8 @@ use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
 use crate::ui::theme::SpaceThemeProvider;
 use crate::ui::translation_bar::{TranslationBar, TranslationBarCallbacks};
 use crate::ui::webview::{
-    apply_user_content_scripts, build_persistent_session, build_session_for_space, build_webview,
-    WebViewCallbacks,
+    apply_user_content_scripts, build_persistent_session, build_session_for_space,
+    build_vault_fill_js, build_webview, WebViewCallbacks,
 };
 use crate::ui::welcome::build_welcome_page;
 
@@ -106,6 +109,13 @@ struct WindowInner {
     pending_http: HashMap<Uuid, (String, String)>,
     blocked_sites: HashMap<Uuid, (String, BlockReason, String)>,
     pending_popup: Option<String>,
+    vault: Rc<RefCell<VaultState>>,
+    pending_vault_save: Option<(String, String, String)>,
+    mcp_handle: Option<McpBridgeHandle>,
+    mcp_consented_clients: HashMap<String, bool>,
+    mcp_consent_busy: bool,
+    mcp_pending_queue: VecDeque<PendingMcpCall>,
+    sync_in_flight: bool,
 }
 
 #[derive(Clone)]
@@ -139,6 +149,9 @@ struct BrowserController {
     site_info: SiteInfoPopover,
     popup_revealer: gtk4::Revealer,
     popup_label: Label,
+    vault_revealer: gtk4::Revealer,
+    vault_label: Label,
+    agent_pill: GtkBox,
     translation_bar: TranslationBar,
     progress_bar: ProgressBar,
     history_path: std::path::PathBuf,
@@ -240,6 +253,21 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let dusk = DuskManager::new(settings.dusk.clone(), theme_is_dark);
     let curtain = CurtainManager::new(CurtainStore::load(&CurtainStore::store_path()));
     let pins = PinStore::load(&PinStore::pins_path());
+    let mut initial_vault = VaultState::default();
+    if !incognito
+        && !is_webapp
+        && initial_vault.has_vault_file()
+        && initial_vault.file_uses_keyring_seal()
+        && probe_os_keyring_available()
+    {
+        let _ = initial_vault.unlock_with_os_keyring();
+    }
+    let vault = Rc::new(RefCell::new(initial_vault));
+    let mcp_handle = if !incognito && !is_webapp && settings.mcp.enabled {
+        McpBridgeHandle::start(default_socket_path()).ok()
+    } else {
+        None
+    };
     let shield = ShieldManager::new_with_additional_rules(
         restored_session.shield_enabled,
         restored_session.shield_paused_hosts.clone(),
@@ -511,6 +539,15 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let incognito_badge = Label::new(Some("Incognito"));
     incognito_badge.add_css_class("pane-incognito-badge");
     incognito_badge.set_visible(incognito);
+    let agent_pill = GtkBox::new(Orientation::Horizontal, 4);
+    agent_pill.add_css_class("pane-agent-pill");
+    let agent_pill_label = Label::new(Some("Coding Agent Active"));
+    let agent_disconnect_btn = Button::with_label("Disconnect");
+    agent_disconnect_btn.add_css_class("flat");
+    agent_disconnect_btn.add_css_class("pane-agent-pill-btn");
+    agent_pill.append(&agent_pill_label);
+    agent_pill.append(&agent_disconnect_btn);
+    agent_pill.set_visible(false);
     let webapp_open_full_btn = Button::with_label("Open in Pane");
     webapp_open_full_btn.add_css_class("flat");
     webapp_open_full_btn.add_css_class("pane-outlined-action");
@@ -539,6 +576,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         header_bar.set_title_widget(Some(&address_entry));
     }
     header_bar.pack_end(&end_toolbar_box);
+    header_bar.pack_end(&agent_pill);
     if incognito {
         header_bar.pack_end(&incognito_badge);
     }
@@ -579,6 +617,33 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     popup_row.append(&popup_dismiss_btn);
     popup_revealer.set_child(Some(&popup_row));
     main_col.append(&popup_revealer);
+
+    let vault_revealer = gtk4::Revealer::new();
+    vault_revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
+    vault_revealer.set_transition_duration(STRUCTURAL_MS);
+    vault_revealer.set_reveal_child(false);
+    vault_revealer.set_visible(false);
+    vault_revealer.connect_child_revealed_notify(|rev| {
+        if !rev.reveals_child() && !rev.is_child_revealed() {
+            rev.set_visible(false);
+        }
+    });
+    let vault_row = GtkBox::new(Orientation::Horizontal, 8);
+    vault_row.add_css_class("pane-popup-notice");
+    let vault_label = Label::new(Some(""));
+    vault_label.set_hexpand(true);
+    vault_label.set_halign(Align::Start);
+    let vault_save_btn = Button::with_label("Save Login");
+    vault_save_btn.add_css_class("flat");
+    vault_save_btn.add_css_class("pane-settings-action");
+    let vault_dismiss_btn = Button::with_label("Not Now");
+    vault_dismiss_btn.add_css_class("flat");
+    vault_dismiss_btn.add_css_class("pane-settings-action");
+    vault_row.append(&vault_label);
+    vault_row.append(&vault_save_btn);
+    vault_row.append(&vault_dismiss_btn);
+    vault_revealer.set_child(Some(&vault_row));
+    main_col.append(&vault_revealer);
 
     let autocomplete_box = GtkBox::new(Orientation::Vertical, 2);
     autocomplete_box.add_css_class("pane-autocomplete");
@@ -702,6 +767,13 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                 pending_http: HashMap::new(),
                 blocked_sites: HashMap::new(),
                 pending_popup: None,
+                vault,
+                pending_vault_save: None,
+                mcp_handle,
+                mcp_consented_clients: HashMap::new(),
+                mcp_consent_busy: false,
+                mcp_pending_queue: VecDeque::new(),
+                sync_in_flight: false,
             })),
             shield,
             dusk,
@@ -806,10 +878,21 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                             }
                         })
                     },
+                    on_vault_action: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.handle_site_info_vault_action();
+                            }
+                        })
+                    },
                 },
             ),
             popup_revealer,
             popup_label,
+            vault_revealer,
+            vault_label,
+            agent_pill,
             translation_bar,
             progress_bar,
             history_path,
@@ -990,6 +1073,45 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         popup_dismiss_btn.connect_clicked(move |_| {
             ctrl.inner.borrow_mut().pending_popup = None;
             ctrl.popup_revealer.set_reveal_child(false);
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        vault_save_btn.connect_clicked(move |_| {
+            ctrl.save_pending_vault_credential();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        vault_dismiss_btn.connect_clicked(move |_| {
+            ctrl.inner.borrow_mut().pending_vault_save = None;
+            ctrl.vault_revealer.set_reveal_child(false);
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        agent_disconnect_btn.connect_clicked(move |_| {
+            ctrl.disconnect_mcp_agent();
+        });
+    }
+    {
+        let weak = Rc::downgrade(&controller);
+        glib::timeout_add_local(Duration::from_millis(50), move || {
+            let Some(ctrl) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            ctrl.poll_mcp_bridge();
+            glib::ControlFlow::Continue
+        });
+    }
+    {
+        let weak = Rc::downgrade(&controller);
+        glib::timeout_add_local(Duration::from_secs(5), move || {
+            let Some(ctrl) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            ctrl.maybe_trigger_periodic_sync();
+            glib::ControlFlow::Continue
         });
     }
     controller.wire_shortcuts();
@@ -3669,6 +3791,29 @@ impl BrowserController {
                 return Some(root);
             }
         }
+        if route == InternalRoute::Vault {
+            if let Some(handle) = existing {
+                self.stage.remove_internal(tab_id, &handle.root);
+            }
+            let weak = self.self_weak.clone();
+            let vault_rc = self.inner.borrow().vault.clone();
+            let root = crate::ui::vault_page::build(
+                vault_rc,
+                crate::ui::vault_page::VaultPageCallbacks {
+                    on_open_sync_settings: Rc::new(move || {
+                        if let Some(ctrl) = weak.upgrade() {
+                            ctrl.navigate_active(InternalRoute::SettingsSync.url());
+                        }
+                    }),
+                },
+            );
+            let handle = SettingsPageHandle::from_root(root);
+            let root = handle.root.clone();
+            let mut inner = self.inner.borrow_mut();
+            inner.internal_views.insert(tab_id, handle);
+            inner.internal_routes.insert(tab_id, route);
+            return Some(root);
+        }
         let blocked_entry = if route == InternalRoute::Shield {
             self.inner.borrow().blocked_sites.get(&tab_id).cloned()
         } else {
@@ -3676,6 +3821,7 @@ impl BrowserController {
         };
         if existing_route == Some(route)
             && route != InternalRoute::Bookmarks
+            && route != InternalRoute::Vault
             && blocked_entry.is_none()
         {
             return existing.map(|handle| handle.root);
@@ -3832,6 +3978,30 @@ impl BrowserController {
                 controller.refresh_chrome();
             }
         });
+        let weak = self.self_weak.clone();
+        let on_vault_unlock_keyring = Rc::new(move || {
+            weak.upgrade()
+                .ok_or_else(|| "Browser window is no longer available.".to_string())?
+                .unlock_vault_keyring()
+        });
+        let weak = self.self_weak.clone();
+        let on_vault_lock = Rc::new(move || {
+            if let Some(controller) = weak.upgrade() {
+                controller.lock_vault();
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_sync_now = Rc::new(move || {
+            weak.upgrade()
+                .ok_or_else(|| "Browser window is no longer available.".to_string())?
+                .sync_now_blocking()
+        });
+        let weak = self.self_weak.clone();
+        let on_mcp_toggle = Rc::new(move |enabled: bool| {
+            weak.upgrade()
+                .ok_or_else(|| "Browser window is no longer available.".to_string())?
+                .toggle_mcp_bridge(enabled)
+        });
         let (
             spaces,
             active_space_id,
@@ -3842,6 +4012,8 @@ impl BrowserController {
             userscript_store,
             blocked_count,
             blocked_site,
+            vault_unlocked,
+            vault_backend_label,
         ) = {
             let inner = self.inner.borrow();
             let blocked_count = inner
@@ -3853,6 +4025,7 @@ impl BrowserController {
                 .map(|list| list.domains.len())
                 .sum::<usize>()
                 + inner.website_blocker.custom_blocked_domains.len();
+            let vault_borrow = inner.vault.borrow();
             (
                 inner.spaces.spaces().to_vec(),
                 inner.active_space_id,
@@ -3863,6 +4036,8 @@ impl BrowserController {
                 inner.userscripts.clone(),
                 blocked_count,
                 blocked_entry.map(|(host, reason, _)| (host, reason)),
+                vault_borrow.is_unlocked(),
+                vault_borrow.backend().display_name().to_string(),
             )
         };
         let curtain_store = self.curtain.store_snapshot();
@@ -3890,6 +4065,13 @@ impl BrowserController {
                 on_delete_space,
                 on_switch_space,
                 on_curtain_change,
+                vault_unlocked,
+                vault_backend_label,
+                on_vault_unlock_keyring,
+                on_vault_lock,
+                on_sync_now,
+                on_mcp_toggle,
+                mcp_socket_path: default_socket_path().display().to_string(),
                 spaces,
                 active_space_id,
                 curtain_store,
@@ -4077,6 +4259,7 @@ impl BrowserController {
             let ctrl_media = self.clone();
             let ctrl_gm = self.clone();
             let ctrl_curtain = self.clone();
+            let ctrl_vault = self.clone();
             let userscripts = self.inner.borrow().userscripts.scripts.clone();
 
             WebViewCallbacks {
@@ -4214,6 +4397,9 @@ impl BrowserController {
                 }),
                 on_curtain_message: Rc::new(move |id, raw| {
                     ctrl_curtain.handle_curtain_message(id, raw);
+                }),
+                on_vault_capture: Rc::new(move |id, raw| {
+                    ctrl_vault.handle_vault_capture(id, raw);
                 }),
                 userscripts,
             }
@@ -4658,6 +4844,14 @@ impl BrowserController {
             })
             .unwrap_or(0);
         self.sync_media_popover();
+        let (vault_matches, vault_unlocked) = {
+            let inner = self.inner.borrow();
+            let vault = inner.vault.borrow();
+            let matches = active_tab
+                .as_ref()
+                .map_or(0, |tab| vault.matching_origins(&tab.url).len());
+            (matches, vault.is_unlocked())
+        };
         self.site_info.update(SiteInfoState {
             host: host.as_deref(),
             is_https: active_tab
@@ -4672,6 +4866,8 @@ impl BrowserController {
             dusk_excluded,
             curtain_count,
             media_count,
+            vault_matches,
+            vault_unlocked,
         });
     }
 
@@ -5291,6 +5487,702 @@ impl BrowserController {
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
                 });
             }
+        }
+    }
+
+    fn handle_vault_capture(&self, _tab_id: Uuid, raw_json: String) {
+        #[derive(serde::Deserialize)]
+        struct VaultCapturePayload {
+            origin: String,
+            username: String,
+            password: String,
+        }
+
+        if self.inner.borrow().is_incognito {
+            return;
+        }
+        let Ok(payload) = serde_json::from_str::<VaultCapturePayload>(&raw_json) else {
+            return;
+        };
+        let Some(origin) = origin_for_url(&payload.origin) else {
+            return;
+        };
+        let user = payload.username.trim().to_string();
+        if user.is_empty() || payload.password.is_empty() {
+            return;
+        }
+
+        // Skip prompt if exact login is already stored in unlocked vault.
+        {
+            let inner = self.inner.borrow();
+            let vault = inner.vault.borrow();
+            if vault.is_unlocked() {
+                let unchanged = vault
+                    .matching_origins(&origin)
+                    .into_iter()
+                    .find(|m| m.username == user)
+                    .and_then(|m| vault.get_secret(m.id))
+                    .is_some_and(|entry| entry.password == payload.password);
+                if unchanged {
+                    return;
+                }
+            }
+        }
+
+        let host = normalized_host(&origin).unwrap_or_else(|| origin.clone());
+        self.vault_label.set_text(&format!(
+            "Save login for {host} ({user}) to Password Vault?"
+        ));
+        self.inner.borrow_mut().pending_vault_save = Some((origin, user, payload.password));
+        self.vault_revealer.set_visible(true);
+        self.vault_revealer.set_reveal_child(true);
+    }
+
+    fn save_pending_vault_credential(&self) {
+        let Some((origin, username, password)) = self.inner.borrow_mut().pending_vault_save.take()
+        else {
+            self.vault_revealer.set_reveal_child(false);
+            return;
+        };
+        self.vault_revealer.set_reveal_child(false);
+        let vault_rc = self.inner.borrow().vault.clone();
+        let save_res = {
+            let mut vault = vault_rc.borrow_mut();
+            if !vault.is_unlocked() && probe_os_keyring_available() {
+                let _ = vault.unlock_with_os_keyring();
+            }
+            if !vault.is_unlocked() {
+                Err("locked".to_string())
+            } else {
+                vault.upsert(&origin, &username, &password, "").map(|_| ())
+            }
+        };
+        if let Err(err) = save_res {
+            if err == "locked" {
+                self.open_url_in_new_tab(InternalRoute::Vault.url().to_string());
+            } else {
+                eprintln!("pane: failed saving credential: {err}");
+            }
+        } else {
+            self.refresh_chrome();
+        }
+    }
+
+    fn handle_site_info_vault_action(&self) {
+        let active_url = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .map(|t| t.url.clone())
+            .unwrap_or_default();
+        let vault_rc = self.inner.borrow().vault.clone();
+        {
+            let mut vault = vault_rc.borrow_mut();
+            if !vault.is_unlocked()
+                && vault.file_uses_keyring_seal()
+                && probe_os_keyring_available()
+            {
+                let _ = vault.unlock_with_os_keyring();
+            }
+            if !vault.is_unlocked() {
+                drop(vault);
+                self.navigate_active(InternalRoute::Vault.url());
+                return;
+            }
+        }
+        let matches = vault_rc.borrow().matching_origins(&active_url);
+        if matches.is_empty() {
+            self.open_url_in_new_tab(InternalRoute::Vault.url().to_string());
+            return;
+        }
+        if matches.len() == 1 {
+            self.fill_vault_entry_in_active_tab(matches[0].id);
+            return;
+        }
+        let body = GtkBox::new(Orientation::Vertical, 6);
+        let selected = Rc::new(Cell::new(matches[0].id));
+        for meta in &matches {
+            let btn = Button::with_label(&format!("{} ({})", meta.username, meta.origin));
+            btn.add_css_class("flat");
+            btn.add_css_class("pane-outlined-action");
+            let id = meta.id;
+            let sel = Rc::clone(&selected);
+            let ctrl = self.clone();
+            btn.connect_clicked(move |b| {
+                sel.set(id);
+                ctrl.fill_vault_entry_in_active_tab(id);
+                if let Some(win) = b.root().and_then(|r| r.downcast::<gtk4::Window>().ok()) {
+                    win.close();
+                }
+            });
+            body.append(&btn);
+        }
+        let ctrl = self.clone();
+        present_action_modal(
+            Some(self.window.upcast_ref::<gtk4::Window>()),
+            "Choose Saved Login",
+            Some("Select an account to fill into the active page."),
+            &body,
+            "Fill First Login",
+            false,
+            move || {
+                ctrl.fill_vault_entry_in_active_tab(selected.get());
+            },
+        );
+    }
+
+    fn fill_vault_entry_in_active_tab(&self, id: Uuid) {
+        let Some(entry) = self.inner.borrow().vault.borrow().get_secret(id) else {
+            return;
+        };
+        let Some(webview) = self.active_webview() else {
+            return;
+        };
+        let js = build_vault_fill_js(&entry.username, &entry.password);
+        let site_info = self.site_info.clone();
+        let username = entry.username.clone();
+        webview.evaluate_javascript(
+            &js,
+            None,
+            None,
+            None::<&gtk4::gio::Cancellable>,
+            move |res| {
+                let filled = res.ok().is_some_and(|v| v.to_boolean());
+                site_info.set_status_message(&if filled {
+                    format!("Filled login for {username}.")
+                } else {
+                    "No visible login form detected on this page.".to_string()
+                });
+            },
+        );
+    }
+
+    fn unlock_vault_keyring(&self) -> Result<(), String> {
+        let vault_rc = self.inner.borrow().vault.clone();
+        let res = vault_rc.borrow_mut().unlock_with_os_keyring();
+        if res.is_ok() {
+            self.refresh_chrome();
+        }
+        res
+    }
+
+    fn lock_vault(&self) {
+        let vault_rc = self.inner.borrow().vault.clone();
+        vault_rc.borrow_mut().lock();
+        self.refresh_chrome();
+    }
+
+    fn toggle_mcp_bridge(&self, enabled: bool) -> Result<String, String> {
+        let mut inner = self.inner.borrow_mut();
+        if enabled {
+            if inner.is_incognito || inner.is_webapp {
+                return Err(
+                    "Coding Agent MCP is unavailable in Incognito or WebApp windows.".to_string(),
+                );
+            }
+            if inner.mcp_handle.is_none() {
+                inner.mcp_handle = Some(McpBridgeHandle::start(default_socket_path())?);
+            }
+            Ok("Listening on local 0600 socket".to_string())
+        } else {
+            inner.mcp_handle = None;
+            inner.mcp_consented_clients.clear();
+            inner.mcp_consent_busy = false;
+            while let Some(pending) = inner.mcp_pending_queue.pop_front() {
+                let _ = pending.responder.send(McpResponse {
+                    id: pending.request.id,
+                    ok: false,
+                    result: serde_json::Value::Null,
+                    error: Some("Coding Agent MCP disabled by user.".to_string()),
+                });
+            }
+            drop(inner);
+            self.agent_pill.set_visible(false);
+            Ok("Disabled (opt-in)".to_string())
+        }
+    }
+
+    fn disconnect_mcp_agent(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.mcp_consented_clients.clear();
+        while let Some(pending) = inner.mcp_pending_queue.pop_front() {
+            let _ = pending.responder.send(McpResponse {
+                id: pending.request.id,
+                ok: false,
+                result: serde_json::Value::Null,
+                error: Some("Coding Agent disconnected by user.".to_string()),
+            });
+        }
+        drop(inner);
+        self.agent_pill.set_visible(false);
+    }
+
+    fn poll_mcp_bridge(&self) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            let mut incoming = Vec::new();
+            if let Some(handle) = inner.mcp_handle.as_ref() {
+                while let Some(call) = handle.try_recv() {
+                    incoming.push(call);
+                }
+            }
+            for call in incoming {
+                inner.mcp_pending_queue.push_back(call);
+            }
+        }
+        self.process_next_mcp_call();
+    }
+
+    fn process_next_mcp_call(&self) {
+        loop {
+            let call = {
+                let mut inner = self.inner.borrow_mut();
+                if inner.mcp_consent_busy {
+                    return;
+                }
+                inner.mcp_pending_queue.pop_front()
+            };
+            let Some(call) = call else {
+                return;
+            };
+            let client = call.request.client_name.clone();
+            let decision = self
+                .inner
+                .borrow()
+                .mcp_consented_clients
+                .get(&client)
+                .copied();
+            match decision {
+                Some(true) => {
+                    self.execute_mcp_call(call);
+                }
+                Some(false) => {
+                    let _ = call.responder.send(McpResponse {
+                        id: call.request.id,
+                        ok: false,
+                        result: serde_json::Value::Null,
+                        error: Some(format!(
+                            "Access denied for coding agent '{client}' in this session."
+                        )),
+                    });
+                }
+                None => {
+                    self.inner.borrow_mut().mcp_consent_busy = true;
+                    let body = GtkBox::new(Orientation::Vertical, 6);
+                    let detail = Label::new(Some(&format!(
+                        "Client \"{client}\" requested tool \"{}\" via the local Pane MCP socket.\n\nGranting session access allows reading open non-incognito tab URLs, visible page text, and running eval_js until you click Disconnect.",
+                        call.request.tool
+                    )));
+                    detail.set_wrap(true);
+                    detail.set_max_width_chars(54);
+                    detail.set_halign(Align::Start);
+                    body.append(&detail);
+
+                    let decided = Rc::new(Cell::new(false));
+                    let call_slot = Rc::new(RefCell::new(Some(call)));
+                    let ctrl = self.clone();
+                    let client_for_allow = client.clone();
+                    let decided_allow = Rc::clone(&decided);
+                    let call_for_allow = Rc::clone(&call_slot);
+
+                    let modal = present_action_modal(
+                        Some(self.window.upcast_ref::<gtk4::Window>()),
+                        "Allow Coding Agent Access?",
+                        Some("Opt-in local MCP session approval."),
+                        &body,
+                        "Allow for Session",
+                        false,
+                        move || {
+                            decided_allow.set(true);
+                            {
+                                let mut inner = ctrl.inner.borrow_mut();
+                                inner.mcp_consented_clients.insert(client_for_allow, true);
+                                inner.mcp_consent_busy = false;
+                            }
+                            ctrl.agent_pill.set_visible(true);
+                            if let Some(pending) = call_for_allow.borrow_mut().take() {
+                                ctrl.execute_mcp_call(pending);
+                            }
+                            ctrl.process_next_mcp_call();
+                        },
+                    );
+                    let ctrl_deny = self.clone();
+                    modal.connect_destroy(move |_| {
+                        if !decided.get() {
+                            {
+                                let mut inner = ctrl_deny.inner.borrow_mut();
+                                inner.mcp_consented_clients.insert(client.clone(), false);
+                                inner.mcp_consent_busy = false;
+                            }
+                            if let Some(pending) = call_slot.borrow_mut().take() {
+                                let _ = pending.responder.send(McpResponse {
+                                    id: pending.request.id,
+                                    ok: false,
+                                    result: serde_json::Value::Null,
+                                    error: Some(
+                                        "User declined Coding Agent MCP session request."
+                                            .to_string(),
+                                    ),
+                                });
+                            }
+                            ctrl_deny.process_next_mcp_call();
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+    }
+
+    fn execute_mcp_call(&self, call: PendingMcpCall) {
+        let req = call.request;
+        let reply = |ok: bool, result: serde_json::Value, error: Option<String>| {
+            let _ = call.responder.send(McpResponse {
+                id: req.id,
+                ok,
+                result,
+                error,
+            });
+        };
+
+        match req.tool.as_str() {
+            "list_tabs" => {
+                let inner = self.inner.borrow();
+                if inner.is_incognito {
+                    reply(
+                        false,
+                        serde_json::Value::Null,
+                        Some("Incognito windows do not expose tabs to MCP agents.".to_string()),
+                    );
+                    return;
+                }
+                let active_id = inner.tabs.active_id();
+                let list: Vec<serde_json::Value> = inner
+                    .tabs
+                    .tabs()
+                    .iter()
+                    .map(|t| {
+                        serde_json::json!({
+                            "id": t.id.to_string(),
+                            "space_id": t.space_id.to_string(),
+                            "title": t.title,
+                            "url": t.url,
+                            "is_active": Some(t.id) == active_id,
+                        })
+                    })
+                    .collect();
+                reply(true, serde_json::Value::Array(list), None);
+            }
+            "get_active_tab" => {
+                let inner = self.inner.borrow();
+                if inner.is_incognito {
+                    reply(
+                        false,
+                        serde_json::Value::Null,
+                        Some("Incognito tabs are hidden from MCP agents.".to_string()),
+                    );
+                    return;
+                }
+                if let Some(tab) = inner.tabs.active() {
+                    reply(
+                        true,
+                        serde_json::json!({
+                            "id": tab.id.to_string(),
+                            "space_id": tab.space_id.to_string(),
+                            "title": tab.title,
+                            "url": tab.url,
+                        }),
+                        None,
+                    );
+                } else {
+                    reply(
+                        false,
+                        serde_json::Value::Null,
+                        Some("No active tab.".to_string()),
+                    );
+                }
+            }
+            "open_url" => {
+                let raw_url = req
+                    .args
+                    .get("url")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let allowed = InternalRoute::parse(raw_url).is_some()
+                    || url::Url::parse(raw_url)
+                        .ok()
+                        .is_some_and(|u| matches!(u.scheme(), "http" | "https"));
+                if !allowed {
+                    reply(
+                        false,
+                        serde_json::Value::Null,
+                        Some("URL must use http://, https://, or pane://.".to_string()),
+                    );
+                    return;
+                }
+                let opened = raw_url.to_string();
+                self.open_url_in_new_tab(opened.clone());
+                reply(true, serde_json::json!({ "opened": opened }), None);
+            }
+            "read_page_text" | "eval_js" => {
+                let target_id = req
+                    .args
+                    .get("tab_id")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok());
+                let (webview, url, is_incognito) = {
+                    let inner = self.inner.borrow();
+                    if inner.is_incognito {
+                        (None, String::new(), true)
+                    } else {
+                        let tab = match target_id {
+                            Some(id) => inner.tabs.get(id),
+                            None => inner.tabs.active(),
+                        };
+                        match tab {
+                            Some(t) => (inner.webviews.get(&t.id).cloned(), t.url.clone(), false),
+                            None => (None, String::new(), false),
+                        }
+                    }
+                };
+                if is_incognito {
+                    reply(
+                        false,
+                        serde_json::Value::Null,
+                        Some("Incognito tabs are hidden from MCP agents.".to_string()),
+                    );
+                    return;
+                }
+                if InternalRoute::parse(&url).is_some() {
+                    reply(
+                        false,
+                        serde_json::Value::Null,
+                        Some("Internal pane:// pages do not allow page script access.".to_string()),
+                    );
+                    return;
+                }
+                let Some(wv) = webview else {
+                    reply(
+                        false,
+                        serde_json::Value::Null,
+                        Some("Target tab has no loaded web page.".to_string()),
+                    );
+                    return;
+                };
+                let script = if req.tool == "read_page_text" {
+                    "(function(){ return JSON.stringify({ title: document.title || '', url: location.href, text: (document.body && document.body.innerText) ? document.body.innerText : '' }); })()".to_string()
+                } else {
+                    let user_js = req
+                        .args
+                        .get("script")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if user_js.trim().is_empty() {
+                        reply(
+                            false,
+                            serde_json::Value::Null,
+                            Some("Missing 'script' argument.".to_string()),
+                        );
+                        return;
+                    }
+                    let escaped =
+                        serde_json::to_string(user_js).unwrap_or_else(|_| "\"\"".to_string());
+                    format!(
+                        "(function(){{ try {{ const r = eval({escaped}); return JSON.stringify(r === undefined ? null : r); }} catch(e) {{ return JSON.stringify({{ __paneEvalError: String(e) }}); }} }})()"
+                    )
+                };
+                let responder = call.responder;
+                let req_id = req.id;
+                wv.evaluate_javascript(
+                    &script,
+                    None,
+                    None,
+                    None::<&gtk4::gio::Cancellable>,
+                    move |res| match res {
+                        Ok(val) => {
+                            let s = val.to_str().to_string();
+                            let parsed: serde_json::Value =
+                                serde_json::from_str(&s).unwrap_or(serde_json::Value::String(s));
+                            if let Some(err_msg) = parsed
+                                .get("__paneEvalError")
+                                .and_then(serde_json::Value::as_str)
+                            {
+                                let _ = responder.send(McpResponse {
+                                    id: req_id,
+                                    ok: false,
+                                    result: serde_json::Value::Null,
+                                    error: Some(err_msg.to_string()),
+                                });
+                            } else {
+                                let _ = responder.send(McpResponse {
+                                    id: req_id,
+                                    ok: true,
+                                    result: parsed,
+                                    error: None,
+                                });
+                            }
+                        }
+                        Err(err) => {
+                            let _ = responder.send(McpResponse {
+                                id: req_id,
+                                ok: false,
+                                result: serde_json::Value::Null,
+                                error: Some(format!("WebView JS error: {err}")),
+                            });
+                        }
+                    },
+                );
+            }
+            other => {
+                reply(
+                    false,
+                    serde_json::Value::Null,
+                    Some(format!("Unknown MCP tool '{other}'.")),
+                );
+            }
+        }
+    }
+
+    fn maybe_trigger_periodic_sync(&self) {
+        let should_run = {
+            let inner = self.inner.borrow();
+            if inner.is_incognito
+                || inner.is_webapp
+                || inner.sync_in_flight
+                || !inner.settings.sync.enabled
+            {
+                false
+            } else if inner
+                .settings
+                .sync
+                .folder_path
+                .as_deref()
+                .is_none_or(|p| p.trim().is_empty())
+            {
+                false
+            } else {
+                let now = current_unix_time();
+                let last = inner.settings.sync.last_sync_unix.unwrap_or(0);
+                now.saturating_sub(last) >= inner.settings.sync.interval_secs.max(15)
+            }
+        };
+        if !should_run {
+            return;
+        }
+        let (sync_cfg, mut spaces, mut pins, mut bookmarks, mut settings, mut curtain) = {
+            let mut inner = self.inner.borrow_mut();
+            inner.sync_in_flight = true;
+            inner.settings.sync.ensure_device_id();
+            (
+                inner.settings.sync.clone(),
+                inner.spaces.clone(),
+                inner.pins.clone(),
+                inner.bookmarks.clone(),
+                inner.settings.clone(),
+                self.curtain.store_snapshot(),
+            )
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let shadow_path = default_sync_state_path();
+            let res = run_folder_sync(
+                &sync_cfg,
+                &shadow_path,
+                &mut spaces,
+                &mut pins,
+                &mut bookmarks,
+                &mut curtain,
+                &mut settings,
+            );
+            let _ = tx.send((res, spaces, pins, bookmarks, curtain, settings));
+        });
+        let weak = self.self_weak.clone();
+        glib::timeout_add_local(Duration::from_millis(40), move || match rx.try_recv() {
+            Ok((res, spaces, pins, bookmarks, curtain, settings)) => {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.apply_sync_outcome(res, spaces, pins, bookmarks, curtain, settings);
+                }
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                if let Some(ctrl) = weak.upgrade() {
+                    ctrl.inner.borrow_mut().sync_in_flight = false;
+                }
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    fn sync_now_blocking(&self) -> Result<String, String> {
+        let (sync_cfg, mut spaces, mut pins, mut bookmarks, mut settings, mut curtain) = {
+            let mut inner = self.inner.borrow_mut();
+            inner.settings.sync.ensure_device_id();
+            (
+                inner.settings.sync.clone(),
+                inner.spaces.clone(),
+                inner.pins.clone(),
+                inner.bookmarks.clone(),
+                inner.settings.clone(),
+                self.curtain.store_snapshot(),
+            )
+        };
+        let shadow_path = default_sync_state_path();
+        let res = run_folder_sync(
+            &sync_cfg,
+            &shadow_path,
+            &mut spaces,
+            &mut pins,
+            &mut bookmarks,
+            &mut curtain,
+            &mut settings,
+        );
+        self.apply_sync_outcome(res.clone(), spaces, pins, bookmarks, curtain, settings);
+        res.map(|report| {
+            if report.warnings.is_empty() {
+                format!(
+                    "Synced {} scopes ({} items)",
+                    report.merged_scopes, report.merged_items
+                )
+            } else {
+                format!("Synced with warnings: {}", report.warnings.join("; "))
+            }
+        })
+    }
+
+    fn apply_sync_outcome(
+        &self,
+        outcome: Result<crate::core::sync::SyncReport, String>,
+        spaces: SpaceStore,
+        pins: PinStore,
+        bookmarks: BookmarkStore,
+        curtain: CurtainStore,
+        mut settings: Settings,
+    ) {
+        let now = current_unix_time();
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.sync_in_flight = false;
+            if outcome.is_ok() {
+                settings.sync.last_sync_unix = Some(now);
+                inner.spaces = spaces.clone();
+                inner.pins = pins.clone();
+                inner.bookmarks = bookmarks.clone();
+                inner.settings = settings.clone();
+            } else {
+                inner.settings.sync.last_sync_unix = Some(now);
+            }
+        }
+        if outcome.is_ok() {
+            save_spaces(&spaces);
+            save_pins(&pins);
+            let _ = bookmarks.save(&BookmarkStore::bookmarks_path());
+            let _ = curtain.save(&CurtainStore::store_path());
+            let _ = save_settings(&settings_path(), &settings);
+            self.curtain.update_store(curtain);
+            self.apply_settings(settings);
         }
     }
 }

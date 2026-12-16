@@ -14,6 +14,7 @@ pub struct SiteInfoCallbacks {
     pub on_reset_curtain: Rc<dyn Fn()>,
     pub on_create_webapp: Rc<dyn Fn()>,
     pub on_open_media: Rc<dyn Fn()>,
+    pub on_vault_action: Rc<dyn Fn()>,
 }
 
 pub struct SiteInfoState<'a> {
@@ -26,6 +27,8 @@ pub struct SiteInfoState<'a> {
     pub dusk_excluded: bool,
     pub curtain_count: usize,
     pub media_count: usize,
+    pub vault_matches: usize,
+    pub vault_unlocked: bool,
 }
 
 #[derive(Clone)]
@@ -41,6 +44,7 @@ pub struct SiteInfoPopover {
     curtain_reset: Button,
     webapp: Button,
     media: Button,
+    vault: Button,
     clear: Button,
     status: Label,
 }
@@ -159,6 +163,23 @@ impl SiteInfoPopover {
             });
         }
 
+        let vault = Button::with_label("Password Vault…");
+        vault.add_css_class("flat");
+        vault.add_css_class("pane-settings-action");
+        {
+            let cb = callbacks.on_vault_action;
+            let pop = content.clone();
+            vault.connect_clicked(move |_| {
+                if let Some(p) = pop
+                    .ancestor(Popover::static_type())
+                    .and_downcast::<Popover>()
+                {
+                    p.popdown();
+                }
+                cb();
+            });
+        }
+
         let clear = Button::with_label("Clear Cookies & Site Data for This Site");
         clear.add_css_class("flat");
         clear.add_css_class("pane-settings-action");
@@ -183,6 +204,7 @@ impl SiteInfoPopover {
         content.append(&curtain_reset);
         content.append(&webapp);
         content.append(&media);
+        content.append(&vault);
         content.append(&clear);
         content.append(&status);
 
@@ -202,6 +224,7 @@ impl SiteInfoPopover {
             curtain_reset,
             webapp,
             media,
+            vault,
             clear,
             status,
         }
@@ -224,6 +247,8 @@ impl SiteInfoPopover {
             self.webapp.set_sensitive(false);
             self.media.set_sensitive(false);
             self.media.set_label("Captured Media…");
+            self.vault.set_label("Open Password Vault…");
+            self.vault.set_sensitive(true);
             self.clear.set_sensitive(false);
             return;
         };
@@ -263,6 +288,14 @@ impl SiteInfoPopover {
         } else {
             "Captured Media…".to_string()
         });
+        self.vault.set_label(&if !state.vault_unlocked {
+            "Unlock Vault to Autofill…".to_string()
+        } else if state.vault_matches > 0 {
+            format!("Fill Saved Login ({})…", state.vault_matches)
+        } else {
+            "Open Password Vault…".to_string()
+        });
+        self.vault.set_sensitive(true);
         self.shield.set_sensitive(true);
         self.bookmark.set_sensitive(true);
         self.webapp.set_sensitive(true);

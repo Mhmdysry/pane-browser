@@ -381,6 +381,11 @@ impl SpaceStore {
         true
     }
 
+    pub fn replace_synced(&mut self, next: Vec<Space>) {
+        self.spaces = next;
+        self.ensure_personal();
+    }
+
     fn ensure_personal(&mut self) {
         let mut seen = HashSet::new();
         self.spaces.retain(|space| seen.insert(space.id));

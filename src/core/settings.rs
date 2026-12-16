@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::core::download_engine::DownloadSettings;
+use crate::core::mcp_bridge::McpSettings;
+use crate::core::sync::SyncSettings;
 use crate::core::theme_model::ThemeSettings;
 use crate::core::translate::TranslationSettings;
 
@@ -267,6 +269,10 @@ pub struct Settings {
     pub translation: TranslationSettings,
     #[serde(default)]
     pub downloads: DownloadSettings,
+    #[serde(default)]
+    pub sync: SyncSettings,
+    #[serde(default)]
+    pub mcp: McpSettings,
 }
 
 impl Default for Settings {
@@ -285,6 +291,8 @@ impl Default for Settings {
             dusk: DuskSettings::default(),
             translation: TranslationSettings::default(),
             downloads: DownloadSettings::default(),
+            sync: SyncSettings::default(),
+            mcp: McpSettings::default(),
         }
     }
 }

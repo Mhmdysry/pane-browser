@@ -2,6 +2,7 @@ mod appearance;
 mod layout_tab;
 mod privacy_tab;
 mod profiles_tab;
+mod sync_tab;
 mod websites_tab;
 
 use std::cell::RefCell;
@@ -154,6 +155,29 @@ const SETTINGS_INDEX: &[SettingIndexItem] = &[
         keywords: "zoom font scale dusk paused sites overrides websites",
     },
     SettingIndexItem {
+        category: "Sync & AI",
+        route: InternalRoute::SettingsSync,
+        title: "Password Vault & OS Keyring",
+        subtitle: "Local AES-256-GCM credential vault backed by OS Keyring or Master Passphrase.",
+        keywords: "vault password keyring kwallet secret service autofill login",
+    },
+    SettingIndexItem {
+        category: "Sync & AI",
+        route: InternalRoute::SettingsSync,
+        title: "Peer-to-Peer Folder Sync (CRDT)",
+        subtitle:
+            "Sync Spaces, Pins, Bookmarks, Curtain rules, and Preferences via Syncthing/Nextcloud.",
+        keywords: "sync folder crdt syncthing nextcloud bookmarks pins spaces",
+    },
+    SettingIndexItem {
+        category: "Sync & AI",
+        route: InternalRoute::SettingsSync,
+        title: "Coding Agent MCP Socket",
+        subtitle:
+            "Opt-in 0600 local Unix domain socket and pane --mcp-stdio server with consent prompt.",
+        keywords: "mcp coding agent socket claude cursor stdio bridge",
+    },
+    SettingIndexItem {
         category: "Backup & Advanced",
         route: InternalRoute::SettingsBackup,
         title: "Encrypted Backup (.panebackup) & JSON Export",
@@ -205,6 +229,13 @@ pub struct SettingsPageCallbacks {
     pub on_delete_space: Rc<dyn Fn(Uuid)>,
     pub on_switch_space: SwitchSpaceFn,
     pub on_curtain_change: Rc<dyn Fn(CurtainStore)>,
+    pub vault_unlocked: bool,
+    pub vault_backend_label: String,
+    pub on_vault_unlock_keyring: Rc<dyn Fn() -> Result<(), String>>,
+    pub on_vault_lock: Rc<dyn Fn()>,
+    pub on_sync_now: Rc<dyn Fn() -> Result<String, String>>,
+    pub on_mcp_toggle: Rc<dyn Fn(bool) -> Result<String, String>>,
+    pub mcp_socket_path: String,
     pub spaces: Vec<Space>,
     pub active_space_id: Uuid,
     pub curtain_store: CurtainStore,
@@ -266,6 +297,13 @@ pub fn build_settings_page(
         on_delete_space,
         on_switch_space,
         on_curtain_change,
+        vault_unlocked,
+        vault_backend_label,
+        on_vault_unlock_keyring,
+        on_vault_lock,
+        on_sync_now,
+        on_mcp_toggle,
+        mcp_socket_path,
         spaces,
         active_space_id,
         curtain_store,
@@ -400,6 +438,11 @@ pub fn build_settings_page(
             InternalRoute::SettingsWebsites,
         ),
         (
+            "Sync & AI",
+            "pane-m3-sync-symbolic",
+            InternalRoute::SettingsSync,
+        ),
+        (
             "Backup & Advanced",
             "pane-restore-symbolic",
             InternalRoute::SettingsBackup,
@@ -452,6 +495,11 @@ pub fn build_settings_page(
             "Userscripts",
             "pane-m3-scripts-symbolic",
             InternalRoute::Scripts,
+        ),
+        (
+            "Password Vault",
+            "pane-m3-vault-symbolic",
+            InternalRoute::Vault,
         ),
     ] {
         let button = rail_nav_button(title, icon, false);
@@ -545,6 +593,26 @@ pub fn build_settings_page(
         on_route.clone(),
     ));
     stack.add_named(&wrap_scroller(&websites_content), Some("websites"));
+
+    let sync_content = build_page_container(
+        InternalRoute::SettingsSync.title(),
+        Some("Local Password Vault, peer-to-peer CRDT folder sync, and opt-in Coding Agent MCP."),
+    );
+    sync_content.append(&sync_tab::build(
+        &draft,
+        sync_tab::SyncTabCallbacks {
+            on_change: on_change.clone(),
+            on_route: on_route.clone(),
+            vault_unlocked,
+            vault_backend_label,
+            on_vault_unlock_keyring,
+            on_vault_lock,
+            on_sync_now,
+            on_mcp_toggle,
+            mcp_socket_path,
+        },
+    ));
+    stack.add_named(&wrap_scroller(&sync_content), Some("sync"));
 
     let advanced_content = build_page_container(
         "Backup & Advanced",

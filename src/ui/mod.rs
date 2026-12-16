@@ -19,6 +19,7 @@ pub mod site_info;
 pub mod split_stage;
 pub mod theme;
 pub mod translation_bar;
+pub mod vault_page;
 pub mod webview;
 pub mod welcome;
 pub mod window;

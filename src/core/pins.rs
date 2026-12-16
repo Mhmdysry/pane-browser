@@ -246,6 +246,19 @@ impl PinStore {
         self.folders.retain(|folder| folder.space_id != space_id);
         self.pins.retain(|pin| pin.space_id != space_id);
     }
+
+    pub fn folders(&self) -> &[PinFolder] {
+        &self.folders
+    }
+
+    pub fn pins(&self) -> &[PinEntry] {
+        &self.pins
+    }
+
+    pub fn replace_all(&mut self, folders: Vec<PinFolder>, pins: Vec<PinEntry>) {
+        self.folders = folders;
+        self.pins = pins;
+    }
 }
 
 #[cfg(test)]
