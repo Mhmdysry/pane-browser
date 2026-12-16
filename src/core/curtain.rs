@@ -14,6 +14,18 @@ pub struct CurtainStore {
     pub rules_by_host: BTreeMap<String, Vec<String>>,
 }
 
+fn normalize_curtain_host(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        normalized_host(trimmed)
+    } else {
+        normalized_host(&format!("https://{trimmed}"))
+    }
+}
+
 impl CurtainStore {
     pub fn store_path() -> PathBuf {
         data_dir().join("curtain_rules.json")
@@ -42,7 +54,7 @@ impl CurtainStore {
     }
 
     pub fn add_rule(&mut self, host: &str, raw_selector: &str) -> bool {
-        let Some(host) = normalized_host(host) else {
+        let Some(host) = normalize_curtain_host(host) else {
             return false;
         };
         let Some(selector) = sanitize_selector(raw_selector) else {
@@ -57,7 +69,7 @@ impl CurtainStore {
     }
 
     pub fn undo_last(&mut self, host: &str) -> Option<String> {
-        let host = normalized_host(host)?;
+        let host = normalize_curtain_host(host)?;
         let entry = self.rules_by_host.get_mut(&host)?;
         let popped = entry.pop();
         if entry.is_empty() {
@@ -67,7 +79,7 @@ impl CurtainStore {
     }
 
     pub fn remove_rule(&mut self, host: &str, selector: &str) -> bool {
-        let Some(host) = normalized_host(host) else {
+        let Some(host) = normalize_curtain_host(host) else {
             return false;
         };
         let Some(entry) = self.rules_by_host.get_mut(&host) else {
@@ -83,20 +95,20 @@ impl CurtainStore {
     }
 
     pub fn clear_host(&mut self, host: &str) -> bool {
-        let Some(host) = normalized_host(host) else {
+        let Some(host) = normalize_curtain_host(host) else {
             return false;
         };
         self.rules_by_host.remove(&host).is_some()
     }
 
     pub fn rules_for_host(&self, host: &str) -> &[String] {
-        normalized_host(host)
+        normalize_curtain_host(host)
             .and_then(|key| self.rules_by_host.get(&key).map(Vec::as_slice))
             .unwrap_or(&[])
     }
 
     pub fn build_css_for_url(&self, url: &str) -> Option<String> {
-        let host = normalized_host(url)?;
+        let host = normalize_curtain_host(url)?;
         let rules = self.rules_by_host.get(&host)?;
         if rules.is_empty() {
             return None;
