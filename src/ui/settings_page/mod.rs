@@ -28,10 +28,13 @@ use crate::core::translate::{validate_endpoint_url, TranslationProvider, SUPPORT
 use crate::core::userscripts::UserscriptStore;
 use crate::ui::icons::icon_image;
 use crate::ui::motion::STRUCTURAL_MS;
+use crate::ui::new_tab::SwitchSpaceFn;
 
 pub(super) type SettingsDraft = Rc<RefCell<Settings>>;
 pub(super) type RebuildCallback = Rc<dyn Fn()>;
 pub(super) type RebuildSlot = Rc<RefCell<Option<RebuildCallback>>>;
+pub type ProfileAppearanceFn =
+    Rc<dyn Fn(Uuid, Option<String>, ProfileTintStrength, Option<String>)>;
 
 pub struct SettingsPageCallbacks {
     pub on_change: Rc<dyn Fn(Settings)>,
@@ -49,10 +52,9 @@ pub struct SettingsPageCallbacks {
     pub on_userscripts_change: Rc<dyn Fn(UserscriptStore)>,
     pub on_create_space: Rc<dyn Fn(String, SpaceAccent, String, bool) -> Uuid>,
     pub on_update_space: Rc<dyn Fn(Uuid, String, SpaceAccent, String, bool)>,
-    pub on_update_profile_appearance:
-        Rc<dyn Fn(Uuid, Option<String>, ProfileTintStrength, Option<String>)>,
+    pub on_update_profile_appearance: ProfileAppearanceFn,
     pub on_delete_space: Rc<dyn Fn(Uuid)>,
-    pub on_switch_space: Rc<dyn Fn(Uuid, Option<(f64, f64)>)>,
+    pub on_switch_space: SwitchSpaceFn,
     pub on_curtain_change: Rc<dyn Fn(CurtainStore)>,
     pub spaces: Vec<Space>,
     pub active_space_id: Uuid,

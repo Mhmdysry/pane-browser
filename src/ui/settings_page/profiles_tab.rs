@@ -13,9 +13,10 @@ use crate::core::spaces::{
     SPACE_ICONS,
 };
 use crate::ui::icons::icon_image;
+use crate::ui::new_tab::SwitchSpaceFn;
 use crate::ui::theme::{color_dot, widget_center_in_window};
 
-use super::{pref_group, pref_row};
+use super::{pref_group, pref_row, ProfileAppearanceFn, RebuildCallback, RebuildSlot};
 
 #[derive(Clone)]
 pub(super) struct ProfilesTabCallbacks {
@@ -23,10 +24,9 @@ pub(super) struct ProfilesTabCallbacks {
     pub active_space_id: Uuid,
     pub on_create_space: Rc<dyn Fn(String, SpaceAccent, String, bool) -> Uuid>,
     pub on_update_space: Rc<dyn Fn(Uuid, String, SpaceAccent, String, bool)>,
-    pub on_update_profile_appearance:
-        Rc<dyn Fn(Uuid, Option<String>, ProfileTintStrength, Option<String>)>,
+    pub on_update_profile_appearance: ProfileAppearanceFn,
     pub on_delete_space: Rc<dyn Fn(Uuid)>,
-    pub on_switch_space: Rc<dyn Fn(Uuid, Option<(f64, f64)>)>,
+    pub on_switch_space: SwitchSpaceFn,
 }
 
 pub(super) fn build(callbacks: ProfilesTabCallbacks) -> GtkBox {
@@ -49,8 +49,8 @@ pub(super) fn build(callbacks: ProfilesTabCallbacks) -> GtkBox {
     root.append(&selector_wrap);
     root.append(&editor_host);
 
-    let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let render_fn: Rc<dyn Fn()> = Rc::new({
+    let rebuild: RebuildSlot = Rc::new(RefCell::new(None));
+    let render_fn: RebuildCallback = Rc::new({
         let spaces = spaces.clone();
         let active_space_id = active_space_id.clone();
         let selected_id = selected_id.clone();
@@ -167,7 +167,7 @@ fn build_profile_editor(
     active_space_id: Rc<Cell<Uuid>>,
     selected_id: Rc<Cell<Uuid>>,
     callbacks: ProfilesTabCallbacks,
-    rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
+    rebuild: RebuildSlot,
 ) {
     let name_entry = Entry::new();
     name_entry.set_text(&space.name);

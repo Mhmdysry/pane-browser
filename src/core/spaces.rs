@@ -84,6 +84,7 @@ impl SpaceAccent {
         }
     }
 
+    #[cfg(test)]
     pub fn wash_rgba(self, dark: bool) -> String {
         let Some((r, g, b)) = self.rgb() else {
             return "transparent".to_string();
@@ -92,6 +93,7 @@ impl SpaceAccent {
         format!("rgba({r}, {g}, {b}, {alpha:.2})")
     }
 
+    #[cfg(test)]
     pub fn ring_rgba(self) -> String {
         let Some((r, g, b)) = self.rgb() else {
             return "alpha(@window_fg_color, 0.32)".to_string();

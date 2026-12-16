@@ -9,7 +9,7 @@ use crate::core::internal_url::InternalRoute;
 use crate::core::settings::Settings;
 use crate::ui::icons::icon_button;
 
-use super::{edit, pref_group, pref_row, SettingsDraft};
+use super::{edit, pref_group, pref_row, RebuildCallback, RebuildSlot, SettingsDraft};
 
 pub(super) fn build(
     draft: &SettingsDraft,
@@ -23,8 +23,8 @@ pub(super) fn build(
     // 1. Curtain hidden elements per site
     let curtain_state = Rc::new(RefCell::new(curtain_store));
     let curtain_host = GtkBox::new(Orientation::Vertical, 10);
-    let render_curtain: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let curtain_fn: Rc<dyn Fn()> = Rc::new({
+    let render_curtain: RebuildSlot = Rc::new(RefCell::new(None));
+    let curtain_fn: RebuildCallback = Rc::new({
         let curtain_state = curtain_state.clone();
         let curtain_host = curtain_host.clone();
         let on_curtain_change = on_curtain_change.clone();
@@ -111,8 +111,8 @@ pub(super) fn build(
 
     // 2. Dusk paused sites & per-site zoom overrides
     let exceptions_host = GtkBox::new(Orientation::Vertical, 12);
-    let render_exceptions: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-    let exceptions_fn: Rc<dyn Fn()> = Rc::new({
+    let render_exceptions: RebuildSlot = Rc::new(RefCell::new(None));
+    let exceptions_fn: RebuildCallback = Rc::new({
         let draft = draft.clone();
         let on_change = on_change.clone();
         let exceptions_host = exceptions_host.clone();

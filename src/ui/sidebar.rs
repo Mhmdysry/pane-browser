@@ -14,6 +14,7 @@ use crate::core::spaces::{Space, SpaceAccent, SPACE_ICONS};
 use crate::core::splits::TabSplit;
 use crate::core::tab_model::TabEntry;
 use crate::ui::icons::{icon_button, icon_image};
+use crate::ui::new_tab::SwitchSpaceFn;
 use crate::ui::theme::{badge_tint_class, color_dot, widget_center_in_window};
 
 pub struct SidebarSnapshot {
@@ -48,7 +49,7 @@ pub struct SidebarCallbacks {
     pub on_move_tab_to_space: Rc<dyn Fn(Uuid, Uuid)>,
     pub on_split_with_tab: Rc<dyn Fn(Uuid)>,
     pub on_unsplit_tab: Rc<dyn Fn(Uuid)>,
-    pub on_switch_space: Rc<dyn Fn(Uuid, Option<(f64, f64)>)>,
+    pub on_switch_space: SwitchSpaceFn,
     pub on_open_profiles_settings: Rc<dyn Fn()>,
     pub on_create_space: Rc<dyn Fn(String, SpaceAccent, String, bool)>,
     pub on_update_space: Rc<dyn Fn(Uuid, String, SpaceAccent, String, bool)>,

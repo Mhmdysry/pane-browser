@@ -22,12 +22,14 @@ pub struct NewTabConfig {
     pub settings: NewTabSettings,
 }
 
+pub type SwitchSpaceFn = Rc<dyn Fn(Uuid, Option<(f64, f64)>)>;
+
 pub struct NewTabCallbacks {
     pub on_submit: Rc<dyn Fn(String)>,
     pub on_open_url: Rc<dyn Fn(String)>,
     pub on_add_tile: Rc<dyn Fn(String, String)>,
     pub on_remove_tile: Rc<dyn Fn(Uuid)>,
-    pub on_switch_space: Rc<dyn Fn(Uuid, Option<(f64, f64)>)>,
+    pub on_switch_space: SwitchSpaceFn,
     pub on_manage_profiles: Rc<dyn Fn()>,
 }
 
