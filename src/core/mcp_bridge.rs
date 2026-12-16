@@ -112,10 +112,6 @@ impl McpBridgeHandle {
         })
     }
 
-    pub fn socket_path(&self) -> &Path {
-        &self.socket_path
-    }
-
     pub fn try_recv(&self) -> Option<PendingMcpCall> {
         self.receiver.try_recv().ok()
     }

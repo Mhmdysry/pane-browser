@@ -166,7 +166,7 @@ const SETTINGS_INDEX: &[SettingIndexItem] = &[
         route: InternalRoute::SettingsSync,
         title: "Peer-to-Peer Folder Sync (CRDT)",
         subtitle:
-            "Sync Spaces, Pins, Bookmarks, Curtain rules, and Preferences via Syncthing/Nextcloud.",
+            "Sync Spaces, Pins, Bookmarks, site rules, and Preferences via Syncthing/Nextcloud.",
         keywords: "sync folder crdt syncthing nextcloud bookmarks pins spaces",
     },
     SettingIndexItem {
@@ -1427,5 +1427,10 @@ mod tests {
         assert!(cookies
             .iter()
             .any(|item| item.route.settings_section() == Some("profiles")));
+
+        let vault = filter_settings_index("vault");
+        assert!(vault
+            .iter()
+            .any(|item| item.route.settings_section() == Some("sync")));
     }
 }

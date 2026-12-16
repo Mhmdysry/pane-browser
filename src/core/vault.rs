@@ -126,10 +126,6 @@ impl VaultState {
         }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn has_vault_file(&self) -> bool {
         self.path.exists()
     }
