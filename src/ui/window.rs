@@ -6052,14 +6052,12 @@ impl BrowserController {
                 || inner.is_webapp
                 || inner.sync_in_flight
                 || !inner.settings.sync.enabled
-            {
-                false
-            } else if inner
-                .settings
-                .sync
-                .folder_path
-                .as_deref()
-                .is_none_or(|p| p.trim().is_empty())
+                || inner
+                    .settings
+                    .sync
+                    .folder_path
+                    .as_deref()
+                    .is_none_or(|p| p.trim().is_empty())
             {
                 false
             } else {

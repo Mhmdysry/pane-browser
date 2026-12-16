@@ -320,9 +320,7 @@ where
     if method == "notifications/initialized" || method.starts_with("notifications/") {
         return None;
     }
-    let Some(req_id) = id else {
-        return None;
-    };
+    let req_id = id?;
 
     let response = match method {
         "initialize" => json!({

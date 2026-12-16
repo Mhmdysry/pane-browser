@@ -12,6 +12,8 @@ use crate::core::vault::{generate_password, probe_os_keyring_available, VaultSta
 use crate::ui::icons::icon_image;
 use crate::ui::settings_page::{pref_group, pref_row};
 
+type RebuildSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
 pub struct VaultPageCallbacks {
     pub on_open_sync_settings: Rc<dyn Fn()>,
 }
@@ -43,7 +45,7 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
 
     let filter_query = Rc::new(RefCell::new(String::new()));
     let status_msg = Rc::new(RefCell::new(None::<String>));
-    let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let rebuild: RebuildSlot = Rc::new(RefCell::new(None));
 
     let render: Rc<dyn Fn()> = {
         let vault = Rc::clone(&vault);

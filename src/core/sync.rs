@@ -514,7 +514,9 @@ fn remote_wins_lww(local: &SyncEntry, remote: &SyncEntry) -> bool {
     if remote.d != local.d {
         return remote.d;
     }
-    remote.v.to_string() > local.v.to_string()
+    let remote_json = remote.v.to_string();
+    let local_json = local.v.to_string();
+    remote_json > local_json
 }
 
 fn is_expired_tombstone(entry: &SyncEntry, now_unix: u64) -> bool {
