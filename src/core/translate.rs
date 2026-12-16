@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -5,6 +7,7 @@ use serde_json::{json, Value};
 use url::Url;
 
 pub const DEFAULT_LIBRETRANSLATE_URL: &str = "https://libretranslate.com/translate";
+pub const DEFAULT_LOCAL_OFFLINE_TRANSLATE_URL: &str = "http://127.0.0.1:5000/translate";
 pub const SUPPORTED_LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
     ("ar", "Arabic"),
@@ -26,18 +29,25 @@ pub enum TranslationProvider {
     #[default]
     LibreTranslate,
     Google,
+    LocalOffline,
     Custom,
 }
 
 impl TranslationProvider {
-    pub fn all() -> [Self; 3] {
-        [Self::LibreTranslate, Self::Google, Self::Custom]
+    pub fn all() -> [Self; 4] {
+        [
+            Self::LibreTranslate,
+            Self::Google,
+            Self::LocalOffline,
+            Self::Custom,
+        ]
     }
 
     pub fn display_name(self) -> &'static str {
         match self {
             Self::LibreTranslate => "LibreTranslate",
             Self::Google => "Google Translate",
+            Self::LocalOffline => "Offline · Local Sidecar",
             Self::Custom => "Custom API URL",
         }
     }
@@ -170,6 +180,9 @@ pub fn translate_segments(
                     validate_endpoint_url(&settings.libretranslate_url).map_err(str::to_string)?;
                 post_json_translate(&agent, &endpoint, &joined, source_lang, target_lang)?
             }
+            TranslationProvider::LocalOffline => {
+                local_offline_translate_text(&agent, settings, &joined, source_lang, target_lang)?
+            }
             TranslationProvider::Custom => {
                 let endpoint =
                     validate_endpoint_url(&settings.custom_endpoint_url).map_err(str::to_string)?;
@@ -183,6 +196,84 @@ pub fn translate_segments(
         output.extend(parts);
     }
     Ok(output)
+}
+
+pub fn local_offline_endpoint(settings: &TranslationSettings) -> String {
+    let cand = settings.libretranslate_url.trim();
+    if !cand.is_empty() && is_localhost_url(cand) {
+        cand.to_string()
+    } else {
+        DEFAULT_LOCAL_OFFLINE_TRANSLATE_URL.to_string()
+    }
+}
+
+pub fn is_localhost_url(raw: &str) -> bool {
+    Url::parse(raw.trim()).ok().is_some_and(|u| {
+        u.scheme() == "http" && matches!(u.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+    })
+}
+
+pub fn probe_local_translation_engine(settings: &TranslationSettings) -> Result<String, String> {
+    if let Some(bin) = find_argos_cli() {
+        return Ok(format!("Offline ready via {}", bin.display()));
+    }
+    let endpoint = local_offline_endpoint(settings);
+    let parsed = Url::parse(&endpoint).map_err(|err| format!("Invalid local URL: {err}"))?;
+    let languages_url = format!(
+        "{}://{}{}/languages",
+        parsed.scheme(),
+        parsed.host_str().unwrap_or("127.0.0.1"),
+        parsed.port().map(|p| format!(":{p}")).unwrap_or_default()
+    );
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(2))
+        .timeout_read(Duration::from_secs(3))
+        .build();
+    match agent.get(&languages_url).call() {
+        Ok(_) => Ok(format!("Offline ready via local LibreTranslate ({endpoint})")),
+        Err(err) => Err(format!(
+            "No offline sidecar detected ({err}). Install `argos-translate-cli` or run local LibreTranslate on http://127.0.0.1:5000."
+        )),
+    }
+}
+
+fn find_argos_cli() -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join("argos-translate-cli");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn local_offline_translate_text(
+    agent: &ureq::Agent,
+    settings: &TranslationSettings,
+    text: &str,
+    source: &str,
+    target: &str,
+) -> Result<String, String> {
+    if let Some(bin) = find_argos_cli() {
+        let effective_src = if source == "auto" { "en" } else { source };
+        let output = Command::new(bin)
+            .args(["--from-lang", effective_src, "--to-lang", target, text])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| format!("argos-translate-cli failed: {err}"))?;
+        if output.status.success() {
+            let translated = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !translated.is_empty() {
+                return Ok(translated);
+            }
+        }
+    }
+    let endpoint = local_offline_endpoint(settings);
+    if !is_localhost_url(&endpoint) {
+        return Err("Offline mode strictly requires http://127.0.0.1 or localhost.".to_string());
+    }
+    post_json_translate(agent, &endpoint, text, source, target)
 }
 
 fn post_json_translate(
@@ -310,5 +401,23 @@ mod tests {
             ["monde", "world", null, null, 1]
         ]]);
         assert_eq!(parse_google_response(&google).unwrap(), "Bonjour monde");
+    }
+
+    #[test]
+    fn local_offline_defaults_to_loopback_sidecar() {
+        let s = TranslationSettings {
+            provider: TranslationProvider::LocalOffline,
+            ..TranslationSettings::default()
+        };
+        assert_eq!(
+            local_offline_endpoint(&s),
+            DEFAULT_LOCAL_OFFLINE_TRANSLATE_URL
+        );
+        assert!(is_localhost_url("http://127.0.0.1:5000/translate"));
+        assert!(!is_localhost_url("https://libretranslate.com/translate"));
+        assert_eq!(
+            TranslationProvider::LocalOffline.display_name(),
+            "Offline · Local Sidecar"
+        );
     }
 }

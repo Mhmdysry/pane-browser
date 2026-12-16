@@ -25,6 +25,7 @@ pub struct TranslationBar {
     target_dropdown: DropDown,
     translate_btn: Button,
     restore_btn: Button,
+    offline_badge: Label,
     status_label: Label,
     is_busy: Rc<RefCell<bool>>,
 }
@@ -47,6 +48,10 @@ impl TranslationBar {
 
         let title = Label::new(Some("Translate"));
         title.add_css_class("pane-section-label");
+
+        let offline_badge = Label::new(Some("Offline · Local"));
+        offline_badge.add_css_class("pane-offline-badge");
+        offline_badge.set_visible(false);
 
         let mut source_labels = vec!["Auto-detect"];
         for (_, label) in SUPPORTED_LANGUAGES {
@@ -84,6 +89,7 @@ impl TranslationBar {
         let close_btn = icon_button("pane-close-symbolic", "Close translation bar");
 
         row.append(&title);
+        row.append(&offline_badge);
         row.append(&source_dropdown);
         row.append(&arrow);
         row.append(&target_dropdown);
@@ -99,6 +105,7 @@ impl TranslationBar {
             target_dropdown,
             translate_btn,
             restore_btn,
+            offline_badge,
             status_label,
             is_busy: Rc::new(RefCell::new(false)),
         };
@@ -137,26 +144,35 @@ impl TranslationBar {
         &self.revealer
     }
 
-    pub fn open(&self, default_target_lang: &str) {
+    pub fn set_offline_mode(&self, offline: bool) {
+        self.offline_badge.set_visible(offline);
+    }
+
+    pub fn open(&self, default_target_lang: &str, is_offline_local: bool) {
         if let Some(idx) = SUPPORTED_LANGUAGES
             .iter()
             .position(|(code, _)| *code == default_target_lang)
         {
             self.target_dropdown.set_selected(idx as u32);
         }
+        self.offline_badge.set_visible(is_offline_local);
         self.set_status(
-            "Opt-in: page text is only sent when you click Translate.",
+            if is_offline_local {
+                "Offline · Local: traffic stays on localhost / argos-translate-cli."
+            } else {
+                "Opt-in: page text is only sent when you click Translate."
+            },
             false,
         );
         self.revealer.set_visible(true);
         self.revealer.set_reveal_child(true);
     }
 
-    pub fn toggle(&self, default_target_lang: &str) {
+    pub fn toggle(&self, default_target_lang: &str, is_offline_local: bool) {
         if self.revealer.reveals_child() {
             self.close();
         } else {
-            self.open(default_target_lang);
+            self.open(default_target_lang, is_offline_local);
         }
     }
 

@@ -1,3 +1,4 @@
+pub mod ai_panel;
 pub mod bookmarks_page;
 pub mod curtain;
 pub mod downloads;

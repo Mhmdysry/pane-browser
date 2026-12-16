@@ -26,6 +26,9 @@ use crate::core::curtain::{build_curtain_picker_js, CurtainStore};
 use crate::core::download_engine::{DownloadEngine, DownloadSettings};
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::internal_url::InternalRoute;
+use crate::core::local_ai::{
+    stream_chat_completion, validate_local_ai_endpoint, COLLECT_AI_CONTEXT_JS,
+};
 use crate::core::mcp_bridge::{default_socket_path, McpBridgeHandle, McpResponse, PendingMcpCall};
 use crate::core::media_capture::{classify_media_url, CapturedMediaItem, SniffedMediaPayload};
 use crate::core::page_tools::{is_dusk_active_for_host, READER_MODE_TOGGLE_JS};
@@ -46,12 +49,13 @@ use crate::core::sync::{default_sync_state_path, run_folder_sync};
 use crate::core::tab_model::{TabEntry, TabList};
 use crate::core::theme_model::{ProfileThemeOverride, ThemeMode};
 use crate::core::translate::{
-    build_apply_translation_js, translate_segments, COLLECT_TEXT_SEGMENTS_JS,
+    build_apply_translation_js, translate_segments, TranslationProvider, COLLECT_TEXT_SEGMENTS_JS,
     RESTORE_ORIGINAL_TEXTS_JS,
 };
 use crate::core::userscripts::UserscriptStore;
 use crate::core::vault::{origin_for_url, probe_os_keyring_available, VaultState};
 use crate::core::webapp::{install_desktop_shortcut, validate_webapp_url};
+use crate::ui::ai_panel::{AiPanel, AiPanelCallbacks};
 use crate::ui::curtain::CurtainManager;
 use crate::ui::downloads::DownloadManager;
 use crate::ui::dusk::DuskManager;
@@ -153,6 +157,7 @@ struct BrowserController {
     vault_label: Label,
     agent_pill: GtkBox,
     translation_bar: TranslationBar,
+    ai_panel: AiPanel,
     progress_bar: ProgressBar,
     history_path: std::path::PathBuf,
     zoom_label: Label,
@@ -461,9 +466,12 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     quick_bookmarks_mgr_btn.set_tooltip_text(Some("Bookmarks Manager (Ctrl+Shift+B)"));
     let quick_downloads_btn = qs_mini_button("pane-m3-downloads-symbolic", "Downloads");
     let quick_scripts_btn = qs_mini_button("pane-m3-scripts-symbolic", "Scripts");
+    let quick_ai_btn = qs_mini_button("pane-m3-sparkle-symbolic", "Local AI");
+    quick_ai_btn.set_tooltip_text(Some("Local AI Side Panel (Ctrl+Shift+A)"));
     lib_row.append(&quick_bookmarks_mgr_btn);
     lib_row.append(&quick_downloads_btn);
     lib_row.append(&quick_scripts_btn);
+    lib_row.append(&quick_ai_btn);
     settings_content.append(&lib_row);
 
     // Bottom footer: Full Settings, Incognito, Reopen Closed Tab
@@ -730,6 +738,35 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                 })
             },
         });
+        let ai_panel = AiPanel::new(AiPanelCallbacks {
+            on_summarize: {
+                let weak = weak.clone();
+                Rc::new(move || {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.run_ai_prompt(
+                            "Summarize the key points of this webpage concisely using bullet points.",
+                            true,
+                        );
+                    }
+                })
+            },
+            on_ask: {
+                let weak = weak.clone();
+                Rc::new(move |question| {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.run_ai_prompt(&question, false);
+                    }
+                })
+            },
+            on_open_settings: {
+                let weak = weak.clone();
+                Rc::new(move || {
+                    if let Some(ctrl) = weak.upgrade() {
+                        ctrl.open_settings_tab(InternalRoute::SettingsSync.url());
+                    }
+                })
+            },
+        });
         BrowserController {
             self_weak: weak.clone(),
             app: app.clone(),
@@ -894,6 +931,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             vault_label,
             agent_pill,
             translation_bar,
+            ai_panel,
             progress_bar,
             history_path,
             zoom_label,
@@ -929,7 +967,12 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     controller
         .main_col
         .append(controller.translation_bar.widget());
-    controller.main_col.append(&controller.stage.widget());
+    let content_row = GtkBox::new(Orientation::Horizontal, 0);
+    content_row.set_hexpand(true);
+    content_row.set_vexpand(true);
+    content_row.append(&controller.stage.widget());
+    content_row.append(controller.ai_panel.widget());
+    controller.main_col.append(&content_row);
 
     let sidebar_view = SidebarView::new(make_sidebar_callbacks(&controller));
     controller.sidebar.append(&sidebar_view.widget());
@@ -1016,6 +1059,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         quick_scripts_btn.connect_clicked(move |_| {
             popover.popdown();
             ctrl.open_settings_tab("pane://scripts");
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_ai_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.toggle_ai_panel();
         });
     }
     {
@@ -1729,6 +1780,10 @@ impl BrowserController {
                     return glib::Propagation::Stop;
                 }
                 match key {
+                    gdk::Key::a | gdk::Key::A if has_shift => {
+                        ctrl.toggle_ai_panel();
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::h | gdk::Key::H if has_shift => {
                         ctrl.start_curtain_picker();
                         return glib::Propagation::Stop;
@@ -5072,14 +5127,14 @@ impl BrowserController {
     }
 
     fn toggle_translation_bar(&self) {
-        let default_target = self
-            .inner
-            .borrow()
-            .settings
-            .translation
-            .default_target_lang
-            .clone();
-        self.translation_bar.toggle(&default_target);
+        let (default_target, is_offline) = {
+            let inner = self.inner.borrow();
+            (
+                inner.settings.translation.default_target_lang.clone(),
+                inner.settings.translation.provider == TranslationProvider::LocalOffline,
+            )
+        };
+        self.translation_bar.toggle(&default_target, is_offline);
     }
 
     fn translate_active_page(&self, source_lang: String, target_lang: String) {
@@ -5089,7 +5144,16 @@ impl BrowserController {
             return;
         };
         let settings = self.inner.borrow().settings.translation.clone();
-        self.translation_bar.set_busy(true, "Collecting page text…");
+        self.translation_bar
+            .set_offline_mode(settings.provider == TranslationProvider::LocalOffline);
+        self.translation_bar.set_busy(
+            true,
+            if settings.provider == TranslationProvider::LocalOffline {
+                "Offline · Translating locally…"
+            } else {
+                "Collecting page text…"
+            },
+        );
         let bar = self.translation_bar.clone();
         let wv_for_apply = webview.clone();
         webview.evaluate_javascript(
@@ -6182,6 +6246,143 @@ impl BrowserController {
             self.curtain.update_store(curtain);
             self.apply_settings(settings);
             self.rebuild_sidebar_rows();
+        }
+    }
+
+    fn toggle_ai_panel(&self) {
+        let ai_cfg = self.inner.borrow().settings.ai.clone();
+        let status = if !ai_cfg.enabled {
+            "Disabled · Enable in Sync & AI Settings".to_string()
+        } else if ai_cfg.model.trim().is_empty() {
+            format!("{} · auto model", ai_cfg.backend.display_name())
+        } else {
+            format!("{} · {}", ai_cfg.backend.display_name(), ai_cfg.model)
+        };
+        self.ai_panel.set_status(&status);
+        self.ai_panel.toggle();
+    }
+
+    fn run_ai_prompt(&self, prompt: &str, is_summary: bool) {
+        let ai_cfg = self.inner.borrow().settings.ai.clone();
+        if !ai_cfg.enabled {
+            self.ai_panel.open();
+            self.ai_panel.begin_turn(prompt);
+            self.ai_panel.finish_turn(Err(
+                "Local AI is disabled. Enable it under Settings → Sync & AI.".to_string(),
+            ));
+            return;
+        }
+        if let Err(err) = validate_local_ai_endpoint(&ai_cfg.endpoint) {
+            self.ai_panel.open();
+            self.ai_panel.begin_turn(prompt);
+            self.ai_panel.finish_turn(Err(err.to_string()));
+            return;
+        }
+
+        let prior_history = self.ai_panel.history_snapshot();
+        self.ai_panel.open();
+        self.ai_panel.begin_turn(prompt);
+        let mut messages = prior_history;
+        // `begin_turn` already recorded the latest user message at the tail; if history snapshot
+        // already ends with it or not, ensure `history_snapshot()` taken after `begin_turn` matches cleanly.
+        messages.push(crate::core::local_ai::ChatMessage {
+            role: "user".to_string(),
+            content: prompt.to_string(),
+        });
+
+        let active_web = {
+            let inner = self.inner.borrow();
+            inner
+                .tabs
+                .active()
+                .filter(|t| t.url.starts_with("http://") || t.url.starts_with("https://"))
+                .and_then(|t| {
+                    inner
+                        .webviews
+                        .get(&t.id)
+                        .cloned()
+                        .map(|wv| (wv, t.title.clone(), t.url.clone()))
+                })
+        };
+
+        enum StreamEvent {
+            Chunk(String),
+            Done(Result<String, String>),
+        }
+
+        let launch_worker = {
+            let panel = self.ai_panel.clone();
+            let ai_cfg = ai_cfg.clone();
+            move |page_title: String, page_url: String, page_text: String| {
+                panel.set_status(&if is_summary {
+                    "Summarizing on loopback…".to_string()
+                } else {
+                    "Streaming local reply…".to_string()
+                });
+                let (tx, rx) = std::sync::mpsc::channel::<StreamEvent>();
+                std::thread::spawn(move || {
+                    let res = stream_chat_completion(
+                        &ai_cfg,
+                        &page_title,
+                        &page_url,
+                        &page_text,
+                        &messages,
+                        &mut |chunk| {
+                            let _ = tx.send(StreamEvent::Chunk(chunk.to_string()));
+                        },
+                    );
+                    let _ = tx.send(StreamEvent::Done(res));
+                });
+                glib::timeout_add_local(Duration::from_millis(35), move || loop {
+                    match rx.try_recv() {
+                        Ok(StreamEvent::Chunk(chunk)) => panel.append_chunk(&chunk),
+                        Ok(StreamEvent::Done(result)) => {
+                            panel.finish_turn(result);
+                            return glib::ControlFlow::Break;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            return glib::ControlFlow::Continue;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            panel.finish_turn(Err(
+                                "Local AI background thread stopped unexpectedly.".to_string(),
+                            ));
+                            return glib::ControlFlow::Break;
+                        }
+                    }
+                });
+            }
+        };
+
+        if let Some((wv, fallback_title_str, fallback_url_str)) = active_web {
+            wv.evaluate_javascript(
+                COLLECT_AI_CONTEXT_JS,
+                None,
+                None,
+                None::<&gtk4::gio::Cancellable>,
+                move |res| {
+                    #[derive(serde::Deserialize)]
+                    struct PageCtx {
+                        title: String,
+                        url: String,
+                        text: String,
+                    }
+                    let (t, u, body) = match res {
+                        Ok(val) => {
+                            let s = val.to_str();
+                            if let Ok(ctx) = serde_json::from_str::<PageCtx>(s.as_str()) {
+                                (ctx.title, ctx.url, ctx.text)
+                            } else {
+                                (fallback_title_str, fallback_url_str, String::new())
+                            }
+                        }
+                        Err(_) => (fallback_title_str, fallback_url_str, String::new()),
+                    };
+                    launch_worker(t, u, body);
+                },
+            );
+        } else {
+            launch_worker(String::new(), String::new(), String::new());
         }
     }
 }

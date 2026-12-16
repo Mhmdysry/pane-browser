@@ -4,9 +4,13 @@ use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
-use gtk4::{Box as GtkBox, Button, FileDialog, Label, Orientation, Switch};
+use gtk4::{Box as GtkBox, Button, DropDown, Entry, FileDialog, Label, Orientation, Switch};
 
 use crate::core::internal_url::InternalRoute;
+use crate::core::local_ai::{probe_local_models, validate_local_ai_endpoint, LocalAiBackend};
+use crate::core::translate::{
+    probe_local_translation_engine, TranslationProvider, DEFAULT_LOCAL_OFFLINE_TRANSLATE_URL,
+};
 
 use super::{edit, pref_group, pref_row, SettingsDraft};
 
@@ -294,6 +298,204 @@ pub(super) fn build(draft: &SettingsDraft, callbacks: SyncTabCallbacks) -> GtkBo
                 "Socket & Stdio Entrypoint",
                 Some("Requires explicit per-session approval before read_page_text or eval_js runs."),
                 &socket_controls,
+            ),
+        ],
+    ));
+
+    // 4. Local AI Assistant Group (Loopback Ollama / llama.cpp)
+    let ai_enable_switch = Switch::new();
+    ai_enable_switch.set_active(current.ai.enabled);
+    ai_enable_switch.set_valign(gtk4::Align::Center);
+    {
+        let draft = Rc::clone(draft);
+        let on_change = Rc::clone(&callbacks.on_change);
+        ai_enable_switch.connect_state_set(move |_, active| {
+            edit(&draft, &on_change, |s| s.ai.enabled = active);
+            glib::Propagation::Proceed
+        });
+    }
+
+    let backend_labels: Vec<&str> = LocalAiBackend::all()
+        .iter()
+        .map(|b| b.display_name())
+        .collect();
+    let backend_dd = DropDown::from_strings(&backend_labels);
+    backend_dd.set_selected(
+        LocalAiBackend::all()
+            .iter()
+            .position(|b| *b == current.ai.backend)
+            .unwrap_or(0) as u32,
+    );
+
+    let ai_endpoint_entry = Entry::new();
+    ai_endpoint_entry.set_width_chars(28);
+    ai_endpoint_entry.set_text(&current.ai.endpoint);
+
+    let ai_model_entry = Entry::new();
+    ai_model_entry.set_width_chars(22);
+    ai_model_entry.set_placeholder_text(Some("Auto (first installed) or model name"));
+    ai_model_entry.set_text(&current.ai.model);
+
+    let ai_probe_status = Label::new(Some("Loopback only (127.0.0.1 / localhost)"));
+    ai_probe_status.add_css_class("pane-settings-caption");
+    ai_probe_status.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    ai_probe_status.set_max_width_chars(34);
+
+    let ai_probe_btn = Button::with_label("Detect Models");
+    ai_probe_btn.add_css_class("flat");
+    ai_probe_btn.add_css_class("pane-outlined-action");
+
+    {
+        let draft = Rc::clone(draft);
+        let on_change = Rc::clone(&callbacks.on_change);
+        let ai_endpoint_entry = ai_endpoint_entry.clone();
+        backend_dd.connect_selected_notify(move |dd| {
+            let backend = LocalAiBackend::all()
+                .get(dd.selected() as usize)
+                .copied()
+                .unwrap_or(LocalAiBackend::Ollama);
+            let def = backend.default_endpoint().to_string();
+            ai_endpoint_entry.set_text(&def);
+            edit(&draft, &on_change, |s| {
+                s.ai.backend = backend;
+                s.ai.endpoint = def;
+            });
+        });
+    }
+    {
+        let draft = Rc::clone(draft);
+        let on_change = Rc::clone(&callbacks.on_change);
+        let ai_probe_status = ai_probe_status.clone();
+        ai_endpoint_entry.connect_changed(move |entry| {
+            match validate_local_ai_endpoint(&entry.text()) {
+                Ok(clean) => {
+                    ai_probe_status.set_text("Valid loopback endpoint");
+                    edit(&draft, &on_change, |s| s.ai.endpoint = clean);
+                }
+                Err(err) => ai_probe_status.set_text(err),
+            }
+        });
+    }
+    {
+        let draft = Rc::clone(draft);
+        let on_change = Rc::clone(&callbacks.on_change);
+        ai_model_entry.connect_changed(move |entry| {
+            let model = entry.text().trim().to_string();
+            edit(&draft, &on_change, |s| s.ai.model = model);
+        });
+    }
+    {
+        let draft = Rc::clone(draft);
+        let ai_probe_status = ai_probe_status.clone();
+        let ai_model_entry = ai_model_entry.clone();
+        let on_change = Rc::clone(&callbacks.on_change);
+        ai_probe_btn.connect_clicked(move |_| {
+            let cfg = draft.borrow().ai.clone();
+            match probe_local_models(&cfg) {
+                Ok(models) if models.is_empty() => {
+                    ai_probe_status.set_text("Connected, no models pulled yet.");
+                }
+                Ok(models) => {
+                    if ai_model_entry.text().trim().is_empty() {
+                        ai_model_entry.set_text(&models[0]);
+                        let first = models[0].clone();
+                        edit(&draft, &on_change, |s| s.ai.model = first);
+                    }
+                    ai_probe_status.set_text(&format!("Models: {}", models.join(", ")));
+                }
+                Err(err) => ai_probe_status.set_text(&err),
+            }
+        });
+    }
+
+    let probe_row = GtkBox::new(Orientation::Horizontal, 8);
+    probe_row.append(&ai_probe_status);
+    probe_row.append(&ai_probe_btn);
+
+    root.append(&pref_group(
+        Some("Local AI Side Panel (Ctrl+Shift+A)"),
+        vec![
+            pref_row(
+                "Enable Local AI Side Panel",
+                Some("Zero cloud calls: summarizes pages strictly through localhost Ollama or llama-server."),
+                &ai_enable_switch,
+            ),
+            pref_row("Local Inference Backend", None, &backend_dd),
+            pref_row(
+                "Loopback Endpoint",
+                Some("Only http://127.0.0.1 or localhost URLs are allowed."),
+                &ai_endpoint_entry,
+            ),
+            pref_row(
+                "Model Name",
+                Some("Leave blank to auto-pick the first detected local model."),
+                &ai_model_entry,
+            ),
+            pref_row(
+                "Connection Test",
+                Some("Probes /api/tags or /v1/models on loopback."),
+                &probe_row,
+            ),
+        ],
+    ));
+
+    // 5. Offline Translation Sidecar Group
+    let offline_tr_switch = Switch::new();
+    offline_tr_switch.set_active(current.translation.provider == TranslationProvider::LocalOffline);
+    offline_tr_switch.set_valign(gtk4::Align::Center);
+    {
+        let draft = Rc::clone(draft);
+        let on_change = Rc::clone(&callbacks.on_change);
+        offline_tr_switch.connect_state_set(move |_, active| {
+            edit(&draft, &on_change, |s| {
+                s.translation.provider = if active {
+                    TranslationProvider::LocalOffline
+                } else {
+                    TranslationProvider::LibreTranslate
+                };
+                if active && s.translation.libretranslate_url.trim().is_empty() {
+                    s.translation.libretranslate_url =
+                        DEFAULT_LOCAL_OFFLINE_TRANSLATE_URL.to_string();
+                }
+            });
+            glib::Propagation::Proceed
+        });
+    }
+
+    let tr_test_box = GtkBox::new(Orientation::Horizontal, 8);
+    let tr_status = Label::new(Some("Checks argos-translate-cli or 127.0.0.1:5000"));
+    tr_status.add_css_class("pane-settings-caption");
+    tr_status.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    tr_status.set_max_width_chars(34);
+    let tr_test_btn = Button::with_label("Test Local Engine");
+    tr_test_btn.add_css_class("flat");
+    tr_test_btn.add_css_class("pane-outlined-action");
+    {
+        let draft = Rc::clone(draft);
+        let tr_status = tr_status.clone();
+        tr_test_btn.connect_clicked(move |_| {
+            let cfg = draft.borrow().translation.clone();
+            match probe_local_translation_engine(&cfg) {
+                Ok(msg) => tr_status.set_text(&msg),
+                Err(err) => tr_status.set_text(&err),
+            }
+        });
+    }
+    tr_test_box.append(&tr_status);
+    tr_test_box.append(&tr_test_btn);
+
+    root.append(&pref_group(
+        Some("Offline Translation Sidecar"),
+        vec![
+            pref_row(
+                "Use Offline · Local Translation",
+                Some("Translates page text via argos-translate-cli or localhost LibreTranslate."),
+                &offline_tr_switch,
+            ),
+            pref_row(
+                "Sidecar Readiness",
+                Some("Verifies local CLI binary or localhost translation server."),
+                &tr_test_box,
             ),
         ],
     ));

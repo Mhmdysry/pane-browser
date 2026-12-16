@@ -27,7 +27,10 @@ use crate::core::internal_url::InternalRoute;
 use crate::core::privacy::ClearBrowsingDataOptions;
 use crate::core::settings::{SearchEngine, Settings};
 use crate::core::spaces::{ProfileTintStrength, Space, SpaceAccent};
-use crate::core::translate::{validate_endpoint_url, TranslationProvider, SUPPORTED_LANGUAGES};
+use crate::core::translate::{
+    validate_endpoint_url, TranslationProvider, DEFAULT_LOCAL_OFFLINE_TRANSLATE_URL,
+    SUPPORTED_LANGUAGES,
+};
 use crate::core::userscripts::UserscriptStore;
 use crate::ui::icons::icon_image;
 use crate::ui::motion::STRUCTURAL_MS;
@@ -176,6 +179,22 @@ const SETTINGS_INDEX: &[SettingIndexItem] = &[
         subtitle:
             "Opt-in 0600 local Unix domain socket and pane --mcp-stdio server with consent prompt.",
         keywords: "mcp coding agent socket claude cursor stdio bridge",
+    },
+    SettingIndexItem {
+        category: "Sync & AI",
+        route: InternalRoute::SettingsSync,
+        title: "Local AI Side Panel (Ollama / llama.cpp)",
+        subtitle:
+            "Summarize pages and chat against localhost Ollama or llama-server (Ctrl+Shift+A).",
+        keywords: "ai assistant ollama llama llm summarize local chat side panel",
+    },
+    SettingIndexItem {
+        category: "Sync & AI",
+        route: InternalRoute::SettingsSync,
+        title: "Offline Translation Sidecar",
+        subtitle:
+            "Use local argos-translate-cli or localhost LibreTranslate with zero remote calls.",
+        keywords: "offline translate argos sidecar local translation",
     },
     SettingIndexItem {
         category: "Backup & Advanced",
@@ -1096,7 +1115,9 @@ fn append_translation(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn
     let endpoint_entry = gtk4::Entry::new();
     endpoint_entry.set_placeholder_text(Some("https://libretranslate.com/translate"));
     let active_endpoint = match settings.translation.provider {
-        TranslationProvider::LibreTranslate => settings.translation.libretranslate_url.clone(),
+        TranslationProvider::LibreTranslate | TranslationProvider::LocalOffline => {
+            settings.translation.libretranslate_url.clone()
+        }
         TranslationProvider::Custom => settings.translation.custom_endpoint_url.clone(),
         TranslationProvider::Google => String::new(),
     };
@@ -1133,6 +1154,15 @@ fn append_translation(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn
                 TranslationProvider::LibreTranslate => {
                     endpoint_entry.set_text(&current.libretranslate_url)
                 }
+                TranslationProvider::LocalOffline => {
+                    let local_url =
+                        if crate::core::translate::is_localhost_url(&current.libretranslate_url) {
+                            current.libretranslate_url
+                        } else {
+                            DEFAULT_LOCAL_OFFLINE_TRANSLATE_URL.to_string()
+                        };
+                    endpoint_entry.set_text(&local_url);
+                }
                 TranslationProvider::Custom => {
                     endpoint_entry.set_text(&current.custom_endpoint_url)
                 }
@@ -1157,7 +1187,7 @@ fn append_translation(content: &GtkBox, draft: &SettingsDraft, on_change: Rc<dyn
                 Ok(clean) => {
                     endpoint_error.set_visible(false);
                     edit(&draft, &on_change, |next| match provider {
-                        TranslationProvider::LibreTranslate => {
+                        TranslationProvider::LibreTranslate | TranslationProvider::LocalOffline => {
                             next.translation.libretranslate_url = clean.clone()
                         }
                         TranslationProvider::Custom => next.translation.custom_endpoint_url = clean,

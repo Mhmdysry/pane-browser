@@ -326,6 +326,37 @@ button.pane-tab-select {
     font-weight: 700;
 }
 
+.pane-offline-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.pane-ai-panel {
+    background-color: @pane_sidebar_bg;
+    border-left: 1px solid @pane_card_border;
+    padding: 12px;
+}
+
+.pane-ai-msg-user {
+    background-color: @pane_accent;
+    color: @pane_accent_fg;
+    border-radius: 12px;
+    padding: 8px 12px;
+}
+
+.pane-ai-msg-assistant {
+    background-color: @pane_card_bg;
+    color: @pane_fg;
+    border: 1px solid @pane_card_border;
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
 .pane-shield-manager {
     padding: 24px;
     color: @pane_fg;

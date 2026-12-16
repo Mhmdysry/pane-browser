@@ -8,6 +8,7 @@ pub mod downloads;
 pub mod history;
 pub mod ids;
 pub mod internal_url;
+pub mod local_ai;
 pub mod mcp_bridge;
 pub mod media_capture;
 pub mod page_tools;
