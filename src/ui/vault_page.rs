@@ -45,7 +45,7 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
     let status_msg = Rc::new(RefCell::new(None::<String>));
     let rebuild: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
-    let render = {
+    let render: Rc<dyn Fn()> = {
         let vault = Rc::clone(&vault);
         let body_host = body_host.clone();
         let filter_query = Rc::clone(&filter_query);
@@ -57,12 +57,6 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
             while let Some(child) = body_host.first_child() {
                 body_host.remove(&child);
             }
-
-            let trigger_rebuild = || {
-                if let Some(cb) = rebuild_ref.borrow().as_ref() {
-                    cb();
-                }
-            };
 
             let (unlocked, backend_name, has_file, uses_keyring, count) = {
                 let v = vault.borrow();
@@ -222,7 +216,6 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
                     &pass_box,
                 ));
                 body_host.append(&pref_group(Some("Unlock Password Vault"), rows));
-                let _ = trigger_rebuild;
                 return;
             }
 
@@ -328,9 +321,7 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
             search_entry.set_text(&filter_query.borrow());
             {
                 let filter_query = Rc::clone(&filter_query);
-                let list_container_ref: Rc<RefCell<Option<GtkBox>>> = Rc::new(RefCell::new(None));
                 let list_host = GtkBox::new(Orientation::Vertical, 8);
-                *list_container_ref.borrow_mut() = Some(list_host.clone());
 
                 let populate_list = {
                     let vault = Rc::clone(&vault);

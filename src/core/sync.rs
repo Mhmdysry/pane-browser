@@ -92,7 +92,7 @@ pub struct SyncReport {
     pub timestamp_unix: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SyncableSettings {
     search_engine: SearchEngine,
     custom_search_template: String,
@@ -107,7 +107,7 @@ struct SyncableSettings {
 impl SyncableSettings {
     fn from_settings(s: &Settings) -> Self {
         Self {
-            search_engine: s.search_engine,
+            search_engine: s.search_engine.clone(),
             custom_search_template: s.custom_search_template.clone(),
             theme: s.theme.clone(),
             sidebar_side: s.sidebar_side,

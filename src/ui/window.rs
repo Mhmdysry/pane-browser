@@ -5839,7 +5839,7 @@ impl BrowserController {
         let req = call.request;
         let reply = |ok: bool, result: serde_json::Value, error: Option<String>| {
             let _ = call.responder.send(McpResponse {
-                id: req.id,
+                id: req.id.clone(),
                 ok,
                 result,
                 error,
@@ -6183,6 +6183,7 @@ impl BrowserController {
             let _ = save_settings(&settings_path(), &settings);
             self.curtain.update_store(curtain);
             self.apply_settings(settings);
+            self.rebuild_sidebar_rows();
         }
     }
 }
