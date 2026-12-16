@@ -100,34 +100,6 @@ button.pane-space-header:hover {
     margin-right: 2px;
 }
 
-.pane-dock-dot {
-    min-width: 5px;
-    min-height: 5px;
-    border-radius: 999px;
-    margin: 1px;
-}
-
-.pane-space-dot.accent-blue,
-.pane-dock-dot.accent-blue {
-    background-color: rgb(66, 133, 245);
-}
-.pane-space-dot.accent-green,
-.pane-dock-dot.accent-green {
-    background-color: rgb(51, 168, 115);
-}
-.pane-space-dot.accent-orange,
-.pane-dock-dot.accent-orange {
-    background-color: rgb(245, 158, 51);
-}
-.pane-space-dot.accent-red,
-.pane-dock-dot.accent-red {
-    background-color: rgb(230, 84, 102);
-}
-.pane-space-dot.accent-violet,
-.pane-dock-dot.accent-violet {
-    background-color: rgb(158, 102, 230);
-}
-
 .pane-section-label {
     font-size: 10px;
     font-weight: 700;
@@ -236,37 +208,24 @@ button.pane-settings-action.pane-settings-danger:hover {
 }
 
 button.pane-accent-swatch {
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 3px;
     border-radius: 999px;
+    background: transparent;
     background-image: none;
     box-shadow: none;
-    border: 2px solid alpha(@window_fg_color, 0.20);
+    border: 2px solid transparent;
+    transition: border-color 140ms ease-out, background-color 140ms ease-out;
 }
 
-button.pane-accent-swatch.accent-none {
-    background-color: alpha(@window_fg_color, 0.25);
-}
-button.pane-accent-swatch.accent-blue {
-    background-color: rgb(66, 133, 245);
-}
-button.pane-accent-swatch.accent-green {
-    background-color: rgb(51, 168, 115);
-}
-button.pane-accent-swatch.accent-orange {
-    background-color: rgb(245, 158, 51);
-}
-button.pane-accent-swatch.accent-red {
-    background-color: rgb(230, 84, 102);
-}
-button.pane-accent-swatch.accent-violet {
-    background-color: rgb(158, 102, 230);
+button.pane-accent-swatch:hover {
+    background-color: @pane_hover_bg;
 }
 
 button.pane-accent-swatch.selected {
     border: 2px solid @window_fg_color;
-    box-shadow: 0 0 0 2px alpha(@window_fg_color, 0.35);
+    background-color: @pane_active_bg;
 }
 
 button.pane-space-icon-choice {
@@ -672,6 +631,55 @@ button.pane-rail-btn.active {
     font-weight: 600;
 }
 
+.pane-safari-tabbar {
+    padding: 10px 18px 8px 18px;
+    background-color: @pane_sidebar_bg;
+    border-bottom: 1px solid @pane_card_border;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+button.pane-safari-tab {
+    color: @pane_fg_muted;
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    border-radius: 10px;
+    padding: 6px 14px;
+    min-width: 68px;
+    transition: background-color 160ms ease-out, color 160ms ease-out;
+}
+
+button.pane-safari-tab:hover {
+    background-color: @pane_hover_bg;
+    color: @pane_fg;
+}
+
+button.pane-safari-tab.active {
+    background-color: @pane_accent_soft;
+    color: @pane_accent;
+    font-weight: 600;
+}
+
+.pane-safari-tab-label {
+    font-size: 11px;
+}
+
+.pane-pref-group {
+    border-radius: 12px;
+    border: 1px solid @pane_card_border;
+    background-color: @pane_sidebar_bg;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+}
+
+.pane-pref-row {
+    padding: 11px 16px;
+}
+
+.pane-pref-group > .pane-pref-row + .pane-pref-row {
+    border-top: 1px solid @pane_card_border;
+}
+
 .pane-settings-content {
     padding: 24px;
 }
@@ -1039,19 +1047,30 @@ button.pane-space-btn.active {
     background-color: alpha(@window_fg_color, 0.12);
 }
 
-.pane-space-badge {
-    padding: 4px 10px;
+.pane-space-badge,
+menubutton.pane-space-badge > button {
+    padding: 4px 11px;
     border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.07);
-    border: 1px solid alpha(@window_fg_color, 0.08);
-    font-size: 11px;
+    color: @pane_fg;
+    background-color: alpha(@window_fg_color, 0.08);
+    background-image: none;
+    border: 1px solid @pane_card_border;
+    box-shadow: none;
+    font-size: 12px;
+    min-height: 26px;
+    transition: background-color 160ms ease-out, border-color 160ms ease-out;
+}
+
+menubutton.pane-space-badge > button:hover {
+    background-color: @pane_hover_bg;
+    border-color: @pane_space_ring;
 }
 
 .pane-newtab {
     color: @pane_fg;
     padding: 28px;
     background-color: @pane_card_bg;
-    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
+    background-image: linear-gradient(to bottom, @pane_newtab_tint, @pane_space_wash);
 }
 
 .pane-newtab.compact {

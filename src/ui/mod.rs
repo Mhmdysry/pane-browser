@@ -1,4 +1,5 @@
 pub mod bookmarks_page;
+pub mod curtain;
 pub mod downloads;
 pub mod downloads_page;
 pub mod dusk;
@@ -8,6 +9,7 @@ pub mod media_popover;
 pub mod modals;
 pub mod motion;
 pub mod new_tab;
+pub mod profile_ripple;
 pub mod scripts_page;
 pub mod settings_page;
 pub mod shield;

@@ -22,30 +22,48 @@ pub enum SpaceAccent {
     #[default]
     None,
     Blue,
-    Green,
-    Orange,
-    Red,
+    Indigo,
     Violet,
+    Pink,
+    Red,
+    Orange,
+    Amber,
+    Green,
+    Teal,
+    Cyan,
+    Graphite,
 }
 
 impl SpaceAccent {
     pub const ALL: &'static [SpaceAccent] = &[
         SpaceAccent::None,
         SpaceAccent::Blue,
-        SpaceAccent::Green,
-        SpaceAccent::Orange,
-        SpaceAccent::Red,
+        SpaceAccent::Indigo,
         SpaceAccent::Violet,
+        SpaceAccent::Pink,
+        SpaceAccent::Red,
+        SpaceAccent::Orange,
+        SpaceAccent::Amber,
+        SpaceAccent::Green,
+        SpaceAccent::Teal,
+        SpaceAccent::Cyan,
+        SpaceAccent::Graphite,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "None",
-            Self::Blue => "Blue",
-            Self::Green => "Green",
-            Self::Orange => "Orange",
-            Self::Red => "Red",
-            Self::Violet => "Violet",
+            Self::None => "Default",
+            Self::Blue => "Ocean Blue",
+            Self::Indigo => "Indigo",
+            Self::Violet => "Lavender",
+            Self::Pink => "Rose",
+            Self::Red => "Coral Red",
+            Self::Orange => "Tangerine",
+            Self::Amber => "Honey Gold",
+            Self::Green => "Sage Green",
+            Self::Teal => "Teal",
+            Self::Cyan => "Sky",
+            Self::Graphite => "Graphite",
         }
     }
 
@@ -53,10 +71,16 @@ impl SpaceAccent {
         match self {
             Self::None => None,
             Self::Blue => Some((66, 133, 245)),
-            Self::Green => Some((51, 168, 115)),
-            Self::Orange => Some((245, 158, 51)),
+            Self::Indigo => Some((94, 92, 230)),
+            Self::Violet => Some((165, 94, 234)),
+            Self::Pink => Some((235, 83, 146)),
             Self::Red => Some((230, 84, 102)),
-            Self::Violet => Some((158, 102, 230)),
+            Self::Orange => Some((245, 158, 51)),
+            Self::Amber => Some((217, 173, 56)),
+            Self::Green => Some((51, 168, 115)),
+            Self::Teal => Some((45, 178, 172)),
+            Self::Cyan => Some((56, 175, 224)),
+            Self::Graphite => Some((134, 142, 154)),
         }
     }
 
@@ -74,13 +98,65 @@ impl SpaceAccent {
         };
         format!("rgba({r}, {g}, {b}, 0.72)")
     }
+}
 
-    pub fn swatch_css(self) -> String {
-        let Some((r, g, b)) = self.rgb() else {
-            return "alpha(@window_fg_color, 0.25)".to_string();
-        };
-        format!("rgb({r}, {g}, {b})")
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileTintStrength {
+    Off,
+    Subtle,
+    #[default]
+    Balanced,
+    Rich,
+}
+
+impl ProfileTintStrength {
+    pub const ALL: &'static [ProfileTintStrength] = &[
+        ProfileTintStrength::Off,
+        ProfileTintStrength::Subtle,
+        ProfileTintStrength::Balanced,
+        ProfileTintStrength::Rich,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Subtle => "Subtle",
+            Self::Balanced => "Balanced",
+            Self::Rich => "Rich",
+        }
     }
+
+    /// Returns `(window_blend, sidebar_blend, card_blend, newtab_ambient_alpha)`.
+    pub fn blend_weights(self, is_dark: bool) -> (f64, f64, f64, f64) {
+        match (self, is_dark) {
+            (Self::Off, _) => (0.0, 0.0, 0.0, 0.0),
+            (Self::Subtle, true) => (0.07, 0.09, 0.03, 0.06),
+            (Self::Subtle, false) => (0.05, 0.07, 0.015, 0.05),
+            (Self::Balanced, true) => (0.12, 0.16, 0.06, 0.11),
+            (Self::Balanced, false) => (0.09, 0.13, 0.03, 0.09),
+            (Self::Rich, true) => (0.19, 0.24, 0.10, 0.16),
+            (Self::Rich, false) => (0.15, 0.20, 0.055, 0.14),
+        }
+    }
+}
+
+pub fn parse_profile_hex_rgb(input: &str) -> Option<(u8, u8, u8)> {
+    let trimmed = input.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((
+        u8::from_str_radix(&hex[0..2], 16).ok()?,
+        u8::from_str_radix(&hex[2..4], 16).ok()?,
+        u8::from_str_radix(&hex[4..6], 16).ok()?,
+    ))
+}
+
+pub fn normalize_profile_hex(input: &str) -> Option<String> {
+    let (r, g, b) = parse_profile_hex_rgb(input)?;
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -95,6 +171,12 @@ pub struct Space {
     /// Personal always uses the primary session regardless of this flag.
     #[serde(default)]
     pub shares_sign_ins: bool,
+    #[serde(default)]
+    pub custom_color: Option<String>,
+    #[serde(default)]
+    pub tint_strength: ProfileTintStrength,
+    #[serde(default)]
+    pub wallpaper_path: Option<String>,
 }
 
 impl Space {
@@ -105,6 +187,9 @@ impl Space {
             accent: SpaceAccent::None,
             icon: "home".to_string(),
             shares_sign_ins: true,
+            custom_color: None,
+            tint_strength: ProfileTintStrength::Balanced,
+            wallpaper_path: None,
         }
     }
 
@@ -124,6 +209,13 @@ impl Space {
 
     pub fn uses_isolated_session(&self) -> bool {
         !self.is_personal() && !self.shares_sign_ins
+    }
+
+    pub fn effective_rgb(&self) -> Option<(u8, u8, u8)> {
+        self.custom_color
+            .as_deref()
+            .and_then(parse_profile_hex_rgb)
+            .or_else(|| self.accent.rgb())
     }
 }
 
@@ -226,6 +318,9 @@ impl SpaceStore {
             accent,
             icon,
             shares_sign_ins,
+            custom_color: None,
+            tint_strength: ProfileTintStrength::Balanced,
+            wallpaper_path: None,
         });
         id
     }
@@ -243,12 +338,33 @@ impl SpaceStore {
         };
         space.name = normalized_name(name, "Space");
         space.accent = accent;
+        if accent != SpaceAccent::None {
+            space.custom_color = None;
+        }
         space.icon = icon;
         space.shares_sign_ins = if space.is_personal() {
             true
         } else {
             shares_sign_ins
         };
+        true
+    }
+
+    pub fn update_profile_appearance(
+        &mut self,
+        id: Uuid,
+        custom_color: Option<String>,
+        tint_strength: ProfileTintStrength,
+        wallpaper_path: Option<String>,
+    ) -> bool {
+        let Some(space) = self.get_mut(id) else {
+            return false;
+        };
+        space.custom_color = custom_color.as_deref().and_then(normalize_profile_hex);
+        space.tint_strength = tint_strength;
+        space.wallpaper_path = wallpaper_path
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
         true
     }
 
@@ -350,6 +466,7 @@ mod tests {
                     accent: SpaceAccent::Blue,
                     icon: "work".into(),
                     shares_sign_ins: false,
+                    ..Space::personal()
                 },
                 Space {
                     id: duplicate,
@@ -357,6 +474,7 @@ mod tests {
                     accent: SpaceAccent::Red,
                     icon: "heart".into(),
                     shares_sign_ins: true,
+                    ..Space::personal()
                 },
             ],
         };

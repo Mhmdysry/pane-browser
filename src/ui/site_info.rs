@@ -10,6 +10,8 @@ pub struct SiteInfoCallbacks {
     pub on_clear_site_data: Rc<dyn Fn()>,
     pub on_toggle_bookmark: Rc<dyn Fn()>,
     pub on_toggle_dusk_site: Rc<dyn Fn()>,
+    pub on_start_curtain: Rc<dyn Fn()>,
+    pub on_reset_curtain: Rc<dyn Fn()>,
     pub on_create_webapp: Rc<dyn Fn()>,
     pub on_open_media: Rc<dyn Fn()>,
 }
@@ -22,6 +24,7 @@ pub struct SiteInfoState<'a> {
     pub is_bookmarked: bool,
     pub dusk_global_on: bool,
     pub dusk_excluded: bool,
+    pub curtain_count: usize,
     pub media_count: usize,
 }
 
@@ -34,6 +37,8 @@ pub struct SiteInfoPopover {
     shield: Button,
     bookmark: Button,
     dusk_site: Button,
+    curtain_pick: Button,
+    curtain_reset: Button,
     webapp: Button,
     media: Button,
     clear: Button,
@@ -94,6 +99,32 @@ impl SiteInfoPopover {
             dusk_site.connect_clicked(move |_| cb());
         }
 
+        let curtain_pick = Button::with_label("Hide Distracting Items… (Ctrl+Shift+H)");
+        curtain_pick.add_css_class("flat");
+        curtain_pick.add_css_class("pane-settings-action");
+        {
+            let cb = callbacks.on_start_curtain;
+            let pop = content.clone();
+            curtain_pick.connect_clicked(move |_| {
+                if let Some(p) = pop
+                    .ancestor(Popover::static_type())
+                    .and_downcast::<Popover>()
+                {
+                    p.popdown();
+                }
+                cb();
+            });
+        }
+
+        let curtain_reset = Button::with_label("Show Hidden Items");
+        curtain_reset.add_css_class("flat");
+        curtain_reset.add_css_class("pane-settings-action");
+        curtain_reset.set_visible(false);
+        {
+            let cb = callbacks.on_reset_curtain;
+            curtain_reset.connect_clicked(move |_| cb());
+        }
+
         let webapp = Button::with_label("Install as Web App Shortcut…");
         webapp.add_css_class("flat");
         webapp.add_css_class("pane-settings-action");
@@ -148,6 +179,8 @@ impl SiteInfoPopover {
         content.append(&shield);
         content.append(&bookmark);
         content.append(&dusk_site);
+        content.append(&curtain_pick);
+        content.append(&curtain_reset);
         content.append(&webapp);
         content.append(&media);
         content.append(&clear);
@@ -165,6 +198,8 @@ impl SiteInfoPopover {
             shield,
             bookmark,
             dusk_site,
+            curtain_pick,
+            curtain_reset,
             webapp,
             media,
             clear,
@@ -184,6 +219,8 @@ impl SiteInfoPopover {
             self.shield.set_sensitive(false);
             self.bookmark.set_sensitive(false);
             self.dusk_site.set_visible(false);
+            self.curtain_pick.set_sensitive(false);
+            self.curtain_reset.set_visible(false);
             self.webapp.set_sensitive(false);
             self.media.set_sensitive(false);
             self.media.set_label("Captured Media…");
@@ -217,6 +254,10 @@ impl SiteInfoPopover {
         } else {
             "Pause Dusk Dark Mode on this site"
         });
+        self.curtain_pick.set_sensitive(true);
+        self.curtain_reset.set_visible(state.curtain_count > 0);
+        self.curtain_reset
+            .set_label(&format!("Show {} Hidden Items", state.curtain_count));
         self.media.set_label(&if state.media_count > 0 {
             format!("Captured Media ({})…", state.media_count)
         } else {

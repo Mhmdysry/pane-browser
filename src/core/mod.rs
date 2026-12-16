@@ -2,6 +2,7 @@ pub mod address;
 pub mod backup;
 pub mod blocker;
 pub mod bookmarks;
+pub mod curtain;
 pub mod download_engine;
 pub mod downloads;
 pub mod history;

@@ -35,11 +35,15 @@ impl TranslationBar {
         revealer.set_transition_type(RevealerTransitionType::SlideDown);
         revealer.set_transition_duration(STRUCTURAL_MS);
         revealer.set_reveal_child(false);
-        revealer.add_css_class("pane-popup-notice");
+        revealer.set_visible(false);
+        revealer.connect_child_revealed_notify(|rev| {
+            if !rev.reveals_child() && !rev.is_child_revealed() {
+                rev.set_visible(false);
+            }
+        });
 
         let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.set_margin_top(2);
-        row.set_margin_bottom(2);
+        row.add_css_class("pane-popup-notice");
 
         let title = Label::new(Some("Translate"));
         title.add_css_class("pane-section-label");
@@ -144,6 +148,7 @@ impl TranslationBar {
             "Opt-in: page text is only sent when you click Translate.",
             false,
         );
+        self.revealer.set_visible(true);
         self.revealer.set_reveal_child(true);
     }
 

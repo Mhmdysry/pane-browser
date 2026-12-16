@@ -2,8 +2,11 @@
 pub enum InternalRoute {
     Settings,
     SettingsAppearance,
+    SettingsProfiles,
     SettingsLayout,
+    SettingsSearch,
     SettingsPrivacy,
+    SettingsWebsites,
     SettingsBackup,
     Shield,
     Bookmarks,
@@ -15,11 +18,14 @@ impl InternalRoute {
     pub fn parse(input: &str) -> Option<Self> {
         let normalized = input.trim().trim_end_matches('/').to_ascii_lowercase();
         match normalized.as_str() {
-            "pane://settings" => Some(Self::Settings),
+            "pane://settings" | "pane://settings/general" => Some(Self::Settings),
             "pane://settings/appearance" => Some(Self::SettingsAppearance),
+            "pane://settings/profiles" => Some(Self::SettingsProfiles),
             "pane://settings/layout" => Some(Self::SettingsLayout),
+            "pane://settings/search" => Some(Self::SettingsSearch),
             "pane://settings/privacy" => Some(Self::SettingsPrivacy),
-            "pane://settings/backup" => Some(Self::SettingsBackup),
+            "pane://settings/websites" => Some(Self::SettingsWebsites),
+            "pane://settings/backup" | "pane://settings/advanced" => Some(Self::SettingsBackup),
             "pane://shield" => Some(Self::Shield),
             "pane://bookmarks" => Some(Self::Bookmarks),
             "pane://downloads" => Some(Self::Downloads),
@@ -32,8 +38,11 @@ impl InternalRoute {
         match self {
             Self::Settings => "pane://settings",
             Self::SettingsAppearance => "pane://settings/appearance",
+            Self::SettingsProfiles => "pane://settings/profiles",
             Self::SettingsLayout => "pane://settings/layout",
+            Self::SettingsSearch => "pane://settings/search",
             Self::SettingsPrivacy => "pane://settings/privacy",
+            Self::SettingsWebsites => "pane://settings/websites",
             Self::SettingsBackup => "pane://settings/backup",
             Self::Shield => "pane://shield",
             Self::Bookmarks => "pane://bookmarks",
@@ -46,9 +55,12 @@ impl InternalRoute {
         match self {
             Self::Settings => "Settings",
             Self::SettingsAppearance => "Appearance",
-            Self::SettingsLayout => "Layout & New Tab",
+            Self::SettingsProfiles => "Profiles",
+            Self::SettingsLayout => "Layout & Tabs",
+            Self::SettingsSearch => "Search",
             Self::SettingsPrivacy => "Privacy & Security",
-            Self::SettingsBackup => "Backup & Reset",
+            Self::SettingsWebsites => "Websites",
+            Self::SettingsBackup => "Advanced & Backup",
             Self::Shield => "Shield",
             Self::Bookmarks => "Bookmarks",
             Self::Downloads => "Downloads",
@@ -58,9 +70,13 @@ impl InternalRoute {
 
     pub fn icon_name(self) -> &'static str {
         match self {
-            Self::Settings | Self::SettingsLayout => "pane-layout-symbolic",
+            Self::Settings => "pane-sliders-symbolic",
             Self::SettingsAppearance => "pane-palette-symbolic",
+            Self::SettingsProfiles => "pane-users-symbolic",
+            Self::SettingsLayout => "pane-layout-symbolic",
+            Self::SettingsSearch => "pane-search-symbolic",
             Self::SettingsPrivacy | Self::Shield => "pane-shield-on-symbolic",
+            Self::SettingsWebsites => "pane-globe-symbolic",
             Self::SettingsBackup => "pane-restore-symbolic",
             Self::Bookmarks => "pane-bookmark-symbolic",
             Self::Downloads => "pane-download-symbolic",
@@ -70,10 +86,13 @@ impl InternalRoute {
 
     pub fn settings_section(self) -> Option<&'static str> {
         match self {
-            Self::Settings => Some("search"),
+            Self::Settings => Some("general"),
             Self::SettingsAppearance => Some("appearance"),
+            Self::SettingsProfiles => Some("profiles"),
             Self::SettingsLayout => Some("layout"),
+            Self::SettingsSearch => Some("search"),
             Self::SettingsPrivacy => Some("privacy"),
+            Self::SettingsWebsites => Some("websites"),
             Self::SettingsBackup => Some("backup"),
             _ => None,
         }
@@ -94,6 +113,14 @@ mod tests {
             InternalRoute::parse("pane://settings/"),
             Some(InternalRoute::Settings)
         );
+        assert_eq!(
+            InternalRoute::parse("pane://settings/profiles"),
+            Some(InternalRoute::SettingsProfiles)
+        );
+        assert_eq!(
+            InternalRoute::parse("pane://settings/websites"),
+            Some(InternalRoute::SettingsWebsites)
+        );
     }
 
     #[test]
@@ -101,8 +128,11 @@ mod tests {
         for route in [
             InternalRoute::Settings,
             InternalRoute::SettingsAppearance,
+            InternalRoute::SettingsProfiles,
             InternalRoute::SettingsLayout,
+            InternalRoute::SettingsSearch,
             InternalRoute::SettingsPrivacy,
+            InternalRoute::SettingsWebsites,
             InternalRoute::SettingsBackup,
             InternalRoute::Shield,
             InternalRoute::Bookmarks,

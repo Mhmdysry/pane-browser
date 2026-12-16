@@ -3,31 +3,35 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, Entry, FlowBox, Label, MenuButton, Orientation, Overlay, Picture,
-    SelectionMode,
+    Popover, SelectionMode,
 };
 use uuid::Uuid;
 
 use crate::core::history::TopSite;
 use crate::core::settings::{NewTabLayout, NewTabSettings};
+use crate::core::spaces::Space;
 use crate::ui::icons::{icon_button, icon_image};
-use crate::ui::theme::badge_tint_class;
+use crate::ui::theme::{badge_tint_class, color_dot, widget_center_in_window};
 
 pub struct NewTabConfig {
-    pub space_name: String,
-    pub space_icon: String,
+    pub spaces: Vec<Space>,
+    pub active_space_id: Uuid,
     pub engine_name: String,
     pub top_sites: Vec<TopSite>,
     pub compact: bool,
     pub settings: NewTabSettings,
 }
 
-pub fn build_new_tab_view(
-    config: &NewTabConfig,
-    on_submit: Rc<dyn Fn(String)>,
-    on_open_url: Rc<dyn Fn(String)>,
-    on_add_tile: Rc<dyn Fn(String, String)>,
-    on_remove_tile: Rc<dyn Fn(Uuid)>,
-) -> GtkBox {
+pub struct NewTabCallbacks {
+    pub on_submit: Rc<dyn Fn(String)>,
+    pub on_open_url: Rc<dyn Fn(String)>,
+    pub on_add_tile: Rc<dyn Fn(String, String)>,
+    pub on_remove_tile: Rc<dyn Fn(Uuid)>,
+    pub on_switch_space: Rc<dyn Fn(Uuid, Option<(f64, f64)>)>,
+    pub on_manage_profiles: Rc<dyn Fn()>,
+}
+
+pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> GtkBox {
     let root = GtkBox::new(Orientation::Vertical, 0);
     root.add_css_class("pane-newtab");
     if config.compact {
@@ -37,25 +41,41 @@ pub fn build_new_tab_view(
     root.set_vexpand(true);
     root.set_overflow(gtk4::Overflow::Hidden);
 
+    let active_space = config
+        .spaces
+        .iter()
+        .find(|s| s.id == config.active_space_id)
+        .cloned()
+        .unwrap_or_else(Space::personal);
+
     let overlay = Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
     let mut has_wallpaper = false;
-    if let Some(path) = config.settings.wallpaper_path.as_deref() {
-        if std::path::Path::new(path).is_file() {
-            has_wallpaper = true;
-            let picture = Picture::for_filename(path);
-            picture.set_content_fit(gtk4::ContentFit::Cover);
-            picture.set_can_target(false);
-            picture.set_hexpand(true);
-            picture.set_vexpand(true);
-            overlay.set_child(Some(&picture));
-            let scrim = GtkBox::new(Orientation::Vertical, 0);
-            scrim.add_css_class("pane-newtab-wallpaper-scrim");
-            scrim.set_opacity(config.settings.wallpaper_dim);
-            scrim.set_can_target(false);
-            overlay.add_overlay(&scrim);
-        }
+    let effective_wallpaper = active_space
+        .wallpaper_path
+        .as_deref()
+        .filter(|p| std::path::Path::new(p).is_file())
+        .or_else(|| {
+            config
+                .settings
+                .wallpaper_path
+                .as_deref()
+                .filter(|p| std::path::Path::new(p).is_file())
+        });
+    if let Some(path) = effective_wallpaper {
+        has_wallpaper = true;
+        let picture = Picture::for_filename(path);
+        picture.set_content_fit(gtk4::ContentFit::Cover);
+        picture.set_can_target(false);
+        picture.set_hexpand(true);
+        picture.set_vexpand(true);
+        overlay.set_child(Some(&picture));
+        let scrim = GtkBox::new(Orientation::Vertical, 0);
+        scrim.add_css_class("pane-newtab-wallpaper-scrim");
+        scrim.set_opacity(config.settings.wallpaper_dim);
+        scrim.set_can_target(false);
+        overlay.add_overlay(&scrim);
     }
 
     let content = GtkBox::new(Orientation::Vertical, 18);
@@ -79,11 +99,92 @@ pub fn build_new_tab_view(
     identity.append(&title);
 
     if !config.compact {
-        let space_badge = GtkBox::new(Orientation::Horizontal, 5);
-        space_badge.add_css_class("pane-space-badge");
-        space_badge.append(&icon_image(&config.space_icon, 12));
-        space_badge.append(&Label::new(Some(&config.space_name)));
-        identity.append(&space_badge);
+        let pill_btn = MenuButton::new();
+        pill_btn.add_css_class("flat");
+        pill_btn.add_css_class("pane-space-badge");
+        pill_btn.set_tooltip_text(Some("Switch Profile"));
+
+        let pill_inner = GtkBox::new(Orientation::Horizontal, 6);
+        pill_inner.append(&color_dot(active_space.effective_rgb(), 8));
+        pill_inner.append(&icon_image(&active_space.icon_name(), 12));
+        pill_inner.append(&Label::new(Some(&active_space.name)));
+        let chev = icon_image("pane-chevron-down-symbolic", 11);
+        chev.add_css_class("dim-label");
+        pill_inner.append(&chev);
+        pill_btn.set_child(Some(&pill_inner));
+
+        let pop_box = GtkBox::new(Orientation::Vertical, 4);
+        pop_box.add_css_class("pane-context-menu");
+        pop_box.set_margin_top(6);
+        pop_box.set_margin_bottom(6);
+        pop_box.set_margin_start(6);
+        pop_box.set_margin_end(6);
+        pop_box.set_size_request(210, -1);
+
+        let pop = Popover::new();
+        pop.set_child(Some(&pop_box));
+
+        let pop_hdr = Label::new(Some("Profiles"));
+        pop_hdr.add_css_class("pane-section-label");
+        pop_hdr.set_halign(Align::Start);
+        pop_hdr.set_margin_start(6);
+        pop_box.append(&pop_hdr);
+
+        for space in &config.spaces {
+            let row_btn = Button::new();
+            row_btn.add_css_class("flat");
+            row_btn.add_css_class("pane-context-item");
+            let row = GtkBox::new(Orientation::Horizontal, 8);
+            row.append(&color_dot(space.effective_rgb(), 9));
+            row.append(&icon_image(&space.icon_name(), 14));
+            let lbl = Label::new(Some(&space.name));
+            lbl.set_halign(Align::Start);
+            lbl.set_hexpand(true);
+            row.append(&lbl);
+            if space.id == config.active_space_id {
+                let badge = Label::new(Some("Active"));
+                badge.add_css_class("pane-open-tab-badge");
+                row.append(&badge);
+            }
+            row_btn.set_child(Some(&row));
+
+            let on_switch = callbacks.on_switch_space.clone();
+            let space_id = space.id;
+            let anchor = pill_btn.clone();
+            let pop_ref = pop.clone();
+            row_btn.connect_clicked(move |_| {
+                let origin = widget_center_in_window(&anchor);
+                pop_ref.popdown();
+                on_switch(space_id, origin);
+            });
+            pop_box.append(&row_btn);
+        }
+
+        let div = GtkBox::new(Orientation::Horizontal, 0);
+        div.add_css_class("pane-section-divider");
+        pop_box.append(&div);
+
+        let manage_btn = Button::new();
+        manage_btn.add_css_class("flat");
+        manage_btn.add_css_class("pane-context-item");
+        let manage_row = GtkBox::new(Orientation::Horizontal, 8);
+        manage_row.append(&icon_image("pane-sliders-symbolic", 14));
+        let manage_lbl = Label::new(Some("Customize Profiles…"));
+        manage_lbl.set_halign(Align::Start);
+        manage_row.append(&manage_lbl);
+        manage_btn.set_child(Some(&manage_row));
+        {
+            let on_manage = callbacks.on_manage_profiles.clone();
+            let pop_ref = pop.clone();
+            manage_btn.connect_clicked(move |_| {
+                pop_ref.popdown();
+                on_manage();
+            });
+        }
+        pop_box.append(&manage_btn);
+
+        pill_btn.set_popover(Some(&pop));
+        identity.append(&pill_btn);
     }
     if config.settings.layout != NewTabLayout::Focused {
         content.append(&identity);
@@ -109,7 +210,7 @@ pub fn build_new_tab_view(
         config.engine_name
     )));
     {
-        let on_submit = on_submit.clone();
+        let on_submit = callbacks.on_submit.clone();
         search.connect_activate(move |entry| on_submit(entry.text().to_string()));
     }
     content.append(&search);
@@ -157,7 +258,7 @@ pub fn build_new_tab_view(
             tile_content.append(&labels);
             tile.set_child(Some(&tile_content));
             {
-                let on_open_url = on_open_url.clone();
+                let on_open_url = callbacks.on_open_url.clone();
                 let url = site.url.clone();
                 tile.connect_clicked(move |_| on_open_url(url.clone()));
             }
@@ -182,14 +283,14 @@ pub fn build_new_tab_view(
             tile_button.add_css_class("pane-custom-tile-open");
             tile_button.set_tooltip_text(Some(&tile.url));
             {
-                let on_open_url = on_open_url.clone();
+                let on_open_url = callbacks.on_open_url.clone();
                 let url = tile.url.clone();
                 tile_button.connect_clicked(move |_| on_open_url(url.clone()));
             }
             let remove = icon_button("pane-trash-symbolic", "Remove shortcut");
             remove.add_css_class("pane-custom-tile-remove");
             {
-                let on_remove_tile = on_remove_tile.clone();
+                let on_remove_tile = callbacks.on_remove_tile.clone();
                 let id = tile.id;
                 remove.connect_clicked(move |_| on_remove_tile(id));
             }
@@ -213,7 +314,7 @@ pub fn build_new_tab_view(
         let save = Button::with_label("Add");
         save.add_css_class("suggested-action");
         {
-            let on_add_tile = on_add_tile.clone();
+            let on_add_tile = callbacks.on_add_tile.clone();
             let title = title.clone();
             let url = url.clone();
             let menu = add.clone();
@@ -230,7 +331,7 @@ pub fn build_new_tab_view(
         editor.append(&title);
         editor.append(&url);
         editor.append(&save);
-        let popover = gtk4::Popover::new();
+        let popover = Popover::new();
         popover.set_child(Some(&editor));
         add.set_popover(Some(&popover));
         tiles.insert(&add, -1);
@@ -239,7 +340,7 @@ pub fn build_new_tab_view(
 
     if !config.compact && config.settings.show_hints {
         let hints = Label::new(Some(
-            "Ctrl+L Address  ·  Ctrl+T New Tab  ·  Ctrl+Shift+D Split  ·  Alt+1–9 Spaces",
+            "Ctrl+L Address  ·  Ctrl+T New Tab  ·  Ctrl+Shift+D Split  ·  Alt+1–9 Profiles",
         ));
         hints.add_css_class("pane-newtab-hints");
         content.append(&hints);

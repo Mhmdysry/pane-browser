@@ -13,8 +13,8 @@ use crate::core::pins::{PinEntry, PinFolder};
 use crate::core::spaces::{Space, SpaceAccent, SPACE_ICONS};
 use crate::core::splits::TabSplit;
 use crate::core::tab_model::TabEntry;
-use crate::ui::icons::{icon_button, icon_image, set_button_icon};
-use crate::ui::theme::badge_tint_class;
+use crate::ui::icons::{icon_button, icon_image};
+use crate::ui::theme::{badge_tint_class, color_dot, widget_center_in_window};
 
 pub struct SidebarSnapshot {
     pub spaces: Vec<Space>,
@@ -28,7 +28,6 @@ pub struct SidebarSnapshot {
     pub active_tab_id: Option<Uuid>,
     pub splits: Vec<TabSplit>,
     pub favicons: HashMap<Uuid, gtk4::gdk::Texture>,
-    pub shield_enabled: bool,
 }
 
 #[derive(Clone)]
@@ -49,11 +48,11 @@ pub struct SidebarCallbacks {
     pub on_move_tab_to_space: Rc<dyn Fn(Uuid, Uuid)>,
     pub on_split_with_tab: Rc<dyn Fn(Uuid)>,
     pub on_unsplit_tab: Rc<dyn Fn(Uuid)>,
-    pub on_switch_space: Rc<dyn Fn(Uuid)>,
+    pub on_switch_space: Rc<dyn Fn(Uuid, Option<(f64, f64)>)>,
+    pub on_open_profiles_settings: Rc<dyn Fn()>,
     pub on_create_space: Rc<dyn Fn(String, SpaceAccent, String, bool)>,
     pub on_update_space: Rc<dyn Fn(Uuid, String, SpaceAccent, String, bool)>,
     pub on_delete_space: Rc<dyn Fn(Uuid)>,
-    pub on_toggle_global_shield: Rc<dyn Fn()>,
     pub on_toggle_mute: Rc<dyn Fn(Uuid)>,
 }
 
@@ -64,7 +63,6 @@ pub struct SidebarView {
     scroll_content: GtkBox,
     space_dock: GtkBox,
     new_space_btn: Button,
-    shield_btn: Button,
     context_popover: Popover,
     space_popover: Popover,
     callbacks: SidebarCallbacks,
@@ -108,12 +106,9 @@ impl SidebarView {
         let footer = GtkBox::new(Orientation::Horizontal, 2);
         footer.add_css_class("pane-sidebar-footer");
         footer.append(&dock_scroll);
-        let new_space_btn = icon_button("pane-plus-symbolic", "Create Space");
+        let new_space_btn = icon_button("pane-plus-symbolic", "Create Profile");
         new_space_btn.add_css_class("pane-space-btn");
         footer.append(&new_space_btn);
-        let shield_btn = icon_button("pane-shield-on-symbolic", "Toggle Shield");
-        shield_btn.add_css_class("pane-space-btn");
-        footer.append(&shield_btn);
         root.append(&footer);
 
         let context_popover = Popover::new();
@@ -130,7 +125,6 @@ impl SidebarView {
             scroll_content,
             space_dock,
             new_space_btn,
-            shield_btn,
             context_popover,
             space_popover,
             callbacks,
@@ -142,17 +136,8 @@ impl SidebarView {
             let header_space_btn = view.header_space_btn.clone();
             let header_space_anchor = header_space_btn.clone();
             header_space_btn.connect_clicked(move |_| {
-                let space = {
-                    view.latest_spaces
-                        .borrow()
-                        .iter()
-                        .find(|space| space.id == view.latest_active_space.get())
-                        .cloned()
-                };
-                if let Some(space) = space {
-                    point_popover_to_widget(&view.space_popover, &header_space_anchor, &view.root);
-                    view.show_space_editor(Some(space));
-                }
+                point_popover_to_widget(&view.space_popover, &header_space_anchor, &view.root);
+                view.show_space_switcher(&header_space_anchor);
             });
         }
         {
@@ -163,10 +148,6 @@ impl SidebarView {
                 point_popover_to_widget(&view.space_popover, &new_space_anchor, &view.root);
                 view.show_space_editor(None);
             });
-        }
-        {
-            let on_toggle = view.callbacks.on_toggle_global_shield.clone();
-            view.shield_btn.connect_clicked(move |_| on_toggle());
         }
         view
     }
@@ -199,13 +180,13 @@ impl SidebarView {
             name.set_width_chars(1);
             name.add_css_class("pane-space-title");
             title.append(&name);
-            if let Some(dot) = space_accent_dot(space.accent, "pane-space-dot") {
-                title.append(&dot);
+            if let Some(rgb) = space.effective_rgb() {
+                title.append(&color_dot(Some(rgb), 8));
             }
-            title.append(&icon_image("pane-settings-symbolic", 14));
+            title.append(&icon_image("pane-chevron-down-symbolic", 13));
             self.header_space_btn.set_child(Some(&title));
             self.header_space_btn
-                .set_tooltip_text(Some("Edit current Space"));
+                .set_tooltip_text(Some("Switch or edit Profile"));
         }
 
         if !snapshot.favorites.is_empty() {
@@ -318,7 +299,10 @@ impl SidebarView {
             button.add_css_class("pane-space-btn");
             button.set_tooltip_text(Some(&space.name));
             let icon = icon_image(&space.icon_name(), 16);
-            if let Some(dot) = space_accent_dot(space.accent, "pane-dock-dot") {
+            if let Some(rgb) = space.effective_rgb() {
+                let dot = color_dot(Some(rgb), 6);
+                dot.set_valign(Align::End);
+                dot.set_halign(Align::End);
                 let overlay = gtk4::Overlay::new();
                 overlay.set_child(Some(&icon));
                 overlay.add_overlay(&dot);
@@ -331,24 +315,12 @@ impl SidebarView {
             }
             let on_switch_space = self.callbacks.on_switch_space.clone();
             let space_id = space.id;
-            button.connect_clicked(move |_| on_switch_space(space_id));
+            let btn_for_origin = button.clone();
+            button.connect_clicked(move |_| {
+                on_switch_space(space_id, widget_center_in_window(&btn_for_origin));
+            });
             self.space_dock.append(&button);
         }
-        set_button_icon(
-            &self.shield_btn,
-            if snapshot.shield_enabled {
-                "pane-shield-on-symbolic"
-            } else {
-                "pane-shield-off-symbolic"
-            },
-            16,
-        );
-        self.shield_btn
-            .set_tooltip_text(Some(if snapshot.shield_enabled {
-                "Disable Shield"
-            } else {
-                "Enable Shield"
-            }));
     }
 
     fn favorite_tile(&self, pin: &PinEntry, snapshot: &SidebarSnapshot) -> Button {
@@ -671,20 +643,26 @@ impl SidebarView {
                 .as_ref()
                 .map_or_else(|| "work".to_string(), |space| space.icon.clone()),
         ));
-        let swatches = GtkBox::new(Orientation::Horizontal, 6);
+        let swatches = FlowBox::new();
+        swatches.set_min_children_per_line(6);
+        swatches.set_max_children_per_line(6);
+        swatches.set_homogeneous(true);
+        swatches.set_row_spacing(6);
+        swatches.set_column_spacing(6);
+        swatches.set_selection_mode(SelectionMode::None);
         let mut accent_buttons = Vec::new();
         for accent in SpaceAccent::ALL {
             let button = Button::new();
             button.add_css_class("flat");
             button.add_css_class("pane-accent-swatch");
-            button.add_css_class(&format!("accent-{}", accent.label().to_ascii_lowercase()));
+            button.set_child(Some(&color_dot(accent.rgb(), 16)));
             button.set_tooltip_text(Some(accent.label()));
             let accent = *accent;
             if selected_accent.get() == accent {
                 button.add_css_class("selected");
             }
             accent_buttons.push((accent, button.clone()));
-            swatches.append(&button);
+            swatches.insert(&button, -1);
         }
         for (accent, button) in &accent_buttons {
             let selected_accent = selected_accent.clone();
@@ -774,6 +752,19 @@ impl SidebarView {
         actions.append(&save);
         content.append(&actions);
 
+        let studio_btn = Button::with_label("Customize Tint & Wallpaper in Studio…");
+        studio_btn.add_css_class("flat");
+        studio_btn.add_css_class("pane-settings-action");
+        {
+            let popover = self.space_popover.clone();
+            let open_studio = self.callbacks.on_open_profiles_settings.clone();
+            studio_btn.connect_clicked(move |_| {
+                popover.popdown();
+                open_studio();
+            });
+        }
+        content.append(&studio_btn);
+
         {
             let callbacks = self.callbacks.clone();
             let name = name.clone();
@@ -818,7 +809,6 @@ impl SidebarView {
             context_popover: self.context_popover.clone(),
             space_popover: self.space_popover.clone(),
             new_space_btn: self.new_space_btn.clone(),
-            shield_btn: self.shield_btn.clone(),
             callbacks: self.callbacks.clone(),
             latest_spaces: self.latest_spaces.clone(),
             latest_active_space: self.latest_active_space.clone(),
@@ -832,7 +822,6 @@ struct SidebarHandles {
     context_popover: Popover,
     space_popover: Popover,
     new_space_btn: Button,
-    shield_btn: Button,
     callbacks: SidebarCallbacks,
     latest_spaces: Rc<RefCell<Vec<Space>>>,
     latest_active_space: Rc<Cell<Uuid>>,
@@ -846,7 +835,6 @@ impl SidebarHandles {
             scroll_content: GtkBox::new(Orientation::Vertical, 0),
             space_dock: GtkBox::new(Orientation::Horizontal, 0),
             new_space_btn: self.new_space_btn.clone(),
-            shield_btn: self.shield_btn.clone(),
             context_popover: self.context_popover.clone(),
             space_popover: self.space_popover.clone(),
             callbacks: self.callbacks.clone(),
@@ -854,6 +842,94 @@ impl SidebarHandles {
             latest_active_space: self.latest_active_space.clone(),
         };
         view.show_space_editor(current);
+    }
+
+    fn show_space_switcher(&self, anchor: &Button) {
+        let menu = GtkBox::new(Orientation::Vertical, 4);
+        menu.set_margin_top(10);
+        menu.set_margin_bottom(10);
+        menu.set_margin_start(10);
+        menu.set_margin_end(10);
+        menu.set_size_request(236, -1);
+
+        let heading = Label::new(Some("Switch Profile"));
+        heading.add_css_class("pane-section-label");
+        heading.set_halign(Align::Start);
+        menu.append(&heading);
+
+        let spaces = self.latest_spaces.borrow().clone();
+        let active_id = self.latest_active_space.get();
+        let active_space = spaces.iter().find(|space| space.id == active_id).cloned();
+
+        for space in spaces {
+            let row = GtkBox::new(Orientation::Horizontal, 8);
+            row.append(&icon_image(&space.icon_name(), 15));
+            if let Some(rgb) = space.effective_rgb() {
+                row.append(&color_dot(Some(rgb), 8));
+            }
+            let name = Label::new(Some(&space.name));
+            name.set_halign(Align::Start);
+            name.set_hexpand(true);
+            name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            row.append(&name);
+            if space.id == active_id {
+                let badge = Label::new(Some("Active"));
+                badge.add_css_class("pane-section-label");
+                row.append(&badge);
+            }
+            let button = Button::new();
+            button.add_css_class("flat");
+            button.add_css_class("pane-context-action");
+            button.set_child(Some(&row));
+            let space_id = space.id;
+            let on_switch = self.callbacks.on_switch_space.clone();
+            let popover = self.space_popover.clone();
+            let anchor_btn = anchor.clone();
+            button.connect_clicked(move |_| {
+                let origin = widget_center_in_window(&anchor_btn);
+                popover.popdown();
+                on_switch(space_id, origin);
+            });
+            menu.append(&button);
+        }
+
+        menu.append(&section_divider());
+
+        let edit_btn = Button::with_label("Quick Edit Current Profile…");
+        edit_btn.add_css_class("flat");
+        edit_btn.add_css_class("pane-context-action");
+        {
+            let this = Self {
+                root: self.root.clone(),
+                header_space_btn: self.header_space_btn.clone(),
+                context_popover: self.context_popover.clone(),
+                space_popover: self.space_popover.clone(),
+                new_space_btn: self.new_space_btn.clone(),
+                callbacks: self.callbacks.clone(),
+                latest_spaces: self.latest_spaces.clone(),
+                latest_active_space: self.latest_active_space.clone(),
+            };
+            edit_btn.connect_clicked(move |_| {
+                this.show_space_editor(active_space.clone());
+            });
+        }
+        menu.append(&edit_btn);
+
+        let studio_btn = Button::with_label("Manage Profiles in Settings…");
+        studio_btn.add_css_class("flat");
+        studio_btn.add_css_class("pane-context-action");
+        {
+            let popover = self.space_popover.clone();
+            let open_studio = self.callbacks.on_open_profiles_settings.clone();
+            studio_btn.connect_clicked(move |_| {
+                popover.popdown();
+                open_studio();
+            });
+        }
+        menu.append(&studio_btn);
+
+        self.space_popover.set_child(Some(&menu));
+        self.space_popover.popup();
     }
 
     fn show_context(&self, actions: Vec<(String, Rc<dyn Fn()>)>) {
@@ -1080,19 +1156,6 @@ fn point_popover_to_widget(popover: &Popover, widget: &impl IsA<gtk4::Widget>, r
             bounds.height().ceil() as i32,
         )));
     }
-}
-
-fn space_accent_dot(accent: SpaceAccent, css_class: &str) -> Option<GtkBox> {
-    if accent == SpaceAccent::None {
-        return None;
-    }
-    let dot = GtkBox::new(Orientation::Horizontal, 0);
-    dot.add_css_class(css_class);
-    dot.add_css_class(&format!("accent-{}", accent.label().to_ascii_lowercase()));
-    dot.set_valign(Align::Center);
-    dot.set_halign(Align::End);
-    dot.set_can_target(false);
-    Some(dot)
 }
 
 fn section_label(text: &str) -> Label {

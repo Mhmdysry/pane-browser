@@ -76,7 +76,13 @@ impl FindBar {
         revealer.set_transition_type(RevealerTransitionType::SlideDown);
         revealer.set_transition_duration(STRUCTURAL_MS);
         revealer.set_reveal_child(false);
+        revealer.set_visible(false);
         revealer.set_child(Some(&content));
+        revealer.connect_child_revealed_notify(|rev| {
+            if !rev.reveals_child() && !rev.is_child_revealed() {
+                rev.set_visible(false);
+            }
+        });
         let target: Rc<RefCell<Option<FindTarget>>> = Rc::new(RefCell::new(None));
         let generation = Rc::new(Cell::new(0));
 
@@ -272,6 +278,7 @@ impl FindBar {
     }
 
     pub fn open(&self) {
+        self.revealer.set_visible(true);
         self.revealer.set_reveal_child(true);
         self.entry.grab_focus();
         self.entry.select_region(0, -1);

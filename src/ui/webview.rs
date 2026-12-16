@@ -19,6 +19,7 @@ use crate::core::privacy::strip_tracking_params;
 use crate::core::session::{cache_dir, data_dir};
 use crate::core::settings::PrivacySettings;
 use crate::core::userscripts::{ScriptRunAt, Userscript};
+use crate::ui::curtain::CurtainManager;
 use crate::ui::dusk::DuskManager;
 use crate::ui::shield::ShieldManager;
 
@@ -42,11 +43,13 @@ pub struct WebViewCallbacks {
     pub is_strip_tracking: Rc<dyn Fn() -> bool>,
     pub is_https_only: Rc<dyn Fn() -> bool>,
     pub dusk: DuskManager,
+    pub curtain: CurtainManager,
     pub on_load_finished: Rc<dyn Fn(Uuid, String, String)>,
     pub on_favicon_changed: Rc<dyn Fn(Uuid, Option<gdk::Texture>)>,
     pub on_audio_changed: AudioChangedFn,
     pub on_media_captured: MediaCapturedFn,
     pub on_gm_message: GmMessageFn,
+    pub on_curtain_message: GmMessageFn,
     pub userscripts: Vec<Userscript>,
 }
 
@@ -195,6 +198,13 @@ pub fn build_webview(
             cb_gm(tab_id, val.to_str().to_string());
         });
     }
+    let _ = ucm.register_script_message_handler("paneCurtain", None);
+    {
+        let cb_curtain = callbacks.on_curtain_message.clone();
+        ucm.connect_script_message_received(Some("paneCurtain"), move |_ucm, val| {
+            cb_curtain(tab_id, val.to_str().to_string());
+        });
+    }
 
     let initial_host = normalized_host(initial_url);
     shield.attach(&ucm, initial_host.as_deref());
@@ -206,6 +216,8 @@ pub fn build_webview(
         .build();
     let dusk = callbacks.dusk.clone();
     dusk.attach(&webview, &ucm, initial_url);
+    let curtain = callbacks.curtain.clone();
+    curtain.attach(&webview, &ucm, initial_url);
     webview.set_hexpand(true);
     webview.set_vexpand(true);
     if (initial_zoom - 1.0).abs() > f64::EPSILON {
@@ -263,12 +275,14 @@ pub fn build_webview(
         let cb_uri = callbacks.on_uri_changed.clone();
         let cb_finished = callbacks.on_load_finished.clone();
         let dusk_committed = dusk.clone();
+        let curtain_committed = curtain.clone();
         webview.connect_load_changed(move |wv, event| {
             if matches!(event, LoadEvent::Committed | LoadEvent::Finished) {
                 if let Some(uri) = wv.uri() {
                     let uri = uri.to_string();
                     if event == LoadEvent::Committed {
                         dusk_committed.refresh_for_webview(wv, &uri);
+                        curtain_committed.refresh_for_webview(wv, &uri);
                     }
                     cb_uri(tab_id, uri);
                 }

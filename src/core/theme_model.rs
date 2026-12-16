@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::core::spaces::SpaceAccent;
+use crate::core::spaces::{ProfileTintStrength, Space, SpaceAccent};
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -268,6 +268,21 @@ impl Default for ThemeSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileThemeOverride {
+    pub rgb: Option<(u8, u8, u8)>,
+    pub tint_strength: ProfileTintStrength,
+}
+
+impl ProfileThemeOverride {
+    pub fn from_space(space: &Space) -> Self {
+        Self {
+            rgb: space.effective_rgb(),
+            tint_strength: space.tint_strength,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPalette {
     pub is_dark: bool,
@@ -280,6 +295,7 @@ pub struct ResolvedPalette {
     pub card_bg: String,
     pub card_border: String,
     pub space_wash: String,
+    pub newtab_tint: String,
     pub accent: String,
     pub accent_ring: String,
     pub accent_soft: String,
@@ -287,9 +303,25 @@ pub struct ResolvedPalette {
     pub space_swatch: String,
 }
 
+#[allow(dead_code)]
 pub fn resolve_palette(
     theme: &ThemeSettings,
     space_accent: SpaceAccent,
+    system_is_dark: bool,
+) -> ResolvedPalette {
+    resolve_palette_for_profile(
+        theme,
+        ProfileThemeOverride {
+            rgb: space_accent.rgb(),
+            tint_strength: ProfileTintStrength::Balanced,
+        },
+        system_is_dark,
+    )
+}
+
+pub fn resolve_palette_for_profile(
+    theme: &ThemeSettings,
+    profile: ProfileThemeOverride,
     system_is_dark: bool,
 ) -> ResolvedPalette {
     let custom = theme
@@ -306,24 +338,35 @@ pub fn resolve_palette(
     let accent_rgb = custom
         .and_then(|item| parse_hex_rgb(&item.accent_hex))
         .unwrap_or(accent_by_id(&theme.accent_id).rgb);
-    let (window_bg, sidebar_bg, card_bg) = if let Some(custom) =
-        custom.filter(|_| theme.surface_intensity != SurfaceIntensity::PureOled)
-    {
-        let bg = css_hex(&custom.bg_hex);
-        let surface = css_hex(&custom.surface_hex);
-        (
-            bg.clone()
-                .unwrap_or_else(|| base_window(is_dark, theme.surface_intensity)),
-            bg.unwrap_or_else(|| base_sidebar(is_dark, theme.surface_intensity)),
-            surface.unwrap_or_else(|| base_card(is_dark, theme.surface_intensity)),
-        )
-    } else {
-        (
-            base_window(is_dark, theme.surface_intensity),
-            base_sidebar(is_dark, theme.surface_intensity),
-            base_card(is_dark, theme.surface_intensity),
-        )
-    };
+    let is_oled = theme.surface_intensity == SurfaceIntensity::PureOled;
+
+    let (mut win_rgb, mut side_rgb, mut card_rgb) =
+        if let Some(custom) = custom.filter(|_| !is_oled) {
+            let bg = parse_hex_rgb(&custom.bg_hex)
+                .unwrap_or_else(|| base_window_rgb(is_dark, theme.surface_intensity));
+            let surface = parse_hex_rgb(&custom.surface_hex)
+                .unwrap_or_else(|| base_card_rgb(is_dark, theme.surface_intensity));
+            (bg, bg, surface)
+        } else {
+            (
+                base_window_rgb(is_dark, theme.surface_intensity),
+                base_sidebar_rgb(is_dark, theme.surface_intensity),
+                base_card_rgb(is_dark, theme.surface_intensity),
+            )
+        };
+
+    if !is_oled {
+        if let Some(profile_rgb) = profile.rgb {
+            let (w_win, w_side, w_card, _) = profile.tint_strength.blend_weights(is_dark);
+            if w_win > 0.0 {
+                let target_tint = safari_surface_tint(profile_rgb, is_dark);
+                win_rgb = blend_rgb(win_rgb, target_tint, w_win);
+                side_rgb = blend_rgb(side_rgb, target_tint, w_side);
+                card_rgb = blend_rgb(card_rgb, target_tint, w_card);
+            }
+        }
+    }
+
     let mut palette = ResolvedPalette {
         is_dark,
         fg: if is_dark { "#f0f2f6" } else { "#1a1d23" }.to_string(),
@@ -345,15 +388,16 @@ pub fn resolve_palette(
             "rgba(0, 0, 0, 0.10)"
         }
         .to_string(),
-        window_bg,
-        sidebar_bg,
-        card_bg,
+        window_bg: format_rgb_hex(win_rgb),
+        sidebar_bg: format_rgb_hex(side_rgb),
+        card_bg: format_rgb_hex(card_rgb),
         card_border: if is_dark {
             "rgba(255, 255, 255, 0.12)".to_string()
         } else {
             "rgba(0, 0, 0, 0.11)".to_string()
         },
         space_wash: String::new(),
+        newtab_tint: String::new(),
         accent: String::new(),
         accent_ring: String::new(),
         accent_soft: String::new(),
@@ -361,66 +405,113 @@ pub fn resolve_palette(
         space_swatch: String::new(),
     };
     apply_accent(&mut palette, accent_rgb, theme.surface_intensity);
-    if let Some(space_rgb) = space_accent.rgb() {
-        apply_accent(&mut palette, space_rgb, theme.surface_intensity);
-        palette.space_swatch = space_accent.swatch_css();
-        palette.space_wash = space_accent.wash_rgba(palette.is_dark);
-        palette.accent_ring = space_accent.ring_rgba();
+    if let Some((pr, pg, pb)) = profile.rgb {
+        apply_accent(&mut palette, (pr, pg, pb), theme.surface_intensity);
+        palette.space_swatch = format!("rgb({pr}, {pg}, {pb})");
+        palette.accent_ring = format!("rgba({pr}, {pg}, {pb}, 0.72)");
+        let (w_win, _, _, newtab_alpha) = profile.tint_strength.blend_weights(palette.is_dark);
+        if profile.tint_strength == ProfileTintStrength::Off {
+            palette.space_wash = "transparent".to_string();
+            palette.newtab_tint = "transparent".to_string();
+        } else {
+            let wash_alpha = if palette.is_dark { 0.11 } else { 0.07 };
+            palette.space_wash = format!("rgba({pr}, {pg}, {pb}, {wash_alpha:.2})");
+            palette.newtab_tint = if is_oled {
+                format!("rgba({pr}, {pg}, {pb}, 0.06)")
+            } else if w_win > 0.0 {
+                format!("rgba({pr}, {pg}, {pb}, {newtab_alpha:.2})")
+            } else {
+                "transparent".to_string()
+            };
+        }
+    } else {
+        let (ar, ag, ab) = accent_rgb;
+        palette.newtab_tint = match theme.surface_intensity {
+            SurfaceIntensity::NoTint | SurfaceIntensity::PureOled => "transparent".to_string(),
+            SurfaceIntensity::SoftTint => {
+                format!(
+                    "rgba({ar}, {ag}, {ab}, {})",
+                    if is_dark { "0.05" } else { "0.04" }
+                )
+            }
+            SurfaceIntensity::StrongTint => {
+                format!(
+                    "rgba({ar}, {ag}, {ab}, {})",
+                    if is_dark { "0.10" } else { "0.08" }
+                )
+            }
+        };
     }
     palette
 }
 
-fn css_hex(input: &str) -> Option<String> {
-    let (r, g, b) = parse_hex_rgb(input)?;
-    Some(format!("#{r:02x}{g:02x}{b:02x}"))
+fn format_rgb_hex((r, g, b): (u8, u8, u8)) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn base_window(dark: bool, intensity: SurfaceIntensity) -> String {
+fn blend_rgb(base: (u8, u8, u8), tint: (u8, u8, u8), weight: f64) -> (u8, u8, u8) {
+    let w = weight.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| -> u8 {
+        ((f64::from(a) * (1.0 - w)) + (f64::from(b) * w))
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    (
+        mix(base.0, tint.0),
+        mix(base.1, tint.1),
+        mix(base.2, tint.2),
+    )
+}
+
+/// Calibrates raw profile hues toward Safari's velvety dark / clean pastel chrome range.
+fn safari_surface_tint(rgb: (u8, u8, u8), is_dark: bool) -> (u8, u8, u8) {
+    if is_dark {
+        // Gently desaturate bright hues toward warm dark slate so crimson/orange stay calm & readable.
+        blend_rgb(rgb, (44, 48, 56), 0.24)
+    } else {
+        // Lift toward soft daylight tint for clean macOS Light appearance.
+        blend_rgb(rgb, (245, 247, 250), 0.20)
+    }
+}
+
+fn base_window_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
     if intensity == SurfaceIntensity::PureOled {
-        return if dark { "#000000" } else { "#ffffff" }.to_string();
+        return if dark { (0, 0, 0) } else { (255, 255, 255) };
     }
     if dark {
-        "#17191d".to_string()
+        (23, 25, 29)
     } else {
-        "#f4f5f7".to_string()
+        (244, 245, 247)
     }
 }
 
-fn base_sidebar(dark: bool, intensity: SurfaceIntensity) -> String {
+fn base_sidebar_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
     if intensity == SurfaceIntensity::PureOled {
-        return if dark { "#000000" } else { "#ffffff" }.to_string();
+        return if dark { (0, 0, 0) } else { (255, 255, 255) };
     }
     match (dark, intensity) {
-        (true, SurfaceIntensity::StrongTint) => "#11151c",
-        (true, _) => "#1c1f24",
-        (false, SurfaceIntensity::StrongTint) => "#e9edf3",
-        (false, _) => "#eef0f3",
+        (true, SurfaceIntensity::StrongTint) => (17, 21, 28),
+        (true, _) => (28, 31, 36),
+        (false, SurfaceIntensity::StrongTint) => (233, 237, 243),
+        (false, _) => (238, 240, 243),
     }
-    .to_string()
 }
 
-fn base_card(dark: bool, intensity: SurfaceIntensity) -> String {
+fn base_card_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
     if intensity == SurfaceIntensity::PureOled {
-        return if dark { "#000000" } else { "#ffffff" }.to_string();
+        return if dark { (0, 0, 0) } else { (255, 255, 255) };
     }
     match (dark, intensity) {
-        (true, SurfaceIntensity::NoTint) => "#202226",
-        (true, SurfaceIntensity::StrongTint) => "#242933",
-        (true, _) => "#22252a",
-        (false, SurfaceIntensity::NoTint) => "#ffffff",
-        (false, SurfaceIntensity::StrongTint) => "#f8faff",
-        (false, _) => "#ffffff",
+        (true, SurfaceIntensity::NoTint) => (32, 34, 38),
+        (true, SurfaceIntensity::StrongTint) => (36, 41, 51),
+        (true, _) => (34, 37, 42),
+        (false, SurfaceIntensity::StrongTint) => (248, 250, 255),
+        (false, _) => (255, 255, 255),
     }
-    .to_string()
 }
 
-fn apply_accent(
-    palette: &mut ResolvedPalette,
-    (r, g, b): (u8, u8, u8),
-    intensity: SurfaceIntensity,
-) {
-    let hex = format!("#{r:02x}{g:02x}{b:02x}");
-    let luminance = [r, g, b]
+fn relative_luminance((r, g, b): (u8, u8, u8)) -> f64 {
+    [r, g, b]
         .into_iter()
         .map(|component| {
             let value = f64::from(component) / 255.0;
@@ -432,7 +523,13 @@ fn apply_accent(
         })
         .zip([0.2126, 0.7152, 0.0722])
         .map(|(value, weight)| value * weight)
-        .sum::<f64>();
+        .sum::<f64>()
+}
+
+fn apply_accent(palette: &mut ResolvedPalette, rgb: (u8, u8, u8), intensity: SurfaceIntensity) {
+    let (r, g, b) = rgb;
+    let hex = format_rgb_hex(rgb);
+    let luminance = relative_luminance(rgb);
     let black_contrast = (luminance + 0.05) / (0.005 + 0.05);
     let white_contrast = 1.05 / (luminance + 0.05);
     palette.accent = hex.clone();
@@ -461,6 +558,13 @@ fn apply_accent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+        let la = relative_luminance(a);
+        let lb = relative_luminance(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
 
     #[test]
     fn accent_presets_have_fifty_unique_ids_and_sixteen_curated() {
@@ -554,5 +658,39 @@ mod tests {
         assert_eq!(overridden.card_bg, inherited.card_bg);
         assert_eq!(overridden.accent, "#33a873");
         assert_ne!(overridden.space_wash, inherited.space_wash);
+    }
+
+    #[test]
+    fn safari_profile_tinting_preserves_wcag_aaa_contrast_across_all_hues() {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let theme = ThemeSettings {
+                mode,
+                surface_intensity: SurfaceIntensity::SoftTint,
+                ..ThemeSettings::default()
+            };
+            for accent in SpaceAccent::ALL {
+                for strength in ProfileTintStrength::ALL {
+                    let palette = resolve_palette_for_profile(
+                        &theme,
+                        ProfileThemeOverride {
+                            rgb: accent.rgb(),
+                            tint_strength: *strength,
+                        },
+                        false,
+                    );
+                    let fg = parse_hex_rgb(&palette.fg).unwrap();
+                    let win = parse_hex_rgb(&palette.window_bg).unwrap();
+                    let side = parse_hex_rgb(&palette.sidebar_bg).unwrap();
+                    assert!(
+                        contrast(fg, win) >= 7.0,
+                        "Low window contrast for {accent:?} / {strength:?} in {mode:?}"
+                    );
+                    assert!(
+                        contrast(fg, side) >= 7.0,
+                        "Low sidebar contrast for {accent:?} / {strength:?} in {mode:?}"
+                    );
+                }
+            }
+        }
     }
 }

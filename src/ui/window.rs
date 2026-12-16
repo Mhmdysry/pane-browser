@@ -22,6 +22,7 @@ use crate::core::address::{
 use crate::core::backup::{export_encrypted_backup, import_encrypted_backup, BackupPayload};
 use crate::core::blocker::{BlockReason, ShieldLists, WebsiteBlocker};
 use crate::core::bookmarks::BookmarkStore;
+use crate::core::curtain::{build_curtain_picker_js, CurtainStore};
 use crate::core::download_engine::{DownloadEngine, DownloadSettings};
 use crate::core::history::{HistoryStore, OpenTab, Suggestion, SuggestionKind};
 use crate::core::internal_url::InternalRoute;
@@ -38,16 +39,17 @@ use crate::core::settings::{
     load_settings, save_settings, settings_path, SearchEngine, Settings, SidebarSide, ToolbarItem,
     CURRENT_ONBOARDING_VERSION,
 };
-use crate::core::spaces::{Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
+use crate::core::spaces::{ProfileTintStrength, Space, SpaceAccent, SpaceStore, PERSONAL_SPACE_ID};
 use crate::core::splits::{SplitAxis, SplitStore};
 use crate::core::tab_model::{TabEntry, TabList};
-use crate::core::theme_model::ThemeMode;
+use crate::core::theme_model::{accent_by_id, ProfileThemeOverride, ThemeMode};
 use crate::core::translate::{
     build_apply_translation_js, translate_segments, COLLECT_TEXT_SEGMENTS_JS,
     RESTORE_ORIGINAL_TEXTS_JS,
 };
 use crate::core::userscripts::UserscriptStore;
 use crate::core::webapp::{install_desktop_shortcut, validate_webapp_url};
+use crate::ui::curtain::CurtainManager;
 use crate::ui::downloads::DownloadManager;
 use crate::ui::dusk::DuskManager;
 use crate::ui::find_bar::FindBar;
@@ -55,7 +57,8 @@ use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_
 use crate::ui::media_popover::{MediaPopover, MediaPopoverCallbacks};
 use crate::ui::modals::present_action_modal;
 use crate::ui::motion::STRUCTURAL_MS;
-use crate::ui::new_tab::{build_new_tab_view, NewTabConfig};
+use crate::ui::new_tab::{build_new_tab_view, NewTabCallbacks, NewTabConfig};
+use crate::ui::profile_ripple::ProfileRippleOverlay;
 use crate::ui::settings_page::{build_settings_page, SettingsPageCallbacks, SettingsPageHandle};
 use crate::ui::shield::ShieldManager;
 use crate::ui::sidebar::{SidebarCallbacks, SidebarSnapshot, SidebarView};
@@ -112,8 +115,11 @@ struct BrowserController {
     inner: Rc<RefCell<WindowInner>>,
     shield: ShieldManager,
     dusk: DuskManager,
+    curtain: CurtainManager,
     window: ApplicationWindow,
     window_stack: gtk4::Stack,
+    profile_ripple: ProfileRippleOverlay,
+    last_theme_dark: Rc<Cell<bool>>,
     header_controls: Vec<(ToolbarItem, gtk4::Widget)>,
     start_toolbar_box: GtkBox,
     end_toolbar_box: GtkBox,
@@ -148,6 +154,7 @@ struct BrowserController {
     settings_shield_btn: Button,
     quick_reader_btn: Button,
     quick_dusk_btn: Button,
+    quick_curtain_btn: Button,
     quick_bookmark_btn: Button,
     quick_reopen_btn: Button,
     quick_webapp_btn: Button,
@@ -226,13 +233,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let active_space_id = spaces
         .get(restored_session.active_space_id)
         .map_or(PERSONAL_SPACE_ID, |space| space.id);
-    let active_accent = spaces
-        .get(active_space_id)
-        .map_or(SpaceAccent::None, |space| space.accent);
-    space_theme.apply(&settings.theme, active_accent);
-    let theme_is_dark =
-        gtk4::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
+    let active_profile = spaces.get(active_space_id).map_or_else(
+        ProfileThemeOverride::default,
+        ProfileThemeOverride::from_space,
+    );
+    let theme_is_dark = space_theme.apply_profile(&settings.theme, active_profile);
+    let last_theme_dark = Rc::new(Cell::new(theme_is_dark));
     let dusk = DuskManager::new(settings.dusk.clone(), theme_is_dark);
+    let curtain = CurtainManager::new(CurtainStore::load(&CurtainStore::store_path()));
     let pins = PinStore::load(&PinStore::pins_path());
     let shield = ShieldManager::new_with_additional_rules(
         restored_session.shield_enabled,
@@ -413,6 +421,10 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let quick_reader_btn =
         left_aligned_flat_button("Reader Mode (Ctrl+Alt+R)", "pane-settings-action");
     let quick_dusk_btn = left_aligned_flat_button("Dusk Dark Web: Off", "pane-settings-action");
+    let quick_curtain_btn = left_aligned_flat_button(
+        "Hide Distracting Items… (Ctrl+Shift+H)",
+        "pane-settings-action",
+    );
     let quick_translate_btn =
         left_aligned_flat_button("Translate Page… (Ctrl+Shift+L)", "pane-settings-action");
     let quick_bookmark_btn =
@@ -431,6 +443,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     settings_content.append(&tools_label);
     settings_content.append(&quick_reader_btn);
     settings_content.append(&quick_dusk_btn);
+    settings_content.append(&quick_curtain_btn);
     settings_content.append(&quick_translate_btn);
     settings_content.append(&quick_bookmark_btn);
     settings_content.append(&quick_bookmarks_mgr_btn);
@@ -551,8 +564,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     popup_revealer.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
     popup_revealer.set_transition_duration(STRUCTURAL_MS);
     popup_revealer.set_reveal_child(false);
-    popup_revealer.add_css_class("pane-popup-notice");
+    popup_revealer.set_visible(false);
+    popup_revealer.connect_child_revealed_notify(|rev| {
+        if !rev.reveals_child() && !rev.is_child_revealed() {
+            rev.set_visible(false);
+        }
+    });
     let popup_row = GtkBox::new(Orientation::Horizontal, 8);
+    popup_row.add_css_class("pane-popup-notice");
     let popup_label = Label::new(Some(""));
     popup_label.set_hexpand(true);
     popup_label.set_halign(Align::Start);
@@ -597,7 +616,11 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     window_stack.set_transition_duration(STRUCTURAL_MS);
     window_stack.add_named(&root_paned, Some("browser"));
     window_stack.set_visible_child_name("browser");
-    window.set_child(Some(&window_stack));
+    let profile_ripple = ProfileRippleOverlay::new();
+    let root_overlay = gtk4::Overlay::new();
+    root_overlay.set_child(Some(&window_stack));
+    root_overlay.add_overlay(profile_ripple.widget());
+    window.set_child(Some(&root_overlay));
     window.set_titlebar(Some(&header_bar));
 
     let initial_sidebar_side = settings.sidebar_side;
@@ -689,8 +712,11 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             })),
             shield,
             dusk,
+            curtain,
             window: window.clone(),
             window_stack: window_stack.clone(),
+            profile_ripple: profile_ripple.clone(),
+            last_theme_dark: last_theme_dark.clone(),
             start_toolbar_box,
             end_toolbar_box,
             header_bar: header_bar.clone(),
@@ -755,6 +781,22 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                             }
                         })
                     },
+                    on_start_curtain: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.start_curtain_picker();
+                            }
+                        })
+                    },
+                    on_reset_curtain: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.reset_curtain_for_active_site();
+                            }
+                        })
+                    },
                     on_create_webapp: {
                         let weak = weak.clone();
                         Rc::new(move || {
@@ -790,6 +832,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             settings_shield_btn: settings_shield_btn.clone(),
             quick_reader_btn: quick_reader_btn.clone(),
             quick_dusk_btn: quick_dusk_btn.clone(),
+            quick_curtain_btn: quick_curtain_btn.clone(),
             quick_bookmark_btn: quick_bookmark_btn.clone(),
             quick_reopen_btn: quick_reopen_btn.clone(),
             quick_webapp_btn: quick_webapp_btn.clone(),
@@ -839,7 +882,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         let popover = settings_popover.clone();
         open_settings_btn.connect_clicked(move |_| {
             popover.popdown();
-            ctrl.open_settings_tab("pane://settings/appearance");
+            ctrl.open_settings_tab("pane://settings");
         });
     }
     {
@@ -872,6 +915,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         quick_dusk_btn.connect_clicked(move |_| {
             popover.popdown();
             ctrl.toggle_dusk_global();
+        });
+    }
+    {
+        let ctrl = controller.clone();
+        let popover = settings_popover.clone();
+        quick_curtain_btn.connect_clicked(move |_| {
+            popover.popdown();
+            ctrl.start_curtain_picker();
         });
     }
     {
@@ -1215,9 +1266,9 @@ fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallback
         },
         on_switch_space: {
             let weak = weak.clone();
-            Rc::new(move |id| {
+            Rc::new(move |id, origin| {
                 if let Some(controller) = weak.upgrade() {
-                    controller.switch_space(id);
+                    controller.switch_space_with_origin(id, origin);
                 }
             })
         },
@@ -1245,11 +1296,11 @@ fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallback
                 }
             })
         },
-        on_toggle_global_shield: Rc::new({
+        on_open_profiles_settings: Rc::new({
             let weak = weak.clone();
             move || {
                 if let Some(controller) = weak.upgrade() {
-                    controller.toggle_global_shield();
+                    controller.open_settings_tab("pane://settings/profiles");
                 }
             }
         }),
@@ -1622,10 +1673,14 @@ impl BrowserController {
 
             if has_ctrl && !has_alt {
                 if key.to_unicode() == Some(',') {
-                    ctrl.open_settings_tab("pane://settings/appearance");
+                    ctrl.open_settings_tab("pane://settings");
                     return glib::Propagation::Stop;
                 }
                 match key {
+                    gdk::Key::h | gdk::Key::H if has_shift => {
+                        ctrl.start_curtain_picker();
+                        return glib::Propagation::Stop;
+                    }
                     gdk::Key::n | gdk::Key::N if has_shift => {
                         build_incognito_and_present(&ctrl.app);
                         return glib::Propagation::Stop;
@@ -2083,15 +2138,12 @@ impl BrowserController {
                 inner.userscripts.scripts.clone(),
             )
         };
-        let accent = self
-            .inner
-            .borrow()
-            .spaces
-            .get(space_id)
-            .map_or(SpaceAccent::None, |space| space.accent);
-        self.space_theme.apply(&settings.theme, accent);
-        let theme_is_dark =
-            gtk4::Settings::default().is_some_and(|s| s.is_gtk_application_prefer_dark_theme());
+        let profile = self.inner.borrow().spaces.get(space_id).map_or_else(
+            ProfileThemeOverride::default,
+            ProfileThemeOverride::from_space,
+        );
+        let theme_is_dark = self.space_theme.apply_profile(&settings.theme, profile);
+        self.last_theme_dark.set(theme_is_dark);
         self.dusk.update_state(settings.dusk.clone(), theme_is_dark);
         if settings.toolbar.compact_header {
             self.header_bar.add_css_class("compact");
@@ -2279,17 +2331,18 @@ impl BrowserController {
     }
 
     fn apply_theme_for_space(&self, space_id: Uuid) {
-        let (theme, accent) = {
+        let (theme, profile) = {
             let inner = self.inner.borrow();
             (
                 inner.settings.theme.clone(),
-                inner
-                    .spaces
-                    .get(space_id)
-                    .map_or(SpaceAccent::None, |space| space.accent),
+                inner.spaces.get(space_id).map_or_else(
+                    ProfileThemeOverride::default,
+                    ProfileThemeOverride::from_space,
+                ),
             )
         };
-        self.space_theme.apply(&theme, accent);
+        let is_dark = self.space_theme.apply_profile(&theme, profile);
+        self.last_theme_dark.set(is_dark);
     }
 
     fn set_theme_mode(&self, mode: ThemeMode) {
@@ -2437,6 +2490,7 @@ impl BrowserController {
         self.popup_label
             .set_text(&format!("Popup blocked from {host}"));
         self.inner.borrow_mut().pending_popup = Some(url);
+        self.popup_revealer.set_visible(true);
         self.popup_revealer.set_reveal_child(true);
     }
 
@@ -2545,25 +2599,106 @@ impl BrowserController {
     }
 
     fn switch_space(&self, space_id: Uuid) {
-        let tab_id = {
+        self.switch_space_with_origin(space_id, None);
+    }
+
+    fn switch_space_with_origin(&self, space_id: Uuid, origin: Option<(f64, f64)>) {
+        let started = std::time::Instant::now();
+        let (tab_id, rgb) = {
             let mut inner = self.inner.borrow_mut();
-            if inner.spaces.get(space_id).is_none() {
+            let Some(space) = inner.spaces.get(space_id).cloned() else {
                 return;
-            }
+            };
+            let fallback_rgb = accent_by_id(&inner.settings.theme.accent_id).rgb;
+            let rgb = space.effective_rgb().unwrap_or(fallback_rgb);
             inner.active_space_id = space_id;
-            inner.tabs.ensure_active_in_space(space_id)
+            (inner.tabs.ensure_active_in_space(space_id), rgb)
         };
         self.activate_tab(tab_id, true);
+        if let Some((ox, oy)) = origin {
+            self.profile_ripple
+                .trigger(ox, oy, rgb, self.last_theme_dark.get());
+        }
+        if std::env::var_os("PANE_PERF_LOG").is_some() {
+            eprintln!(
+                "pane-perf: space_switch_us={}",
+                started.elapsed().as_micros()
+            );
+        }
     }
 
     fn create_space(&self, name: String, accent: SpaceAccent, icon: String, shares_sign_ins: bool) {
+        let space_id = self.create_space_returning_id(name, accent, icon, shares_sign_ins);
+        self.switch_space(space_id);
+    }
+
+    fn create_space_returning_id(
+        &self,
+        name: String,
+        accent: SpaceAccent,
+        icon: String,
+        shares_sign_ins: bool,
+    ) -> Uuid {
         let space_id = {
             let mut inner = self.inner.borrow_mut();
             let id = inner.spaces.create(name, accent, icon, shares_sign_ins);
             save_spaces(&inner.spaces);
             id
         };
-        self.switch_space(space_id);
+        self.invalidate_new_tab_views();
+        self.refresh_ui();
+        space_id
+    }
+
+    fn invalidate_new_tab_views(&self) {
+        let stale_views = {
+            let mut inner = self.inner.borrow_mut();
+            inner.new_tab_compact.clear();
+            inner.new_tab_views.drain().collect::<Vec<_>>()
+        };
+        for (tab_id, page) in stale_views {
+            self.stage.remove_new_tab(tab_id, &page);
+        }
+        let active = {
+            let inner = self.inner.borrow();
+            inner
+                .tabs
+                .active()
+                .filter(|tab| tab.url.is_empty())
+                .map(|tab| tab.id)
+        };
+        if let Some(active_id) = active {
+            self.activate_tab(active_id, false);
+        }
+    }
+
+    fn update_profile_appearance(
+        &self,
+        space_id: Uuid,
+        custom_color: Option<String>,
+        tint_strength: ProfileTintStrength,
+        wallpaper_path: Option<String>,
+    ) {
+        let updated = {
+            let mut inner = self.inner.borrow_mut();
+            let updated = inner.spaces.update_profile_appearance(
+                space_id,
+                custom_color,
+                tint_strength,
+                wallpaper_path,
+            );
+            if updated {
+                save_spaces(&inner.spaces);
+            }
+            updated
+        };
+        if updated {
+            self.invalidate_new_tab_views();
+            if self.inner.borrow().active_space_id == space_id {
+                self.apply_theme_for_space(space_id);
+            }
+            self.refresh_ui();
+        }
     }
 
     fn update_space(
@@ -2613,6 +2748,9 @@ impl BrowserController {
         };
         for (tab_id, view) in removed_webviews {
             self.detach_and_remove_webview(tab_id, view);
+        }
+        if updated {
+            self.invalidate_new_tab_views();
         }
         if updated && self.inner.borrow().active_space_id == space_id {
             self.apply_theme_for_space(space_id);
@@ -3499,15 +3637,9 @@ impl BrowserController {
                 .tabs
                 .get(tab_id)
                 .map_or(inner.active_space_id, |tab| tab.space_id);
-            let space = inner
-                .spaces
-                .get(space_id)
-                .cloned()
-                .unwrap_or_else(Space::personal);
-            let space_icon = space.icon_name();
             NewTabConfig {
-                space_name: space.name,
-                space_icon,
+                spaces: inner.spaces.spaces().to_vec(),
+                active_space_id: space_id,
                 engine_name: inner.settings.search_engine.display_name().to_string(),
                 top_sites: inner.history.top_sites(8),
                 compact,
@@ -3540,7 +3672,25 @@ impl BrowserController {
                 .retain(|tile| tile.id != tile_id);
             ctrl.apply_settings(settings);
         });
-        let page = build_new_tab_view(&config, on_submit, on_open_url, on_add_tile, on_remove_tile);
+        let ctrl = self.clone();
+        let on_switch_space = Rc::new(move |space_id, origin| {
+            ctrl.switch_space_with_origin(space_id, origin);
+        });
+        let ctrl = self.clone();
+        let on_manage_profiles = Rc::new(move || {
+            ctrl.open_settings_tab("pane://settings/profiles");
+        });
+        let page = build_new_tab_view(
+            &config,
+            NewTabCallbacks {
+                on_submit,
+                on_open_url,
+                on_add_tile,
+                on_remove_tile,
+                on_switch_space,
+                on_manage_profiles,
+            },
+        );
         {
             let mut inner = self.inner.borrow_mut();
             inner.new_tab_views.insert(tab_id, page);
@@ -3720,7 +3870,53 @@ impl BrowserController {
                 controller.set_userscripts(store);
             }
         });
+        let weak = self.self_weak.clone();
+        let on_create_space = Rc::new(move |name, accent, icon, shares_sign_ins| {
+            weak.upgrade().map_or(PERSONAL_SPACE_ID, |controller| {
+                controller.create_space_returning_id(name, accent, icon, shares_sign_ins)
+            })
+        });
+        let weak = self.self_weak.clone();
+        let on_update_space = Rc::new(move |id, name, accent, icon, shares_sign_ins| {
+            if let Some(controller) = weak.upgrade() {
+                controller.update_space(id, name, accent, icon, shares_sign_ins);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_update_profile_appearance =
+            Rc::new(move |id, custom_color, tint_strength, wallpaper_path| {
+                if let Some(controller) = weak.upgrade() {
+                    controller.update_profile_appearance(
+                        id,
+                        custom_color,
+                        tint_strength,
+                        wallpaper_path,
+                    );
+                }
+            });
+        let weak = self.self_weak.clone();
+        let on_delete_space = Rc::new(move |id| {
+            if let Some(controller) = weak.upgrade() {
+                controller.delete_space(id);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_switch_space = Rc::new(move |id, origin| {
+            if let Some(controller) = weak.upgrade() {
+                controller.switch_space_with_origin(id, origin);
+            }
+        });
+        let weak = self.self_weak.clone();
+        let on_curtain_change = Rc::new(move |store: CurtainStore| {
+            if let Some(controller) = weak.upgrade() {
+                let _ = store.save(&CurtainStore::store_path());
+                controller.curtain.update_store(store);
+                controller.refresh_chrome();
+            }
+        });
         let (
+            spaces,
+            active_space_id,
             website_blocker,
             shield_lists,
             bookmark_store,
@@ -3740,6 +3936,8 @@ impl BrowserController {
                 .sum::<usize>()
                 + inner.website_blocker.custom_blocked_domains.len();
             (
+                inner.spaces.spaces().to_vec(),
+                inner.active_space_id,
                 inner.website_blocker.clone(),
                 inner.shield_lists.clone(),
                 inner.bookmarks.clone(),
@@ -3749,6 +3947,7 @@ impl BrowserController {
                 blocked_entry.map(|(host, reason, _)| (host, reason)),
             )
         };
+        let curtain_store = self.curtain.store_snapshot();
         let handle = build_settings_page(
             route,
             settings,
@@ -3767,6 +3966,15 @@ impl BrowserController {
                 on_open_url,
                 on_download_settings_change,
                 on_userscripts_change,
+                on_create_space,
+                on_update_space,
+                on_update_profile_appearance,
+                on_delete_space,
+                on_switch_space,
+                on_curtain_change,
+                spaces,
+                active_space_id,
+                curtain_store,
                 website_blocker,
                 shield_lists,
                 bookmark_store,
@@ -3950,6 +4158,7 @@ impl BrowserController {
             let ctrl_audio = self.clone();
             let ctrl_media = self.clone();
             let ctrl_gm = self.clone();
+            let ctrl_curtain = self.clone();
             let userscripts = self.inner.borrow().userscripts.scripts.clone();
 
             WebViewCallbacks {
@@ -4023,6 +4232,7 @@ impl BrowserController {
                     Rc::new(move || ctrl.inner.borrow().settings.privacy.https_only)
                 },
                 dusk: self.dusk.clone(),
+                curtain: self.curtain.clone(),
                 on_load_finished: Rc::new(move |id, url, title| {
                     if url.is_empty() {
                         return;
@@ -4083,6 +4293,9 @@ impl BrowserController {
                 }),
                 on_gm_message: Rc::new(move |id, raw| {
                     ctrl_gm.handle_gm_message(id, raw);
+                }),
+                on_curtain_message: Rc::new(move |id, raw| {
+                    ctrl_curtain.handle_curtain_message(id, raw);
                 }),
                 userscripts,
             }
@@ -4245,7 +4458,6 @@ impl BrowserController {
                     .cloned()
                     .collect(),
                 favicons: inner.favicons.clone(),
-                shield_enabled: self.shield.is_enabled(),
             }
         };
         let view = self.sidebar_view.borrow().clone();
@@ -4508,7 +4720,12 @@ impl BrowserController {
                 .is_some_and(|tab| !tab.url.trim().is_empty()),
         );
         self.quick_reopen_btn.set_sensitive(has_closed);
+        self.quick_curtain_btn.set_sensitive(is_web_tab);
         self.quick_webapp_btn.set_sensitive(is_web_tab);
+        let curtain_count = active_tab
+            .as_ref()
+            .filter(|tab| InternalRoute::parse(&tab.url).is_none() && !tab.url.is_empty())
+            .map_or(0, |tab| self.curtain.rule_count_for_url(&tab.url));
         let media_count = active_tab
             .as_ref()
             .and_then(|tab| {
@@ -4532,6 +4749,7 @@ impl BrowserController {
             is_bookmarked,
             dusk_global_on,
             dusk_excluded,
+            curtain_count,
             media_count,
         });
     }
@@ -4982,6 +5200,81 @@ impl BrowserController {
         self.media_popover.set_items(items);
     }
 
+    fn handle_curtain_message(&self, tab_id: Uuid, raw: String) {
+        let Ok(msg) = serde_json::from_str::<CurtainBridgeMessage>(&raw) else {
+            return;
+        };
+        let url = {
+            let inner = self.inner.borrow();
+            inner
+                .tabs
+                .get(tab_id)
+                .map(|tab| tab.url.clone())
+                .unwrap_or_default()
+        };
+        if url.is_empty() || InternalRoute::parse(&url).is_some() {
+            return;
+        }
+        match msg {
+            CurtainBridgeMessage::Hide { selector } => {
+                if self.curtain.add_rule(&url, &selector) {
+                    self.refresh_chrome();
+                }
+            }
+            CurtainBridgeMessage::Undo => {
+                if self.curtain.undo_last(&url) {
+                    self.refresh_chrome();
+                }
+            }
+            CurtainBridgeMessage::Clear => {
+                if self.curtain.clear_host(&url) {
+                    self.refresh_chrome();
+                }
+            }
+            CurtainBridgeMessage::Done => {
+                self.refresh_chrome();
+            }
+        }
+    }
+
+    fn start_curtain_picker(&self) {
+        let Some((url, webview)) = ({
+            let inner = self.inner.borrow();
+            inner.tabs.active().and_then(|tab| {
+                inner
+                    .webviews
+                    .get(&tab.id)
+                    .cloned()
+                    .map(|wv| (tab.url.clone(), wv))
+            })
+        }) else {
+            return;
+        };
+        if url.is_empty() || InternalRoute::parse(&url).is_some() {
+            return;
+        }
+        let initial_count = self.curtain.rule_count_for_url(&url);
+        let script = build_curtain_picker_js(initial_count);
+        webview.evaluate_javascript(&script, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+    }
+
+    fn reset_curtain_for_active_site(&self) {
+        let active_url = self
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .map(|tab| tab.url.clone())
+            .unwrap_or_default();
+        if let Some(host) = normalized_host(&active_url) {
+            if self.curtain.clear_host(&host) {
+                self.site_info
+                    .set_status_message(&format!("Restored all hidden items for {host}."));
+            }
+        }
+        self.refresh_chrome();
+    }
+
     fn handle_gm_message(&self, tab_id: Uuid, raw: String) {
         let Ok(msg) = serde_json::from_str::<GmBridgeMessage>(&raw) else {
             return;
@@ -5079,6 +5372,15 @@ impl BrowserController {
             }
         }
     }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum CurtainBridgeMessage {
+    Hide { selector: String },
+    Undo,
+    Clear,
+    Done,
 }
 
 #[derive(serde::Deserialize)]
