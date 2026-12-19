@@ -45,7 +45,7 @@ impl SpaceThemeProvider {
             }
         }
         let tokens = format!(
-            "@define-color pane_fg {};\n@define-color pane_fg_muted {};\n@define-color pane_hover_bg {};\n@define-color pane_active_bg {};\n@define-color pane_window_bg {};\n@define-color pane_sidebar_bg {};\n@define-color pane_card_bg {};\n@define-color pane_card_border {};\n@define-color pane_space_wash {};\n@define-color pane_newtab_tint {};\n@define-color pane_space_ring {};\n@define-color pane_space_swatch {};\n@define-color pane_accent {};\n@define-color pane_accent_soft {};\n@define-color pane_accent_fg {};\n",
+            "@define-color pane_fg {};\n@define-color pane_fg_muted {};\n@define-color pane_hover_bg {};\n@define-color pane_active_bg {};\n@define-color pane_window_bg {};\n@define-color pane_sidebar_bg {};\n@define-color pane_card_bg {};\n@define-color pane_card_border {};\n@define-color pane_control_border {};\n@define-color pane_space_wash {};\n@define-color pane_newtab_tint {};\n@define-color pane_space_ring {};\n@define-color pane_space_swatch {};\n@define-color pane_accent {};\n@define-color pane_accent_soft {};\n@define-color pane_accent_fg {};\n",
             palette.fg,
             palette.fg_muted,
             palette.hover_bg,
@@ -54,6 +54,7 @@ impl SpaceThemeProvider {
             palette.sidebar_bg,
             palette.card_bg,
             palette.card_border,
+            palette.control_border,
             palette.space_wash,
             palette.newtab_tint,
             palette.accent_ring,
@@ -68,6 +69,10 @@ impl SpaceThemeProvider {
         }
         palette.is_dark
     }
+}
+
+pub fn animations_enabled() -> bool {
+    gtk4::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations())
 }
 
 pub fn is_dark_theme() -> bool {

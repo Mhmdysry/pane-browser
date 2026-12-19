@@ -319,7 +319,7 @@ fn rebuild_folders(container: &GtkBox, state: &BookmarksState) {
         let rename = Button::new();
         rename.set_child(Some(&icon_image("pane-edit-symbolic", 14)));
         rename.add_css_class("flat");
-        rename.set_tooltip_text(Some("Rename folder"));
+        crate::ui::icons::label_icon_control(&rename, "Rename folder");
         {
             let state = state.clone();
             let folder_id = folder.id;
@@ -356,7 +356,7 @@ fn rebuild_folders(container: &GtkBox, state: &BookmarksState) {
         let del = Button::new();
         del.set_child(Some(&icon_image("pane-trash-symbolic", 14)));
         del.add_css_class("flat");
-        del.set_tooltip_text(Some("Delete folder (moves items out)"));
+        crate::ui::icons::label_icon_control(&del, "Delete folder (moves items out)");
         {
             let state = state.clone();
             let folder_id = folder.id;
@@ -455,7 +455,7 @@ fn rebuild_items(container: &GtkBox, state: &BookmarksState) {
         let new_tab_btn = Button::new();
         new_tab_btn.set_child(Some(&icon_image("pane-external-link-symbolic", 15)));
         new_tab_btn.add_css_class("flat");
-        new_tab_btn.set_tooltip_text(Some("Open in new tab"));
+        crate::ui::icons::label_icon_control(&new_tab_btn, "Open in new tab");
         {
             let on_open = state.on_open_url.clone();
             let url = item.url.clone();
@@ -465,7 +465,7 @@ fn rebuild_items(container: &GtkBox, state: &BookmarksState) {
         let edit_btn = Button::new();
         edit_btn.set_child(Some(&icon_image("pane-edit-symbolic", 15)));
         edit_btn.add_css_class("flat");
-        edit_btn.set_tooltip_text(Some("Edit bookmark"));
+        crate::ui::icons::label_icon_control(&edit_btn, "Edit bookmark");
         {
             let state = state.clone();
             let item_id = item.id;
@@ -478,7 +478,7 @@ fn rebuild_items(container: &GtkBox, state: &BookmarksState) {
         let delete_btn = Button::new();
         delete_btn.set_child(Some(&icon_image("pane-trash-symbolic", 15)));
         delete_btn.add_css_class("flat");
-        delete_btn.set_tooltip_text(Some("Remove bookmark"));
+        crate::ui::icons::label_icon_control(&delete_btn, "Remove bookmark");
         {
             let state = state.clone();
             let item_id = item.id;

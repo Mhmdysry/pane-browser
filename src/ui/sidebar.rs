@@ -2,8 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gtk4::glib;
+use gtk4::accessible::{Property, State};
 use gtk4::prelude::*;
+use gtk4::{gdk, glib};
 use gtk4::{
     Align, Box as GtkBox, Button, CheckButton, Entry, FlowBox, Image, Label, Orientation, Popover,
     Revealer, RevealerTransitionType, ScrolledWindow, SelectionMode,
@@ -14,7 +15,7 @@ use crate::core::pins::{PinEntry, PinFolder};
 use crate::core::spaces::{Space, SpaceAccent, SPACE_ICONS};
 use crate::core::splits::TabSplit;
 use crate::core::tab_model::TabEntry;
-use crate::ui::icons::{icon_button, icon_image};
+use crate::ui::icons::{icon_button, icon_image, label_icon_control};
 use crate::ui::motion::STRUCTURAL_MS;
 use crate::ui::new_tab::SwitchSpaceFn;
 use crate::ui::theme::{badge_tint_class, color_dot, widget_center_in_window};
@@ -79,7 +80,7 @@ pub struct SidebarView {
 
 impl SidebarView {
     pub fn new(callbacks: SidebarCallbacks) -> Self {
-        let root = GtkBox::new(Orientation::Vertical, 6);
+        let root = GtkBox::new(Orientation::Vertical, 8);
         root.set_width_request(0);
         root.set_overflow(gtk4::Overflow::Hidden);
         root.add_css_class("pane-sidebar");
@@ -88,6 +89,7 @@ impl SidebarView {
         header_space_btn.add_css_class("flat");
         header_space_btn.add_css_class("pane-space-header");
         root.append(&header_space_btn);
+        header_space_btn.update_state(&[State::Expanded(Some(false))]);
 
         let profile_drawer_box = GtkBox::new(Orientation::Vertical, 2);
         profile_drawer_box.add_css_class("pane-inline-switcher");
@@ -97,6 +99,12 @@ impl SidebarView {
         profile_drawer.set_reveal_child(false);
         profile_drawer.set_visible(false);
         profile_drawer.set_child(Some(&profile_drawer_box));
+        let header = header_space_btn.downgrade();
+        profile_drawer.connect_reveal_child_notify(move |drawer| {
+            if let Some(header) = header.upgrade() {
+                header.update_state(&[State::Expanded(Some(drawer.reveals_child()))]);
+            }
+        });
         profile_drawer.connect_child_revealed_notify(|rev| {
             if !rev.reveals_child() && !rev.is_child_revealed() {
                 rev.set_visible(false);
@@ -115,7 +123,7 @@ impl SidebarView {
             .build();
         root.append(&scroll);
 
-        let space_dock = GtkBox::new(Orientation::Horizontal, 3);
+        let space_dock = GtkBox::new(Orientation::Horizontal, 4);
         space_dock.add_css_class("pane-space-dock");
         let dock_scroll = ScrolledWindow::builder()
             .hscrollbar_policy(gtk4::PolicyType::Automatic)
@@ -125,7 +133,7 @@ impl SidebarView {
             .hexpand(true)
             .child(&space_dock)
             .build();
-        let footer = GtkBox::new(Orientation::Horizontal, 2);
+        let footer = GtkBox::new(Orientation::Horizontal, 4);
         footer.add_css_class("pane-sidebar-footer");
         footer.append(&dock_scroll);
         let new_space_btn = icon_button("pane-plus-symbolic", "Create Profile");
@@ -193,6 +201,9 @@ impl SidebarView {
     }
 
     pub fn pulse_active_profile_icon(&self) {
+        if !crate::ui::theme::animations_enabled() {
+            return;
+        }
         self.header_space_btn.add_css_class("pane-profile-pulse");
         let icon = self.header_space_icon.borrow().clone();
         if let Some(img) = &icon {
@@ -208,6 +219,13 @@ impl SidebarView {
     }
 
     pub fn refresh(&self, snapshot: &SidebarSnapshot) {
+        let previous_focus = self
+            .root
+            .root()
+            .and_then(|root| root.focus())
+            .filter(|focus| {
+                focus.is_ancestor(&self.scroll_content) || focus.is_ancestor(&self.space_dock)
+            });
         while let Some(child) = self.scroll_content.first_child() {
             self.scroll_content.remove(&child);
         }
@@ -246,7 +264,12 @@ impl SidebarView {
             title.append(&chev);
             self.header_space_btn.set_child(Some(&title));
             self.header_space_btn
-                .set_tooltip_text(Some("Switch or edit Profile"));
+                .set_tooltip_text(Some("Switch or edit profile"));
+            self.header_space_btn
+                .update_property(&[Property::Label(&format!(
+                    "Switch or edit profile ({})",
+                    space.name
+                ))]);
         }
         self.rebuild_inline_switcher(snapshot);
 
@@ -358,7 +381,9 @@ impl SidebarView {
             button.add_css_class("flat");
             button.add_css_class("pane-nav-btn");
             button.add_css_class("pane-space-btn");
-            button.set_tooltip_text(Some(&space.name));
+            label_icon_control(&button, &space.name);
+            button.update_state(&[State::Selected(Some(space.id == snapshot.active_space_id))]);
+            button.set_widget_name(&format!("pane-profile-{}", space.id));
             let icon = icon_image(&space.icon_name(), 16);
             if let Some(rgb) = space.effective_rgb() {
                 let dot = color_dot(Some(rgb), 6);
@@ -382,13 +407,29 @@ impl SidebarView {
             });
             self.space_dock.append(&button);
         }
+        if let Some(previous) = previous_focus {
+            let name = previous.widget_name();
+            let replacement = name
+                .starts_with("pane-")
+                .then(|| find_named_control(self.root.upcast_ref(), name.as_str()))
+                .flatten();
+            if !replacement.is_some_and(|control| control.grab_focus()) {
+                self.header_space_btn.grab_focus();
+            }
+        }
     }
 
     fn favorite_tile(&self, pin: &PinEntry, snapshot: &SidebarSnapshot) -> Button {
         let button = Button::new();
         button.add_css_class("flat");
         button.add_css_class("pane-fav-tile");
-        if snapshot.pin_tabs.get(&pin.id).map(|tab| tab.id) == snapshot.active_tab_id {
+        let active = snapshot
+            .pin_tabs
+            .get(&pin.id)
+            .is_some_and(|tab| Some(tab.id) == snapshot.active_tab_id);
+        button.update_state(&[State::Selected(Some(active))]);
+        button.set_widget_name(&format!("pane-favourite-{}", pin.id));
+        if active {
             button.add_css_class("active");
         }
         button.set_tooltip_text(Some(&format!("{}\n{}", pin.title, pin.home_url)));
@@ -446,17 +487,20 @@ impl SidebarView {
         let pin_tab = snapshot.pin_tabs.get(&pin.id);
         let row = GtkBox::new(Orientation::Horizontal, 4);
         row.add_css_class("pane-pin-row");
-        if pin_tab.map(|tab| tab.id) == snapshot.active_tab_id {
+        let active = pin_tab.is_some_and(|tab| Some(tab.id) == snapshot.active_tab_id);
+        if active {
             row.add_css_class("active");
         }
         let button = Button::new();
         button.set_hexpand(true);
         button.add_css_class("flat");
         button.add_css_class("pane-tab-select");
-        let content = GtkBox::new(Orientation::Horizontal, 7);
+        button.update_state(&[State::Selected(Some(active))]);
+        button.set_widget_name(&format!("pane-pin-{}", pin.id));
+        let content = GtkBox::new(Orientation::Horizontal, 8);
         if let Some(favicon) = pin_tab.and_then(|tab| snapshot.favicons.get(&tab.id)) {
             let image = gtk4::Image::from_paintable(Some(favicon));
-            image.set_pixel_size(15);
+            image.set_pixel_size(16);
             content.append(&image);
         } else {
             content.append(&icon_image("pane-pin-symbolic", 14));
@@ -479,6 +523,7 @@ impl SidebarView {
         if let Some(tab_id) = pin_close {
             let close = icon_button("pane-close-symbolic", "Close pinned tab and free memory");
             close.add_css_class("pane-tab-close");
+            close.set_widget_name(&format!("pane-close-tab-{tab_id}"));
             let on_close = self.callbacks.on_close_tab.clone();
             close.connect_clicked(move |_| on_close(tab_id));
             row.append(&button);
@@ -504,9 +549,10 @@ impl SidebarView {
     fn folder_section(&self, folder: &PinFolder, snapshot: &SidebarSnapshot) -> GtkBox {
         let section = GtkBox::new(Orientation::Vertical, 2);
         let header = Button::new();
+        header.set_widget_name(&format!("pane-folder-{}", folder.id));
         header.add_css_class("flat");
         header.add_css_class("pane-folder-header");
-        let content = GtkBox::new(Orientation::Horizontal, 6);
+        let content = GtkBox::new(Orientation::Horizontal, 8);
         content.append(&icon_image(
             if folder.collapsed {
                 "pane-chevron-right-symbolic"
@@ -561,9 +607,10 @@ impl SidebarView {
     }
 
     fn tab_row(&self, tab: &TabEntry, snapshot: &SidebarSnapshot) -> GtkBox {
-        let row = GtkBox::new(Orientation::Horizontal, 2);
+        let row = GtkBox::new(Orientation::Horizontal, 4);
         row.add_css_class("pane-tab-row");
-        if snapshot.active_tab_id == Some(tab.id) {
+        let active = snapshot.active_tab_id == Some(tab.id);
+        if active {
             row.add_css_class("active");
         }
         if !tab.is_built && !tab.url.is_empty() {
@@ -572,11 +619,13 @@ impl SidebarView {
         let button = Button::new();
         button.add_css_class("flat");
         button.add_css_class("pane-tab-select");
+        button.update_state(&[State::Selected(Some(active))]);
+        button.set_widget_name(&format!("pane-tab-{}", tab.id));
         button.set_hexpand(true);
-        let content = GtkBox::new(Orientation::Horizontal, 7);
+        let content = GtkBox::new(Orientation::Horizontal, 8);
         if let Some(favicon) = snapshot.favicons.get(&tab.id) {
             let image = gtk4::Image::from_paintable(Some(favicon));
-            image.set_pixel_size(15);
+            image.set_pixel_size(16);
             content.append(&image);
         } else {
             let fallback_icon = if tab.url.is_empty() {
@@ -616,6 +665,7 @@ impl SidebarView {
             };
             let audio_btn = icon_button(icon_name, tooltip);
             audio_btn.add_css_class("pane-tab-audio");
+            audio_btn.set_widget_name(&format!("pane-tab-audio-{}", tab.id));
             {
                 let on_mute = self.callbacks.on_toggle_mute.clone();
                 let tab_id = tab.id;
@@ -623,7 +673,11 @@ impl SidebarView {
             }
             row.append(&audio_btn);
         }
-        let close = icon_button("pane-close-symbolic", "Close Tab (Ctrl+W)");
+        let close = icon_button(
+            "pane-close-symbolic",
+            &format!("Close tab: {}", tab.display_title()),
+        );
+        close.set_widget_name(&format!("pane-close-tab-{}", tab.id));
         close.add_css_class("pane-tab-close");
         {
             let on_close = self.callbacks.on_close_tab.clone();
@@ -717,7 +771,7 @@ impl SidebarView {
             button.add_css_class("flat");
             button.add_css_class("pane-accent-swatch");
             button.set_child(Some(&color_dot(accent.rgb(), 16)));
-            button.set_tooltip_text(Some(accent.label()));
+            label_icon_control(&button, accent.label());
             let accent = *accent;
             if selected_accent.get() == accent {
                 button.add_css_class("selected");
@@ -756,7 +810,7 @@ impl SidebarView {
                 &format!("pane-space-{icon}-symbolic"),
                 16,
             )));
-            button.set_tooltip_text(Some(icon));
+            label_icon_control(&button, icon);
             if selected_icon.borrow().as_str() == *icon {
                 button.add_css_class("selected");
             }
@@ -794,7 +848,7 @@ impl SidebarView {
         content.append(&icon_picker);
         content.append(&share);
 
-        let actions = GtkBox::new(Orientation::Horizontal, 6);
+        let actions = GtkBox::new(Orientation::Horizontal, 8);
         let save = Button::with_label("Save");
         save.add_css_class("suggested-action");
         let delete = current
@@ -1102,7 +1156,7 @@ impl SidebarHandles {
         let name = Entry::new();
         name.set_text(current_name);
         name.set_placeholder_text(Some("Folder name"));
-        let actions = GtkBox::new(Orientation::Horizontal, 6);
+        let actions = GtkBox::new(Orientation::Horizontal, 8);
         let save = Button::with_label("Rename");
         save.add_css_class("suggested-action");
         let delete = Button::with_label("Delete Folder (Keep Pins)");
@@ -1201,12 +1255,21 @@ fn attach_context_click(
     callback: impl Fn() + 'static,
 ) {
     let widget: gtk4::Widget = widget.clone().upcast();
-    let click_widget = widget.clone();
-    let root = root.clone();
-    let popover = popover.clone();
+    let callback = Rc::new(callback);
+    let click_callback = callback.clone();
+    let click_widget = widget.downgrade();
+    let click_root = root.downgrade();
+    let click_popover = popover.downgrade();
     let gesture = gtk4::GestureClick::new();
     gesture.set_button(3);
     gesture.connect_pressed(move |_, _, x, y| {
+        let (Some(click_widget), Some(root), Some(popover)) = (
+            click_widget.upgrade(),
+            click_root.upgrade(),
+            click_popover.upgrade(),
+        ) else {
+            return;
+        };
         let point = gtk4::graphene::Point::new(x as f32, y as f32);
         if let Some(point) = click_widget.compute_point(&root, &point) {
             popover.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(
@@ -1216,9 +1279,44 @@ fn attach_context_click(
                 1,
             )));
         }
-        callback();
+        click_callback();
     });
     widget.add_controller(gesture);
+
+    let controller = gtk4::EventControllerKey::new();
+    let anchor = widget.downgrade();
+    let root = root.downgrade();
+    let popover = popover.downgrade();
+    controller.connect_key_pressed(move |_, key, _, modifiers| {
+        let opens_context = key == gdk::Key::Menu
+            || (key == gdk::Key::F10 && modifiers.contains(gdk::ModifierType::SHIFT_MASK));
+        if !opens_context {
+            return glib::Propagation::Proceed;
+        }
+        let (Some(anchor), Some(root), Some(popover)) =
+            (anchor.upgrade(), root.upgrade(), popover.upgrade())
+        else {
+            return glib::Propagation::Proceed;
+        };
+        point_popover_to_widget(&popover, &anchor, &root);
+        callback();
+        glib::Propagation::Stop
+    });
+    widget.add_controller(controller);
+}
+
+fn find_named_control(widget: &gtk4::Widget, name: &str) -> Option<gtk4::Widget> {
+    if widget.is_focusable() && widget.widget_name() == name {
+        return Some(widget.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        if let Some(found) = find_named_control(&current, name) {
+            return Some(found);
+        }
+        child = current.next_sibling();
+    }
+    None
 }
 
 fn point_popover_to_widget(popover: &Popover, widget: &impl IsA<gtk4::Widget>, root: &GtkBox) {

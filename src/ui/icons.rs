@@ -379,8 +379,16 @@ pub fn icon_button(icon_name: &str, tooltip: &str) -> Button {
     button.add_css_class("flat");
     button.add_css_class("pane-nav-btn");
     set_button_icon(&button, icon_name, 16);
-    button.set_tooltip_text(Some(tooltip));
+    label_icon_control(&button, tooltip);
     button
+}
+
+pub fn label_icon_control(control: &impl IsA<gtk4::Widget>, tooltip: &str) {
+    control.set_tooltip_text(Some(tooltip));
+    let name = tooltip
+        .rsplit_once(" (Ctrl")
+        .map_or(tooltip, |(name, _)| name);
+    control.update_property(&[gtk4::accessible::Property::Label(name)]);
 }
 
 pub fn set_button_icon(button: &Button, icon_name: &str, pixel_size: i32) {

@@ -95,7 +95,7 @@ impl MediaPopover {
 
         let button = MenuButton::new();
         button.set_child(Some(&button_overlay));
-        button.set_tooltip_text(Some("Media Capture"));
+        crate::ui::icons::label_icon_control(&button, "Media Capture");
         button.add_css_class("flat");
         button.add_css_class("pane-nav-btn");
         button.set_popover(Some(&popover));

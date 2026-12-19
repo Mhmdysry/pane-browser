@@ -523,7 +523,8 @@ fn build_profile_editor(
         if space.icon == *icon {
             btn.add_css_class("selected");
         }
-        btn.set_tooltip_text(Some(icon));
+        crate::ui::icons::label_icon_control(&btn, icon);
+        btn.update_state(&[gtk4::accessible::State::Selected(Some(space.icon == *icon))]);
         btn.set_child(Some(&icon_image(
             &format!("pane-space-{icon}-symbolic"),
             15,

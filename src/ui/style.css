@@ -6,14 +6,14 @@
 }
 
 .pane-headerbar {
-    min-height: 38px;
-    padding: 2px 8px;
     box-shadow: none;
-    border-bottom: none;
     color: @pane_fg;
     background-color: @pane_window_bg;
-    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     transition: background-color 180ms ease-out, color 180ms ease-out;
+    min-height: 40px;
+    padding: 4px 8px;
+    border-bottom: 1px solid @pane_card_border;
+    background-image: none;
 }
 
 .pane-headerbar.compact {
@@ -22,7 +22,7 @@
 }
 
 .pane-toolbar {
-    padding: 0 2px;
+    padding: 0 4px;
 }
 
 .pane-toolbar-sep {
@@ -68,29 +68,30 @@
 .pane-sidebar {
     color: @pane_fg;
     background-color: @pane_sidebar_bg;
-    background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     border-right: none;
-    padding: 6px 8px 8px;
     transition: background-color 180ms ease-out, color 180ms ease-out;
+    padding: 8px;
+    background-image: none;
 }
 
 button.pane-space-header {
     background: transparent;
     background-image: none;
-    border: none;
-    border-color: transparent;
     box-shadow: none;
     border-radius: 8px;
-    padding: 6px 8px;
+    padding: 8px;
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
 }
 
 button.pane-space-header:hover {
-    background-color: alpha(@window_fg_color, 0.06);
+    background-color: @pane_hover_bg;
 }
 
 .pane-space-title {
     font-weight: 600;
-    font-size: 13px;
+    font-size: 14px;
 }
 
 .pane-space-dot {
@@ -101,18 +102,16 @@ button.pane-space-header:hover {
 }
 
 .pane-section-label {
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.7px;
-    opacity: 0.48;
-    padding: 6px 6px 2px;
+    font-size: 12px;
+    font-weight: 600;
+    color: @pane_fg_muted;
+    padding: 8px 4px 4px;
 }
 
 button.pane-small-action {
-    min-width: 22px;
-    min-height: 22px;
     padding: 2px;
-    opacity: 0.65;
+    min-width: 24px;
+    min-height: 24px;
 }
 
 button.pane-small-action:hover {
@@ -121,34 +120,48 @@ button.pane-small-action:hover {
 
 .pane-pin-row {
     border-radius: 8px;
-    padding: 1px 4px;
     transition: background-color 180ms ease-out;
+    padding: 0 4px;
+    border-left: 3px solid transparent;
 }
 
 .pane-pin-row:hover {
-    background-color: alpha(@window_fg_color, 0.06);
+    background-color: @pane_hover_bg;
 }
 
 .pane-pin-row.active {
-    background-color: alpha(@window_fg_color, 0.12);
+    background-color: @pane_accent_soft;
+    border-left-color: @pane_control_border;
 }
 
-.pane-pin-row.active button.pane-tab-close {
-    opacity: 0.72;
+.pane-pin-row.active .pane-tab-title,
+.pane-tab-row.active .pane-tab-title {
+    font-weight: 700;
+}
+
+.pane-pin-row:dir(rtl),
+.pane-tab-row:dir(rtl) {
+    border-left: none;
+    border-right: 3px solid transparent;
+}
+
+.pane-pin-row.active:dir(rtl),
+.pane-tab-row.active:dir(rtl) {
+    border-right-color: @pane_control_border;
 }
 
 .pane-fav-initial {
     min-width: 22px;
     min-height: 22px;
     border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.12);
+    background-color: alpha(@pane_fg, 0.12);
     font-size: 11px;
     font-weight: 700;
 }
 
 .pane-fav-title {
-    font-size: 10px;
-    opacity: 0.85;
+    font-size: 11px;
+    color: @pane_fg;
 }
 
 .pane-tint-0 {
@@ -195,7 +208,7 @@ button.pane-settings-action {
 button.pane-context-action:hover,
 button.pane-split-menu-action:hover,
 button.pane-settings-action:hover {
-    background-color: alpha(@window_fg_color, 0.08);
+    background-color: alpha(@pane_fg, 0.08);
 }
 
 button.pane-settings-action.pane-settings-danger:hover {
@@ -216,7 +229,7 @@ button.pane-accent-swatch {
     background-image: none;
     box-shadow: none;
     border: 2px solid transparent;
-    transition: border-color 140ms ease-out, background-color 140ms ease-out;
+    transition: border-color 180ms ease-out, background-color 180ms ease-out;
 }
 
 button.pane-accent-swatch:hover {
@@ -224,7 +237,7 @@ button.pane-accent-swatch:hover {
 }
 
 button.pane-accent-swatch.selected {
-    border: 2px solid @window_fg_color;
+    border: 2px solid @pane_fg;
     background-color: @pane_active_bg;
 }
 
@@ -240,26 +253,28 @@ button.pane-space-icon-choice {
 }
 
 button.pane-space-icon-choice:hover {
-    background-color: alpha(@window_fg_color, 0.08);
+    background-color: alpha(@pane_fg, 0.08);
 }
 
 button.pane-space-icon-choice.selected {
-    background-color: alpha(@window_fg_color, 0.16);
-    border-color: alpha(@window_fg_color, 0.48);
+    background-color: alpha(@pane_fg, 0.16);
+    border-color: alpha(@pane_fg, 0.48);
 }
 
 .pane-tab-row {
     border-radius: 8px;
-    padding: 1px 4px;
     transition: background-color 180ms ease-out;
+    padding: 0 4px;
+    border-left: 3px solid transparent;
 }
 
 .pane-tab-row:hover {
-    background-color: alpha(@window_fg_color, 0.06);
+    background-color: @pane_hover_bg;
 }
 
 .pane-tab-row.active {
-    background-color: alpha(@window_fg_color, 0.12);
+    background-color: @pane_accent_soft;
+    border-left-color: @pane_control_border;
 }
 
 .pane-tab-row button.pane-tab-close {
@@ -268,8 +283,9 @@ button.pane-space-icon-choice.selected {
 }
 
 .pane-tab-row:hover button.pane-tab-close,
+.pane-tab-row:focus-within button.pane-tab-close,
 .pane-tab-row.active button.pane-tab-close {
-    opacity: 0.72;
+    opacity: 1;
 }
 
 button.pane-tab-select {
@@ -278,8 +294,10 @@ button.pane-tab-select {
     border: none;
     border-color: transparent;
     box-shadow: none;
-    padding: 4px 6px;
-    min-height: 26px;
+    padding: 4px;
+    min-height: 24px;
+    color: @pane_fg;
+    border-radius: 8px;
 }
 
 .pane-site-info,
@@ -406,7 +424,7 @@ button.pane-tab-select:hover {
 }
 
 .pane-tab-row.lazy .pane-tab-title {
-    opacity: 0.62;
+    color: @pane_fg_muted;
 }
 
 .pane-folder-title {
@@ -424,16 +442,15 @@ button.pane-tab-close {
     border: none;
     border-color: transparent;
     box-shadow: none;
-    padding: 2px 5px;
-    min-width: 22px;
-    min-height: 22px;
-    border-radius: 5px;
-    opacity: 0.45;
+    padding: 4px;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 8px;
 }
 
 button.pane-tab-close:hover {
-    background-color: alpha(@window_fg_color, 0.12);
     opacity: 1.0;
+    background-color: @pane_active_bg;
 }
 
 button.pane-nav-btn,
@@ -443,11 +460,12 @@ menubutton.pane-nav-btn > button {
     border: none;
     border-color: transparent;
     box-shadow: none;
-    border-radius: 7px;
     min-width: 28px;
     min-height: 28px;
-    padding: 2px 6px;
     transition: background-color 180ms ease-out;
+    color: @pane_fg;
+    border-radius: 8px;
+    padding: 2px 4px;
 }
 
 button.pane-nav-btn:hover,
@@ -462,43 +480,41 @@ button.pane-nav-btn:disabled {
 menubutton.pane-nav-active > button,
 button.pane-nav-active {
     background-color: @pane_active_bg;
-    color: @pane_accent;
+    color: @pane_fg;
 }
 
 entry.pane-address {
     color: @pane_fg;
-    border-radius: 999px;
-    min-height: 29px;
     padding: 0 12px;
-    font-size: 12.5px;
     background-image: none;
-    background-color: @pane_hover_bg;
-    border: 1px solid @pane_card_border;
     box-shadow: none;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    border-radius: 8px;
+    min-height: 32px;
+    font-size: 13px;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_control_border;
 }
 
 entry.pane-address:hover {
-    background-color: @pane_active_bg;
+    background-color: @pane_hover_bg;
 }
 
 entry.pane-address:focus-within {
-    background-color: @pane_active_bg;
-    border-color: @pane_space_ring;
+    background-color: @pane_card_bg;
+    border-color: @pane_fg;
 }
 
 entry.pane-address image.left {
-    margin-right: 6px;
-    opacity: 0.7;
+    margin-right: 8px;
 }
 
 entry.pane-address.is-secure image.left {
-    color: rgb(72, 199, 142);
-    opacity: 0.92;
+    color: @pane_fg;
 }
 
 .pane-shield-paused {
-    opacity: 0.50;
+    color: @pane_fg_muted;
 }
 
 .pane-progress {
@@ -513,8 +529,8 @@ entry.pane-address.is-secure image.left {
 
 .pane-find-bar {
     padding: 6px 10px;
-    background-color: alpha(@window_fg_color, 0.035);
-    border-bottom: 1px solid alpha(@window_fg_color, 0.08);
+    background-color: alpha(@pane_fg, 0.035);
+    border-bottom: 1px solid alpha(@pane_fg, 0.08);
 }
 
 entry.pane-find-entry {
@@ -523,8 +539,8 @@ entry.pane-find-entry {
     padding: 0 10px;
     font-size: 12.5px;
     background-image: none;
-    background-color: alpha(@window_fg_color, 0.065);
-    border: 1px solid alpha(@window_fg_color, 0.09);
+    background-color: alpha(@pane_fg, 0.065);
+    border: 1px solid alpha(@pane_fg, 0.09);
     box-shadow: none;
 }
 
@@ -650,28 +666,30 @@ entry.pane-find-entry image.left {
 }
 
 .pane-settings-rail {
-    min-width: 232px;
-    padding: 16px 12px;
     background-color: @pane_sidebar_bg;
     border-right: 1px solid @pane_card_border;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    min-width: 184px;
+    padding: 16px 12px;
 }
 
 entry.pane-settings-search {
-    min-height: 34px;
-    border-radius: 999px;
     padding: 0 12px;
     font-size: 13px;
     color: @pane_fg;
-    background-color: alpha(@window_fg_color, 0.06);
-    border: 1px solid @pane_card_border;
     margin-bottom: 4px;
-    transition: border-color 160ms ease-out, background-color 160ms ease-out;
+    transition: border-color 180ms ease-out, background-color 180ms ease-out;
+    background-color: @pane_card_bg;
+    background-image: none;
+    box-shadow: none;
+    min-height: 36px;
+    border-radius: 8px;
+    border: 1px solid @pane_control_border;
 }
 
 entry.pane-settings-search:focus-within {
-    border-color: @pane_accent;
     background-color: @pane_card_bg;
+    border-color: @pane_fg;
 }
 
 .pane-settings-subtitle {
@@ -684,12 +702,12 @@ button.pane-rail-btn {
     color: @pane_fg;
     background: transparent;
     background-image: none;
-    border: none;
     box-shadow: none;
-    border-radius: 10px;
-    padding: 8px 12px;
-    min-height: 36px;
     transition: background-color 180ms ease-out, color 180ms ease-out;
+    min-height: 24px;
+    border: 1px solid transparent;
+    padding: 4px 8px;
+    border-radius: 8px;
 }
 
 button.pane-rail-btn:hover {
@@ -698,19 +716,20 @@ button.pane-rail-btn:hover {
 
 button.pane-rail-btn.active {
     background-color: @pane_accent_soft;
-    color: @pane_accent;
     font-weight: 600;
+    border-color: @pane_control_border;
+    color: @pane_fg;
 }
 
 .pane-pref-group {
-    border-radius: 14px;
     border: 1px solid @pane_card_border;
-    background-color: @pane_sidebar_bg;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    border-radius: 12px;
+    background-color: @pane_card_bg;
 }
 
 .pane-pref-row {
-    padding: 14px 18px;
+    padding: 12px 16px;
 }
 
 .pane-pref-group > .pane-pref-row + .pane-pref-row {
@@ -718,7 +737,8 @@ button.pane-rail-btn.active {
 }
 
 .pane-settings-content {
-    padding: 28px 32px;
+    padding: 24px;
+    background-color: @pane_window_bg;
 }
 
 .pane-welcome-content {
@@ -763,19 +783,14 @@ button.pane-engine-card {
 button.pane-outlined-action:hover,
 button.pane-theme-choice:hover {
     background-color: @pane_hover_bg;
-    border-color: @pane_accent;
-}
-
-button.pane-outlined-action:focus,
-button.pane-theme-choice:focus {
-    border-color: @pane_space_ring;
+    border-color: @pane_control_border;
 }
 
 button.pane-theme-choice.selected {
     background-color: @pane_accent_soft;
-    border-color: @pane_accent;
     color: @pane_fg;
     font-weight: 600;
+    border-color: @pane_control_border;
 }
 
 button.pane-welcome-primary {
@@ -800,17 +815,17 @@ button.pane-welcome-primary:hover {
     color: @pane_fg;
     background-image: none;
     background-color: @pane_card_bg;
-    border: 1px solid @pane_card_border;
     border-radius: 8px;
     box-shadow: none;
-    padding: 6px 10px;
     min-height: 32px;
     transition: border-color 180ms ease-out, background-color 180ms ease-out;
+    padding: 4px 8px;
+    border: 1px solid @pane_control_border;
 }
 
 .pane-settings-content entry:focus-within,
 .pane-welcome-content entry:focus-within {
-    border-color: @pane_space_ring;
+    border-color: @pane_fg;
 }
 
 .pane-theme-preview-window {
@@ -952,12 +967,12 @@ button.pane-welcome-dot.active {
 
 .pane-custom-tile {
     min-width: 96px;
-    padding: 4px 6px;
-    border-radius: 10px;
     background-color: @pane_card_bg;
     border: 1px solid @pane_card_border;
     background-image: none;
     box-shadow: none;
+    padding: 4px;
+    border-radius: 8px;
 }
 
 button.pane-custom-tile-open,
@@ -965,11 +980,11 @@ menubutton.pane-custom-tile-add > button {
     color: @pane_fg;
     background: transparent;
     background-image: none;
-    border: none;
     box-shadow: none;
     border-radius: 8px;
     padding: 6px 10px;
     transition: background-color 180ms ease-out;
+    border: 1px dashed @pane_control_border;
 }
 
 menubutton.pane-custom-tile-add > button {
@@ -978,7 +993,7 @@ menubutton.pane-custom-tile-add > button {
 
 menubutton.pane-custom-tile-add > button:hover {
     background-color: @pane_hover_bg;
-    border-color: @pane_accent;
+    border-color: @pane_fg;
 }
 
 button.pane-accent-choice {
@@ -1005,29 +1020,29 @@ button.pane-accent-choice.selected {
 button.pane-fav-tile {
     min-width: 48px;
     min-height: 48px;
-    padding: 6px 4px;
-    border-radius: 10px;
     background-image: none;
-    background-color: alpha(@window_fg_color, 0.05);
-    border: 1px solid alpha(@window_fg_color, 0.07);
     box-shadow: none;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    padding: 4px;
+    border-radius: 8px;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
 }
 
 button.pane-fav-tile:hover {
-    background-color: alpha(@window_fg_color, 0.09);
-    border-color: alpha(@window_fg_color, 0.12);
+    background-color: @pane_hover_bg;
+    border-color: @pane_control_border;
 }
 
 button.pane-fav-tile.active {
-    background-color: alpha(@window_fg_color, 0.14);
-    border: 1px solid @pane_space_ring;
+    background-color: @pane_accent_soft;
+    border: 1px solid @pane_control_border;
 }
 
 .pane-section-divider {
     min-height: 1px;
-    background-color: alpha(@window_fg_color, 0.08);
-    margin: 6px 4px;
+    background-color: @pane_card_border;
+    margin: 4px 0;
 }
 
 button.pane-folder-header {
@@ -1036,20 +1051,21 @@ button.pane-folder-header {
     border: none;
     border-color: transparent;
     box-shadow: none;
-    padding: 4px 6px;
-    border-radius: 7px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    color: @pane_fg;
 }
 
 button.pane-folder-header:hover {
-    background-color: alpha(@window_fg_color, 0.06);
+    background-color: @pane_hover_bg;
 }
 
 .pane-split-group {
-    border-radius: 9px;
-    background-color: alpha(@window_fg_color, 0.045);
-    border: 1px solid alpha(@window_fg_color, 0.09);
-    padding: 3px;
     margin: 2px 0;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    border-radius: 8px;
+    padding: 4px;
 }
 
 .pane-split-heading {
@@ -1057,15 +1073,15 @@ button.pane-folder-header:hover {
 }
 
 .pane-split-label {
-    font-size: 10px;
     font-weight: 600;
-    opacity: 0.55;
+    font-size: 11px;
+    color: @pane_fg_muted;
 }
 
 .pane-sidebar-footer {
     min-width: 0;
-    padding-top: 6px;
-    border-top: 1px solid alpha(@window_fg_color, 0.08);
+    padding-top: 8px;
+    border-top: 1px solid @pane_card_border;
 }
 
 .pane-space-dock {
@@ -1081,7 +1097,9 @@ button.pane-space-btn {
 }
 
 button.pane-space-btn.active {
-    background-color: alpha(@window_fg_color, 0.12);
+    background-color: @pane_accent_soft;
+    border: 1px solid @pane_control_border;
+    padding: 1px 3px;
 }
 
 menubutton.pane-space-badge {
@@ -1092,29 +1110,29 @@ menubutton.pane-space-badge {
 }
 
 menubutton.pane-space-badge > button {
-    padding: 4px 11px;
     border-radius: 999px;
     color: @pane_fg;
-    background-color: alpha(@window_fg_color, 0.08);
     background-image: none;
     border: 1px solid @pane_card_border;
     box-shadow: none;
     font-size: 12px;
-    min-height: 26px;
-    transition: background-color 160ms ease-out, border-color 160ms ease-out;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    padding: 4px 12px;
+    background-color: @pane_card_bg;
+    min-height: 28px;
 }
 
 menubutton.pane-space-badge > button:hover {
     background-color: @pane_hover_bg;
-    border-color: @pane_space_ring;
+    border-color: @pane_control_border;
 }
 
 .pane-inline-switcher {
     padding: 4px;
-    margin: 2px 4px 4px 4px;
-    border-radius: 10px;
-    background-color: alpha(@window_fg_color, 0.05);
     border: 1px solid @pane_card_border;
+    background-color: @pane_card_bg;
+    margin: 4px;
+    border-radius: 8px;
 }
 
 button.pane-inline-switcher-item {
@@ -1125,7 +1143,7 @@ button.pane-inline-switcher-item {
     background-image: none;
     border: none;
     box-shadow: none;
-    transition: background-color 150ms ease-out;
+    transition: background-color 180ms ease-out;
 }
 
 button.pane-inline-switcher-item:hover {
@@ -1145,15 +1163,15 @@ button.pane-inline-switcher-item.active {
 }
 
 button.pane-qs-seg {
-    border-radius: 7px;
-    padding: 3px 8px;
-    font-size: 11px;
     min-height: 24px;
-    color: @pane_fg_muted;
     background: transparent;
     background-image: none;
-    border: none;
     box-shadow: none;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 12px;
+    color: @pane_fg;
+    border: 1px solid transparent;
 }
 
 button.pane-qs-seg:hover {
@@ -1162,22 +1180,23 @@ button.pane-qs-seg:hover {
 }
 
 button.pane-qs-seg.selected {
-    color: @pane_accent_fg;
-    background-color: @pane_accent;
-    font-weight: 600;
+    color: @pane_fg;
+    background-color: @pane_accent_soft;
+    border-color: @pane_control_border;
+    font-weight: 700;
 }
 
 button.pane-qs-tile {
-    border-radius: 12px;
-    padding: 8px 10px;
-    min-height: 36px;
-    font-size: 12px;
     color: @pane_fg;
-    background-color: alpha(@window_fg_color, 0.05);
     background-image: none;
     border: 1px solid @pane_card_border;
     box-shadow: none;
-    transition: background-color 160ms ease-out, border-color 160ms ease-out;
+    transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    border-radius: 8px;
+    padding: 4px 8px;
+    min-height: 32px;
+    font-size: 13px;
+    background-color: @pane_card_bg;
 }
 
 button.pane-qs-tile:hover {
@@ -1186,20 +1205,21 @@ button.pane-qs-tile:hover {
 
 button.pane-qs-tile.active {
     background-color: @pane_accent_soft;
-    border-color: @pane_space_ring;
-    color: @pane_accent;
-    font-weight: 600;
+    border-color: @pane_control_border;
+    color: @pane_fg;
+    font-weight: 700;
 }
 
 button.pane-qs-mini {
-    border-radius: 12px;
-    padding: 7px 6px;
     color: @pane_fg;
-    background-color: alpha(@window_fg_color, 0.04);
     background-image: none;
-    border: 1px solid @pane_card_border;
     box-shadow: none;
-    transition: background-color 160ms ease-out;
+    transition: background-color 180ms ease-out;
+    border-radius: 8px;
+    padding: 4px;
+    min-height: 32px;
+    border: 1px solid transparent;
+    background-color: transparent;
 }
 
 button.pane-qs-mini:hover {
@@ -1207,17 +1227,17 @@ button.pane-qs-mini:hover {
 }
 
 .pane-qs-mini-label {
-    font-size: 11px;
+    font-size: 12px;
 }
 
 button.pane-qs-icon-btn {
-    border-radius: 12px;
-    min-width: 36px;
-    min-height: 36px;
-    background-color: alpha(@window_fg_color, 0.05);
     background-image: none;
     border: 1px solid @pane_card_border;
     box-shadow: none;
+    border-radius: 8px;
+    min-height: 32px;
+    min-width: 32px;
+    background-color: @pane_card_bg;
 }
 
 button.pane-qs-icon-btn:hover {
@@ -1226,9 +1246,9 @@ button.pane-qs-icon-btn:hover {
 
 .pane-newtab {
     color: @pane_fg;
-    padding: 28px;
     background-color: @pane_card_bg;
     background-image: linear-gradient(to bottom, @pane_newtab_tint, @pane_space_wash);
+    padding: 24px;
 }
 
 .pane-newtab.compact {
@@ -1237,9 +1257,8 @@ button.pane-qs-icon-btn:hover {
 
 .pane-newtab-title {
     color: @pane_fg;
-    font-size: 30px;
+    font-size: 32px;
     font-weight: 650;
-    letter-spacing: -0.3px;
 }
 
 .pane-newtab.compact .pane-newtab-title {
@@ -1248,46 +1267,45 @@ button.pane-qs-icon-btn:hover {
 
 entry.pane-newtab-search {
     color: @pane_fg;
-    border-radius: 999px;
-    min-height: 42px;
-    padding: 0 18px;
-    font-size: 13.5px;
     background-image: none;
-    background-color: @pane_hover_bg;
-    border: 1px solid @pane_card_border;
     box-shadow: none;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 12px;
+    font-size: 14px;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_control_border;
 }
 
 entry.pane-newtab-search:focus-within {
-    background-color: @pane_active_bg;
-    border-color: @pane_space_ring;
+    background-color: @pane_card_bg;
+    border-color: @pane_fg;
 }
 
 entry.pane-newtab-search image.left {
     margin-right: 8px;
-    opacity: 0.65;
 }
 
 .pane-topsite-grid {
-    margin-top: 6px;
+    margin-top: 4px;
 }
 
 button.pane-topsite-card {
     color: @pane_fg;
-    border-radius: 10px;
-    padding: 10px 10px;
-    min-width: 112px;
     background-image: none;
-    background-color: @pane_hover_bg;
     border: 1px solid @pane_card_border;
     box-shadow: none;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
+    border-radius: 8px;
+    padding: 8px;
+    min-width: 100px;
+    background-color: @pane_card_bg;
 }
 
 button.pane-topsite-card:hover {
-    background-color: @pane_active_bg;
-    border-color: @pane_accent;
+    background-color: @pane_hover_bg;
+    border-color: @pane_control_border;
 }
 
 .pane-topsite-initial {
@@ -1306,8 +1324,8 @@ button.pane-topsite-card:hover {
 
 .pane-topsite-host,
 .pane-newtab-hints {
-    font-size: 11px;
-    opacity: 0.55;
+    font-size: 12px;
+    color: @pane_fg_muted;
 }
 
 .pane-paned > separator {
@@ -1327,20 +1345,21 @@ button.pane-mini-action {
     padding: 2px;
     border-radius: 6px;
     background-image: none;
-    background-color: alpha(@window_bg_color, 0.88);
-    border: 1px solid alpha(@window_fg_color, 0.12);
+    background-color: alpha(@pane_window_bg, 0.88);
+    border: 1px solid alpha(@pane_fg, 0.12);
     box-shadow: none;
 }
 
-.pane-card:hover .pane-mini-actions {
+.pane-card:hover .pane-mini-actions,
+.pane-card:focus-within .pane-mini-actions {
     opacity: 1;
 }
 
 .pane-zoom-group {
-    background-color: alpha(@window_fg_color, 0.05);
-    border: 1px solid alpha(@window_fg_color, 0.09);
     border-radius: 8px;
-    padding: 2px 4px;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    padding: 4px;
 }
 
 .pane-split-menu {
@@ -1364,7 +1383,7 @@ button.pane-suggestion {
 
 button.pane-suggestion:hover,
 .pane-suggestion-row.selected {
-    background-color: alpha(@window_fg_color, 0.10);
+    background-color: alpha(@pane_fg, 0.10);
 }
 
 .pane-open-tab-badge {
@@ -1372,7 +1391,7 @@ button.pane-suggestion:hover,
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.10);
+    background-color: alpha(@pane_fg, 0.10);
     opacity: 0.78;
 }
 
@@ -1388,7 +1407,7 @@ button.pane-suggestion:hover,
 
 .pane-download-row {
     padding: 8px 0;
-    border-bottom: 1px solid alpha(@window_fg_color, 0.08);
+    border-bottom: 1px solid alpha(@pane_fg, 0.08);
 }
 
 .pane-download-row:last-child {
@@ -1397,8 +1416,8 @@ button.pane-suggestion:hover,
 
 button.pane-download-action {
     background-image: none;
-    background-color: alpha(@window_fg_color, 0.08);
-    border: 1px solid alpha(@window_fg_color, 0.10);
+    background-color: alpha(@pane_fg, 0.08);
+    border: 1px solid alpha(@pane_fg, 0.10);
     border-radius: 6px;
     box-shadow: none;
     min-height: 24px;
@@ -1407,7 +1426,7 @@ button.pane-download-action {
 }
 
 button.pane-download-action:hover {
-    background-color: alpha(@window_fg_color, 0.14);
+    background-color: alpha(@pane_fg, 0.14);
 }
 
 .pane-webapp-title {
@@ -1438,7 +1457,7 @@ entry.pane-address.pane-reader-active {
 }
 
 .pane-code-editor-frame {
-    border: 1px solid alpha(@window_fg_color, 0.14);
+    border: 1px solid alpha(@pane_fg, 0.14);
     border-radius: 8px;
 }
 
@@ -1448,18 +1467,88 @@ entry.pane-address.pane-reader-active {
 }
 
 .pane-script-row.selected {
-    background-color: alpha(@window_fg_color, 0.12);
+    background-color: alpha(@pane_fg, 0.12);
 }
 
 button.pane-tab-audio {
-    min-width: 22px;
-    min-height: 22px;
     padding: 2px;
-    border-radius: 6px;
-    opacity: 0.78;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 8px;
 }
 
 button.pane-tab-audio:hover {
-    background-color: alpha(@window_fg_color, 0.12);
-    opacity: 1.0;
+    background-color: @pane_hover_bg;
+}
+
+/* Shared native interaction states. Inset outlines stay inside clipped scrollers. */
+.pane-window button:focus-visible,
+.pane-headerbar button:focus-visible,
+.pane-window switch:focus-visible,
+.pane-window scale:focus-visible,
+.pane-window checkbutton:focus-visible,
+.pane-window textview:focus-visible,
+.pane-window entry:focus-visible,
+.pane-window entry:focus-within,
+.pane-headerbar entry:focus-within,
+.pane-quick-popover button:focus-visible {
+    outline: 2px solid @pane_fg;
+    outline-offset: -2px;
+}
+
+.pane-window button.pane-welcome-primary:focus-visible {
+    outline-color: @pane_accent_fg;
+}
+
+.pane-address placeholder,
+.pane-settings-search placeholder,
+.pane-newtab-search placeholder {
+    opacity: 1;
+    color: @pane_fg_muted;
+}
+
+.pane-headerbar button.pane-nav-btn:active,
+.pane-headerbar menubutton.pane-nav-btn > button:active,
+.pane-sidebar button.pane-tab-select:active,
+.pane-quick-popover button:active,
+button.pane-topsite-card:active,
+button.pane-custom-tile-open:hover,
+button.pane-rail-btn:active {
+    background-color: @pane_active_bg;
+}
+
+.pane-quick-popover > contents {
+    color: @pane_fg;
+    background-color: @pane_window_bg;
+    background-image: none;
+    border: 1px solid @pane_card_border;
+    border-radius: 12px;
+    box-shadow: none;
+}
+
+.pane-qs-heading,
+.pane-pref-title {
+    font-weight: 600;
+    color: @pane_fg;
+}
+
+.pane-qs-heading {
+    font-size: 12px;
+    padding: 0 4px;
+}
+
+.pane-newtab.has-wallpaper .pane-newtab-content {
+    background-color: @pane_window_bg;
+    border: 1px solid @pane_card_border;
+    border-radius: 12px;
+    padding: 24px;
+}
+
+.pane-newtab.compact.has-wallpaper .pane-newtab-content {
+    padding: 12px;
+}
+
+.pane-newtab.has-wallpaper button.pane-topsite-card:hover {
+    background-color: @pane_card_bg;
+    border-color: @pane_control_border;
 }

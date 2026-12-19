@@ -60,7 +60,9 @@ use crate::ui::curtain::CurtainManager;
 use crate::ui::downloads::DownloadManager;
 use crate::ui::dusk::DuskManager;
 use crate::ui::find_bar::FindBar;
-use crate::ui::icons::{icon_button, icon_image, register_icon_theme, set_button_icon};
+use crate::ui::icons::{
+    icon_button, icon_image, label_icon_control, register_icon_theme, set_button_icon,
+};
 use crate::ui::media_popover::{MediaPopover, MediaPopoverCallbacks};
 use crate::ui::modals::present_action_modal;
 use crate::ui::motion::STRUCTURAL_MS;
@@ -369,6 +371,9 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
 
     let address_entry = Entry::new();
     address_entry.add_css_class("pane-address");
+    address_entry.update_property(&[gtk4::accessible::Property::Label(
+        "Search or enter a website address",
+    )]);
     address_entry.set_hexpand(true);
     address_entry.set_placeholder_text(Some("Search or enter website"));
     address_entry.set_max_width_chars(68);
@@ -384,17 +389,17 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
 
     let inspector_btn = icon_button("pane-inspector-symbolic", "Web Inspector (F12)");
 
-    let settings_content = GtkBox::new(Orientation::Vertical, 10);
+    let settings_content = GtkBox::new(Orientation::Vertical, 8);
     settings_content.add_css_class("pane-settings-popover");
     settings_content.set_margin_top(12);
     settings_content.set_margin_bottom(12);
     settings_content.set_margin_start(12);
     settings_content.set_margin_end(12);
-    settings_content.set_size_request(288, -1);
+    settings_content.set_size_request(320, -1);
 
-    // Top bar: compact Zoom control + segmented Theme selector
+    // Zoom and appearance share the first row.
     let top_row = GtkBox::new(Orientation::Horizontal, 8);
-    let zoom_row = GtkBox::new(Orientation::Horizontal, 2);
+    let zoom_row = GtkBox::new(Orientation::Horizontal, 4);
     zoom_row.add_css_class("pane-zoom-group");
     zoom_row.set_hexpand(true);
     let zoom_out_btn = icon_button("pane-minus-symbolic", "Zoom out (Ctrl+-)");
@@ -403,14 +408,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let zoom_reset_btn = Button::new();
     zoom_reset_btn.add_css_class("flat");
     zoom_reset_btn.add_css_class("pane-nav-btn");
-    zoom_reset_btn.set_tooltip_text(Some("Reset Zoom (100%)"));
+    label_icon_control(&zoom_reset_btn, "Reset Zoom (100%)");
     zoom_reset_btn.set_child(Some(&zoom_label));
     let zoom_in_btn = icon_button("pane-plus-symbolic", "Zoom in (Ctrl++)");
     zoom_row.append(&zoom_out_btn);
     zoom_row.append(&zoom_reset_btn);
     zoom_row.append(&zoom_in_btn);
 
-    let quick_theme_row = GtkBox::new(Orientation::Horizontal, 2);
+    let quick_theme_row = GtkBox::new(Orientation::Horizontal, 4);
     quick_theme_row.add_css_class("pane-zoom-group");
     let mut quick_theme_buttons = Vec::new();
     for (title, mode) in [
@@ -431,10 +436,10 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     top_row.append(&quick_theme_row);
     settings_content.append(&top_row);
 
-    // 2-column Material Expressive pill grid for high-frequency Page Tools
+    // Page tools
     let qs_grid = Grid::new();
-    qs_grid.set_row_spacing(6);
-    qs_grid.set_column_spacing(6);
+    qs_grid.set_row_spacing(4);
+    qs_grid.set_column_spacing(8);
     qs_grid.set_column_homogeneous(true);
 
     let settings_shield_btn = qs_tile_button("pane-m3-shield-symbolic", "Shield: On");
@@ -453,14 +458,16 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     qs_grid.attach(&quick_curtain_btn, 1, 1, 1, 1);
     qs_grid.attach(&quick_translate_btn, 0, 2, 1, 1);
     qs_grid.attach(&quick_webapp_btn, 1, 2, 1, 1);
+    settings_content.append(&quick_settings_heading("Page tools"));
     settings_content.append(&qs_grid);
 
-    // 3-column Library strip
+    // Library shortcuts
     let lib_divider = GtkBox::new(Orientation::Horizontal, 0);
     lib_divider.add_css_class("pane-section-divider");
     settings_content.append(&lib_divider);
 
-    let lib_row = GtkBox::new(Orientation::Horizontal, 6);
+    settings_content.append(&quick_settings_heading("Library"));
+    let lib_row = GtkBox::new(Orientation::Horizontal, 4);
     lib_row.set_homogeneous(true);
     let quick_bookmarks_mgr_btn = qs_mini_button("pane-m3-bookmarks-symbolic", "Bookmarks");
     quick_bookmarks_mgr_btn.set_tooltip_text(Some("Bookmarks Manager (Ctrl+Shift+B)"));
@@ -479,7 +486,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     foot_divider.add_css_class("pane-section-divider");
     settings_content.append(&foot_divider);
 
-    let foot_row = GtkBox::new(Orientation::Horizontal, 6);
+    let foot_row = GtkBox::new(Orientation::Horizontal, 8);
     let open_settings_btn = qs_tile_button("pane-m3-settings-symbolic", "Settings");
     open_settings_btn.set_hexpand(true);
     open_settings_btn.set_tooltip_text(Some("Open Full Settings (Ctrl+,)"));
@@ -505,10 +512,11 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         .build();
 
     let settings_popover = Popover::new();
+    settings_popover.add_css_class("pane-quick-popover");
     settings_popover.set_child(Some(&settings_scroll));
     let settings_btn = MenuButton::new();
     settings_btn.set_child(Some(&icon_image("pane-settings-symbolic", 16)));
-    settings_btn.set_tooltip_text(Some("Quick Settings"));
+    label_icon_control(&settings_btn, "Quick Settings");
     settings_btn.add_css_class("flat");
     settings_btn.add_css_class("pane-nav-btn");
     settings_btn.set_popover(Some(&settings_popover));
@@ -527,7 +535,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     split_popover.set_child(Some(&split_menu));
     let split_btn = MenuButton::new();
     split_btn.set_child(Some(&icon_image("pane-split-h-symbolic", 16)));
-    split_btn.set_tooltip_text(Some("Split View (Ctrl+Shift+D)"));
+    label_icon_control(&split_btn, "Split View (Ctrl+Shift+D)");
     split_btn.add_css_class("flat");
     split_btn.add_css_class("pane-nav-btn");
     split_btn.set_popover(Some(&split_popover));
@@ -2078,6 +2086,7 @@ impl BrowserController {
                 row.append(&badge);
             }
             let button = Button::new();
+            button.add_css_class("flat");
             button.add_css_class("pane-suggestion");
             button.set_child(Some(&row));
             let ctrl = self.clone();
@@ -2710,7 +2719,7 @@ impl BrowserController {
             return;
         }
         self.activate_tab(tab_id, true);
-        if let Some((ox, oy)) = origin {
+        if let Some((ox, oy)) = origin.filter(|_| crate::ui::theme::animations_enabled()) {
             self.profile_ripple
                 .trigger(ox, oy, rgb, self.last_theme_dark.get(), strength_scale);
         }
@@ -4765,12 +4774,21 @@ impl BrowserController {
                 },
                 16,
             );
+            label_icon_control(
+                &self.reload_btn,
+                if wv.is_loading() {
+                    "Stop loading"
+                } else {
+                    "Reload (Ctrl+R)"
+                },
+            );
             self.update_progress(wv.estimated_load_progress());
         } else {
             self.back_btn.set_sensitive(false);
             self.forward_btn.set_sensitive(false);
             self.reload_btn.set_sensitive(false);
             set_button_icon(&self.reload_btn, "pane-reload-symbolic", 16);
+            label_icon_control(&self.reload_btn, "Reload (Ctrl+R)");
             self.progress_bar.set_visible(false);
         }
 
@@ -4803,21 +4821,18 @@ impl BrowserController {
                 } else {
                     self.site_shield_btn.add_css_class("pane-shield-paused");
                 }
-                self.site_shield_btn.set_tooltip_text(Some(&format!(
-                    "{} on {h}",
-                    if active {
-                        "Click to pause Shield"
-                    } else {
-                        "Click to resume Shield"
-                    }
-                )));
+                let action = if active {
+                    "Pause Shield"
+                } else {
+                    "Resume Shield"
+                };
+                label_icon_control(&self.site_shield_btn, &format!("{action} on {h}"));
             }
             None => {
                 self.site_shield_btn.set_sensitive(false);
                 set_button_icon(&self.site_shield_btn, "pane-shield-on-symbolic", 16);
                 self.site_shield_btn.remove_css_class("pane-shield-paused");
-                self.site_shield_btn
-                    .set_tooltip_text(Some("Shield applies to web pages"));
+                label_icon_control(&self.site_shield_btn, "Shield applies to web pages");
             }
         }
         let dusk_global_on = self.dusk.is_effectively_enabled();
@@ -4874,7 +4889,9 @@ impl BrowserController {
                 .active_custom_theme_id
                 .is_some();
             for (mode, button) in &self.quick_theme_buttons {
-                if !has_custom && *mode == active_mode {
+                let selected = !has_custom && *mode == active_mode;
+                button.update_state(&[gtk4::accessible::State::Selected(Some(selected))]);
+                if selected {
                     button.add_css_class("selected");
                 } else {
                     button.remove_css_class("selected");
@@ -6460,6 +6477,13 @@ fn build_https_interstitial(url: &str, on_continue: Rc<dyn Fn()>, on_back: Rc<dy
     page
 }
 
+fn quick_settings_heading(text: &str) -> Label {
+    let label = Label::new(Some(text));
+    label.set_halign(Align::Start);
+    label.add_css_class("pane-qs-heading");
+    label
+}
+
 fn qs_tile_button(icon_name: &str, text: &str) -> Button {
     let row = GtkBox::new(Orientation::Horizontal, 8);
     row.append(&icon_image(icon_name, 16));
@@ -6490,6 +6514,12 @@ fn qs_mini_button(icon_name: &str, text: &str) -> Button {
 }
 
 fn set_qs_tile_state(button: &Button, text: &str, active: bool) {
+    button.update_property(&[gtk4::accessible::Property::Label(text)]);
+    button.update_state(&[gtk4::accessible::State::Pressed(if active {
+        gtk4::AccessibleTristate::True
+    } else {
+        gtk4::AccessibleTristate::False
+    })]);
     if let Some(row) = button.child().and_then(|c| c.downcast::<GtkBox>().ok()) {
         if let Some(label) = row.last_child().and_then(|c| c.downcast::<Label>().ok()) {
             label.set_text(text);

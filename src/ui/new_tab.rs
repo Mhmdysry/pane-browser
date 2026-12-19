@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gtk4::accessible::{Property, State};
 use gtk4::prelude::*;
 use gtk4::{
     glib, Align, Box as GtkBox, Button, Entry, FlowBox, Label, MenuButton, Orientation, Overlay,
@@ -10,7 +11,7 @@ use uuid::Uuid;
 use crate::core::history::TopSite;
 use crate::core::settings::{NewTabLayout, NewTabSettings};
 use crate::core::spaces::Space;
-use crate::ui::icons::{icon_button, icon_image};
+use crate::ui::icons::{icon_button, icon_image, label_icon_control};
 use crate::ui::theme::{badge_tint_class, color_dot, widget_center_in_window};
 
 pub struct NewTabConfig {
@@ -67,9 +68,13 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         });
     if let Some(path) = effective_wallpaper {
         has_wallpaper = true;
-        let picture = Picture::for_filename(path);
-        picture.set_content_fit(gtk4::ContentFit::Cover);
-        picture.set_can_target(false);
+        root.add_css_class("has-wallpaper");
+        let picture = Picture::builder()
+            .file(&gtk4::gio::File::for_path(path))
+            .content_fit(gtk4::ContentFit::Cover)
+            .accessible_role(gtk4::AccessibleRole::Presentation)
+            .can_target(false)
+            .build();
         picture.set_hexpand(true);
         picture.set_vexpand(true);
         overlay.set_child(Some(&picture));
@@ -80,17 +85,14 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         overlay.add_overlay(&scrim);
     }
 
-    let content = GtkBox::new(Orientation::Vertical, 18);
+    let content = GtkBox::new(Orientation::Vertical, if config.compact { 12 } else { 16 });
     content.add_css_class("pane-newtab-content");
     content.set_halign(Align::Center);
     content.set_valign(Align::Center);
     content.set_hexpand(true);
     content.set_vexpand(true);
-    if !config.compact {
-        content.set_size_request(460, -1);
-    }
 
-    let identity = GtkBox::new(Orientation::Horizontal, 10);
+    let identity = GtkBox::new(Orientation::Horizontal, 12);
     identity.set_halign(Align::Center);
     identity.append(&icon_image(
         "app.pane.Browser",
@@ -104,7 +106,10 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         let pill_btn = MenuButton::new();
         pill_btn.add_css_class("flat");
         pill_btn.add_css_class("pane-space-badge");
-        pill_btn.set_tooltip_text(Some("Switch Profile"));
+        label_icon_control(
+            &pill_btn,
+            &format!("Switch profile ({})", active_space.name),
+        );
 
         let pill_inner = GtkBox::new(Orientation::Horizontal, 6);
         pill_inner.append(&color_dot(active_space.effective_rgb(), 8));
@@ -150,6 +155,7 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
                 row.append(&badge);
             }
             row_btn.set_child(Some(&row));
+            row_btn.update_state(&[State::Selected(Some(space.id == config.active_space_id))]);
 
             let on_switch = callbacks.on_switch_space.clone();
             let space_id = space.id;
@@ -160,7 +166,7 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
             row_btn.connect_clicked(move |_| {
                 let origin = widget_center_in_window(&anchor);
                 pop_ref.popdown();
-                if space_id == active_space_id {
+                if space_id == active_space_id && crate::ui::theme::animations_enabled() {
                     icon_for_pulse.add_css_class("pane-profile-pulse");
                     let icon_clear = icon_for_pulse.clone();
                     glib::timeout_add_local_once(
@@ -207,6 +213,7 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
 
     let search = Entry::new();
     search.add_css_class("pane-newtab-search");
+    search.update_property(&[Property::Label("Search or enter a website address")]);
     search.set_hexpand(true);
     search.set_icon_from_icon_name(
         gtk4::EntryIconPosition::Primary,
@@ -217,11 +224,11 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         search.set_width_chars(8);
         search.set_max_width_chars(28);
     } else {
-        search.set_width_chars(28);
-        search.set_max_width_chars(48);
+        search.set_width_chars(12);
+        search.set_max_width_chars(52);
     }
     search.set_placeholder_text(Some(&format!(
-        "Search {} or enter website",
+        "Search {} or enter an address…",
         config.engine_name
     )));
     {
@@ -241,14 +248,14 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         sites.set_min_children_per_line(1);
         sites.set_selection_mode(SelectionMode::None);
         sites.set_homogeneous(true);
-        sites.set_row_spacing(10);
-        sites.set_column_spacing(10);
+        sites.set_row_spacing(8);
+        sites.set_column_spacing(8);
         for site in &config.top_sites {
             let tile = Button::new();
             tile.add_css_class("flat");
             tile.add_css_class("pane-topsite-card");
             tile.set_tooltip_text(Some(&site.url));
-            let tile_content = GtkBox::new(Orientation::Horizontal, 10);
+            let tile_content = GtkBox::new(Orientation::Horizontal, 12);
             let initial = site
                 .host
                 .chars()
@@ -299,7 +306,12 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         for tile in &config.settings.custom_tiles {
             let tile_row = GtkBox::new(Orientation::Horizontal, 4);
             tile_row.add_css_class("pane-custom-tile");
-            let tile_button = Button::with_label(&tile.title);
+            let tile_button = Button::new();
+            let label = Label::new(Some(&tile.title));
+            label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            label.set_width_chars(1);
+            label.set_max_width_chars(18);
+            tile_button.set_child(Some(&label));
             tile_button.add_css_class("flat");
             tile_button.add_css_class("pane-custom-tile-open");
             tile_button.set_tooltip_text(Some(&tile.url));
@@ -308,7 +320,10 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
                 let url = tile.url.clone();
                 tile_button.connect_clicked(move |_| on_open_url(url.clone()));
             }
-            let remove = icon_button("pane-trash-symbolic", "Remove shortcut");
+            let remove = icon_button(
+                "pane-trash-symbolic",
+                &format!("Remove shortcut: {}", tile.title),
+            );
             remove.add_css_class("pane-custom-tile-remove");
             {
                 let on_remove_tile = callbacks.on_remove_tile.clone();
@@ -330,10 +345,28 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         editor.set_margin_end(12);
         let title = Entry::new();
         title.set_placeholder_text(Some("Title"));
+        title.update_property(&[Property::Label("Shortcut title")]);
         let url = Entry::new();
         url.set_placeholder_text(Some("https://example.com"));
+        url.update_property(&[Property::Label("Shortcut address")]);
         let save = Button::with_label("Add");
-        save.add_css_class("suggested-action");
+        save.add_css_class("flat");
+        save.add_css_class("pane-welcome-primary");
+        save.set_sensitive(false);
+        for entry in [&title, &url] {
+            let title = title.downgrade();
+            let url = url.downgrade();
+            let save = save.downgrade();
+            entry.connect_changed(move |_| {
+                if let (Some(title), Some(url), Some(save)) =
+                    (title.upgrade(), url.upgrade(), save.upgrade())
+                {
+                    save.set_sensitive(
+                        !title.text().trim().is_empty() && !url.text().trim().is_empty(),
+                    );
+                }
+            });
+        }
         {
             let on_add_tile = callbacks.on_add_tile.clone();
             let title = title.clone();
@@ -364,6 +397,9 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
             "Ctrl+L Address  ·  Ctrl+T New Tab  ·  Ctrl+Shift+D Split  ·  Alt+1–9 Profiles",
         ));
         hints.add_css_class("pane-newtab-hints");
+        hints.set_wrap(true);
+        hints.set_max_width_chars(64);
+        hints.set_justify(gtk4::Justification::Center);
         content.append(&hints);
     }
 

@@ -294,6 +294,7 @@ pub struct ResolvedPalette {
     pub sidebar_bg: String,
     pub card_bg: String,
     pub card_border: String,
+    pub control_border: String,
     pub space_wash: String,
     pub newtab_tint: String,
     pub accent: String,
@@ -379,16 +380,8 @@ pub fn resolve_palette_for_profile(
             "#1a1d23"
         }
         .to_string(),
-        fg_muted: if is_dark {
-            if theme.surface_intensity == SurfaceIntensity::NoTint {
-                "rgba(242, 242, 242, 0.68)"
-            } else {
-                "rgba(240, 242, 246, 0.64)"
-            }
-        } else {
-            "rgba(26, 29, 35, 0.64)"
-        }
-        .to_string(),
+        fg_muted: if is_dark { "#e0e4ec" } else { "#323741" }.to_string(),
+        control_border: if is_dark { "#bcc3ce" } else { "#464e5a" }.to_string(),
         hover_bg: if is_dark {
             "rgba(255, 255, 255, 0.08)"
         } else {
@@ -422,23 +415,22 @@ pub fn resolve_palette_for_profile(
         apply_accent(&mut palette, (pr, pg, pb), theme.surface_intensity);
         palette.space_swatch = format!("rgb({pr}, {pg}, {pb})");
         palette.accent_ring = format!("rgba({pr}, {pg}, {pb}, 0.72)");
-        let (w_win, _, _, newtab_alpha) = profile.tint_strength.blend_weights(palette.is_dark);
+        let (tr, tg, tb) = safari_surface_tint((pr, pg, pb), is_dark);
+        let (_, _, _, newtab_alpha) = profile.tint_strength.blend_weights(is_dark);
         if profile.tint_strength == ProfileTintStrength::Off {
             palette.space_wash = "transparent".to_string();
             palette.newtab_tint = "transparent".to_string();
         } else {
             let wash_alpha = if palette.is_dark { 0.11 } else { 0.07 };
-            palette.space_wash = format!("rgba({pr}, {pg}, {pb}, {wash_alpha:.2})");
+            palette.space_wash = format!("rgba({tr}, {tg}, {tb}, {wash_alpha:.2})");
             palette.newtab_tint = if is_oled {
-                format!("rgba({pr}, {pg}, {pb}, 0.06)")
-            } else if w_win > 0.0 {
-                format!("rgba({pr}, {pg}, {pb}, {newtab_alpha:.2})")
+                format!("rgba({tr}, {tg}, {tb}, 0.06)")
             } else {
-                "transparent".to_string()
+                format!("rgba({tr}, {tg}, {tb}, {newtab_alpha:.2})")
             };
         }
     } else {
-        let (ar, ag, ab) = accent_rgb;
+        let (ar, ag, ab) = safari_surface_tint(accent_rgb, is_dark);
         palette.newtab_tint = match theme.surface_intensity {
             SurfaceIntensity::NoTint | SurfaceIntensity::PureOled => "transparent".to_string(),
             SurfaceIntensity::SoftTint => {
@@ -476,14 +468,14 @@ fn blend_rgb(base: (u8, u8, u8), tint: (u8, u8, u8), weight: f64) -> (u8, u8, u8
     )
 }
 
-/// Calibrates raw profile hues toward Safari's velvety dark / clean pastel chrome range.
+/// Bounds the decorative tint so it stays legible when layered with hover and selection fills.
 fn safari_surface_tint(rgb: (u8, u8, u8), is_dark: bool) -> (u8, u8, u8) {
     if is_dark {
-        // Gently desaturate bright hues toward warm dark slate so crimson/orange stay calm & readable.
-        blend_rgb(rgb, (44, 48, 56), 0.24)
+        let (r, g, b) = blend_rgb(rgb, (44, 48, 56), 0.24);
+        (r.min(125), g.min(125), b.min(125))
     } else {
-        // Lift toward soft daylight tint for clean macOS Light appearance.
-        blend_rgb(rgb, (245, 247, 250), 0.20)
+        let (r, g, b) = blend_rgb(rgb, (245, 247, 250), 0.20);
+        (r.max(135), g.max(135), b.max(135))
     }
 }
 
@@ -543,18 +535,19 @@ fn apply_accent(palette: &mut ResolvedPalette, rgb: (u8, u8, u8), intensity: Sur
     let (r, g, b) = rgb;
     let hex = format_rgb_hex(rgb);
     let luminance = relative_luminance(rgb);
-    let black_contrast = (luminance + 0.05) / (0.005 + 0.05);
+    let black_contrast = (luminance + 0.05) / 0.05;
     let white_contrast = 1.05 / (luminance + 0.05);
     palette.accent = hex.clone();
     palette.space_swatch = hex;
     palette.accent_fg = if black_contrast >= white_contrast {
-        "#111111"
+        "#000000"
     } else {
         "#ffffff"
     }
     .to_string();
     palette.accent_ring = format!("rgba({r}, {g}, {b}, 0.82)");
     palette.accent_soft = format!("rgba({r}, {g}, {b}, 0.18)");
+    let (r, g, b) = safari_surface_tint(rgb, palette.is_dark);
     palette.space_wash = match intensity {
         SurfaceIntensity::NoTint | SurfaceIntensity::PureOled => "transparent".to_string(),
         SurfaceIntensity::SoftTint => {
@@ -644,7 +637,7 @@ mod tests {
         };
         assert_eq!(
             resolve_palette(&light_accent, SpaceAccent::None, false).accent_fg,
-            "#111111"
+            "#000000"
         );
         let dark_accent = ThemeSettings {
             accent_id: "navy".to_string(),
@@ -671,6 +664,91 @@ mod tests {
         assert_eq!(overridden.card_bg, inherited.card_bg);
         assert_eq!(overridden.accent, "#33a873");
         assert_ne!(overridden.space_wash, inherited.space_wash);
+    }
+
+    fn composite(base: (u8, u8, u8), css_color: &str) -> (u8, u8, u8) {
+        if css_color == "transparent" {
+            return base;
+        }
+        let mut components = css_color
+            .strip_prefix("rgba(")
+            .and_then(|color| color.strip_suffix(')'))
+            .expect("palette overlay should be an RGBA color")
+            .split(", ")
+            .map(|part| part.parse::<f64>().unwrap());
+        let rgb = (
+            components.next().unwrap() as u8,
+            components.next().unwrap() as u8,
+            components.next().unwrap() as u8,
+        );
+        blend_rgb(base, rgb, components.next().unwrap())
+    }
+
+    #[test]
+    fn pane_chrome_contrast_covers_tints_and_interaction_states() {
+        let accents = SpaceAccent::ALL.iter().map(|accent| accent.rgb()).chain([
+            Some((0, 0, 0)),
+            Some((255, 255, 255)),
+            Some((117, 117, 117)),
+        ]);
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            for intensity in [
+                SurfaceIntensity::NoTint,
+                SurfaceIntensity::SoftTint,
+                SurfaceIntensity::StrongTint,
+                SurfaceIntensity::PureOled,
+            ] {
+                let theme = ThemeSettings {
+                    mode,
+                    surface_intensity: intensity,
+                    ..ThemeSettings::default()
+                };
+                for rgb in accents.clone() {
+                    for tint_strength in ProfileTintStrength::ALL {
+                        let palette = resolve_palette_for_profile(
+                            &theme,
+                            ProfileThemeOverride {
+                                rgb,
+                                tint_strength: *tint_strength,
+                            },
+                            false,
+                        );
+                        let fg = parse_hex_rgb(&palette.fg).unwrap();
+                        let muted = parse_hex_rgb(&palette.fg_muted).unwrap();
+                        let border = parse_hex_rgb(&palette.control_border).unwrap();
+                        let accent = parse_hex_rgb(&palette.accent).unwrap();
+                        let accent_fg = parse_hex_rgb(&palette.accent_fg).unwrap();
+                        assert!(contrast(accent_fg, accent) >= 4.5);
+                        for background in
+                            [&palette.window_bg, &palette.sidebar_bg, &palette.card_bg]
+                        {
+                            let base = parse_hex_rgb(background).unwrap();
+                            for wash in ["transparent", &palette.space_wash, &palette.newtab_tint] {
+                                let surface = composite(base, wash);
+                                for state in [
+                                    "transparent",
+                                    &palette.hover_bg,
+                                    &palette.active_bg,
+                                    &palette.accent_soft,
+                                ] {
+                                    let bg = composite(surface, state);
+                                    let context = (mode, intensity, rgb, tint_strength, bg);
+                                    assert!(contrast(fg, bg) >= 4.5, "Primary text: {context:?}");
+                                    assert!(
+                                        contrast(muted, bg) >= 4.5,
+                                        "Secondary text: {context:?}"
+                                    );
+                                    assert!(
+                                        contrast(border, bg) >= 3.0,
+                                        "Control boundary: {context:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

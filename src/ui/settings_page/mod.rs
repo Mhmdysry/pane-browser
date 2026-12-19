@@ -402,21 +402,24 @@ pub fn build_settings_page(
         };
     }
 
-    // Left Navigation Rail + Live Filter Search (macOS / GNOME Settings style)
-    let rail = GtkBox::new(Orientation::Vertical, 6);
+    let rail = GtkBox::new(Orientation::Vertical, 4);
     rail.add_css_class("pane-settings-rail");
 
     let search_entry = Entry::new();
     search_entry.add_css_class("pane-settings-search");
-    search_entry.set_placeholder_text(Some("Search settings… (Ctrl+K)"));
+    search_entry.update_property(&[gtk4::accessible::Property::Label("Search settings")]);
+    search_entry.set_placeholder_text(Some("Search settings…"));
+    search_entry.set_tooltip_text(Some("Search settings (Ctrl+K)"));
     search_entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("pane-search-symbolic"));
+    search_entry.set_icon_activatable(EntryIconPosition::Primary, false);
     search_entry.set_icon_activatable(EntryIconPosition::Secondary, true);
+    search_entry.set_icon_tooltip_text(EntryIconPosition::Secondary, Some("Clear search"));
     rail.append(&search_entry);
 
     let rail_heading = Label::new(Some("Preferences"));
     rail_heading.add_css_class("pane-section-label");
     rail_heading.set_halign(Align::Start);
-    rail_heading.set_margin_top(6);
+    rail_heading.set_margin_top(8);
     rail.append(&rail_heading);
 
     let mut rail_buttons = Vec::new();
@@ -468,6 +471,9 @@ pub fn build_settings_page(
         ),
     ] {
         let button = rail_nav_button(title, icon, route == target_route);
+        button.update_state(&[gtk4::accessible::State::Selected(Some(
+            route == target_route,
+        ))]);
         button.connect_clicked({
             let on_route = on_route.clone();
             let search_entry = search_entry.clone();
@@ -529,7 +535,13 @@ pub fn build_settings_page(
         });
         rail.append(&button);
     }
-    root.append(&rail);
+    let rail_scroll = ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .vscrollbar_policy(gtk4::PolicyType::Automatic)
+        .propagate_natural_width(true)
+        .child(&rail)
+        .build();
+    root.append(&rail_scroll);
 
     let stack = Stack::new();
     stack.set_hexpand(true);
@@ -648,14 +660,11 @@ pub fn build_settings_page(
     append_translation(&advanced_content, &draft, on_change);
     stack.add_named(&wrap_scroller(&advanced_content), Some("backup"));
 
-    // Live Search Results Page
-    let search_results_page = build_page_container(
-        "Search Results",
-        Some("Matching settings across every category."),
-    );
-    let search_results_host = GtkBox::new(Orientation::Vertical, 12);
+    let search_results_page = build_page_container("Search results", None);
+    let search_results_host = GtkBox::new(Orientation::Vertical, 8);
     search_results_page.append(&search_results_host);
     stack.add_named(&wrap_scroller(&search_results_page), Some("search_results"));
+    let first_result = Rc::new(RefCell::new(None::<Button>));
 
     let last_section = Rc::new(RefCell::new(
         route.settings_section().unwrap_or("general").to_string(),
@@ -669,27 +678,27 @@ pub fn build_settings_page(
         let search_results_host = search_results_host.clone();
         let last_section = last_section.clone();
         let on_route = on_route.clone();
-        let search_entry_clear = search_entry.clone();
+        let search_entry_clear = search_entry.downgrade();
+        let first_result = first_result.clone();
         search_entry.connect_changed(move |entry| {
             let t0 = Instant::now();
             let query = entry.text().to_string();
             let trimmed = query.trim();
+            first_result.borrow_mut().take();
             if trimmed.is_empty() {
                 entry.set_icon_from_icon_name(EntryIconPosition::Secondary, None);
                 stack.set_visible_child_name(&last_section.borrow());
                 return;
             }
-            entry.set_icon_from_icon_name(
-                EntryIconPosition::Secondary,
-                Some("pane-close-symbolic"),
-            );
+            entry
+                .set_icon_from_icon_name(EntryIconPosition::Secondary, Some("pane-close-symbolic"));
             let matches = filter_settings_index(trimmed);
             while let Some(child) = search_results_host.first_child() {
                 search_results_host.remove(&child);
             }
             if matches.is_empty() {
                 let empty = Label::new(Some(&format!(
-                    "No settings matched \"{trimmed}\". Try \"cookies\", \"tint\", \"curtain\", or \"zoom\"."
+                    "No results for “{trimmed}”. Try “cookies”, “tint”, “curtain”, or “zoom”."
                 )));
                 empty.add_css_class("pane-settings-caption");
                 empty.set_halign(Align::Start);
@@ -713,11 +722,21 @@ pub fn build_settings_page(
                     let open = Button::with_label(&format!("Open {}", item.category));
                     open.add_css_class("flat");
                     open.add_css_class("pane-outlined-action");
+                    open.update_property(&[gtk4::accessible::Property::Label(&format!(
+                        "Open {} in {}",
+                        item.title, item.category
+                    ))]);
+                    if rows.is_empty() {
+                        first_result.replace(Some(open.clone()));
+                    }
                     let on_route = on_route.clone();
                     let url = item.route.url().to_string();
                     let search_clear = search_entry_clear.clone();
                     open.connect_clicked(move |_| {
-                        search_clear.set_text("");
+                        if let Some(search_entry) = search_clear.upgrade() {
+                            search_entry.grab_focus();
+                            search_entry.set_text("");
+                        }
                         on_route(url.clone());
                     });
                     rows.push(pref_row(item.title, Some(item.subtitle), &open));
@@ -736,17 +755,46 @@ pub fn build_settings_page(
         }
     });
 
-    // Ctrl+K inside Settings focuses search bar smoothly
+    {
+        let first_result = first_result.clone();
+        search_entry.connect_activate(move |_| {
+            let result = first_result.borrow().clone();
+            if let Some(result) = result {
+                result.emit_clicked();
+            }
+        });
+    }
+
+    // Keyboard shortcuts are scoped to Settings.
     {
         let key_ctrl = EventControllerKey::new();
         key_ctrl.set_propagation_phase(PropagationPhase::Capture);
         let search_entry = search_entry.clone();
+        let stack = stack.clone();
         key_ctrl.connect_key_pressed(move |_, key, _, modifier| {
             if modifier.contains(gdk::ModifierType::CONTROL_MASK)
                 && matches!(key, gdk::Key::k | gdk::Key::K)
             {
                 search_entry.grab_focus();
                 return gtk4::glib::Propagation::Stop;
+            }
+            if stack.visible_child_name().as_deref() == Some("search_results") {
+                if key == gdk::Key::Escape {
+                    search_entry.grab_focus();
+                    search_entry.set_text("");
+                    return gtk4::glib::Propagation::Stop;
+                }
+                if key == gdk::Key::Down
+                    && search_entry
+                        .root()
+                        .and_then(|root| root.focus())
+                        .is_some_and(|focus| focus.is_ancestor(&search_entry))
+                {
+                    if let Some(result) = first_result.borrow().as_ref() {
+                        result.grab_focus();
+                        return gtk4::glib::Propagation::Stop;
+                    }
+                }
             }
             gtk4::glib::Propagation::Proceed
         });
@@ -762,7 +810,9 @@ pub fn build_settings_page(
             search_entry.set_text("");
         }
         for (candidate, button) in &rail_buttons {
-            if *candidate == next_route {
+            let active = *candidate == next_route;
+            button.update_state(&[gtk4::accessible::State::Selected(Some(active))]);
+            if active {
                 button.add_css_class("active");
             } else {
                 button.remove_css_class("active");
@@ -800,20 +850,34 @@ pub(super) fn pref_row(
     subtitle: Option<&str>,
     control: &impl IsA<gtk4::Widget>,
 ) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 14);
+    let row = GtkBox::new(Orientation::Horizontal, 16);
     row.add_css_class("pane-pref-row");
-    let text_col = GtkBox::new(Orientation::Vertical, 3);
+    let text_col = GtkBox::new(Orientation::Vertical, 4);
     text_col.set_hexpand(true);
     text_col.set_valign(Align::Center);
     let title_label = Label::new(Some(title));
     title_label.set_halign(Align::Start);
-    title_label.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+    title_label.set_xalign(0.0);
+    title_label.set_wrap(true);
+    title_label.add_css_class("pane-pref-title");
+    if control.is::<Switch>()
+        || control.is::<gtk4::DropDown>()
+        || control.is::<Entry>()
+        || control.is::<gtk4::SpinButton>()
+    {
+        title_label.set_mnemonic_widget(Some(control));
+        control.update_relation(&[gtk4::accessible::Relation::LabelledBy(&[
+            title_label.upcast_ref()
+        ])]);
+    }
     text_col.append(&title_label);
     if let Some(subtitle) = subtitle {
         let sub_label = Label::new(Some(subtitle));
         sub_label.add_css_class("pane-settings-caption");
         sub_label.set_halign(Align::Start);
         sub_label.set_wrap(true);
+        sub_label.set_xalign(0.0);
+        sub_label.set_max_width_chars(65);
         text_col.append(&sub_label);
     }
     row.append(&text_col);
@@ -827,12 +891,12 @@ fn build_page_container(title: &str, subtitle: Option<&str>) -> GtkBox {
     content.add_css_class("pane-settings-content");
     content.set_halign(Align::Center);
     content.set_hexpand(true);
-    content.set_size_request(720, -1);
 
     let header = GtkBox::new(Orientation::Vertical, 4);
     let heading = Label::new(Some(title));
     heading.add_css_class("pane-settings-title");
     heading.set_halign(Align::Start);
+    heading.set_wrap(true);
     header.append(&heading);
     if let Some(subtitle) = subtitle {
         let lead = Label::new(Some(subtitle));
@@ -849,7 +913,7 @@ fn wrap_scroller(child: &GtkBox) -> ScrolledWindow {
     let scroller = ScrolledWindow::new();
     scroller.set_hexpand(true);
     scroller.set_vexpand(true);
-    scroller.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scroller.set_policy(gtk4::PolicyType::Automatic, gtk4::PolicyType::Automatic);
     scroller.set_child(Some(child));
     scroller
 }
@@ -861,7 +925,7 @@ fn rail_nav_button(title: &str, icon: &str, active: bool) -> Button {
     if active {
         button.add_css_class("active");
     }
-    let row = GtkBox::new(Orientation::Horizontal, 10);
+    let row = GtkBox::new(Orientation::Horizontal, 8);
     row.append(&icon_image(icon, 16));
     let label = Label::new(Some(title));
     label.set_halign(Align::Start);

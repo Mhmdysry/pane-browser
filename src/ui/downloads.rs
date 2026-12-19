@@ -61,7 +61,7 @@ impl DownloadManager {
         button_overlay.set_measure_overlay(&count, false);
         let button = MenuButton::new();
         button.set_child(Some(&button_overlay));
-        button.set_tooltip_text(Some("Downloads (Ctrl+J)"));
+        crate::ui::icons::label_icon_control(&button, "Downloads (Ctrl+J)");
         button.add_css_class("flat");
         button.add_css_class("pane-nav-btn");
         button.set_popover(Some(&popover));
