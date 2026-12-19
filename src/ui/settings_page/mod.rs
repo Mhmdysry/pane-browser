@@ -850,6 +850,7 @@ pub(super) fn pref_row(
     subtitle: Option<&str>,
     control: &impl IsA<gtk4::Widget>,
 ) -> GtkBox {
+    let control: &gtk4::Widget = control.as_ref();
     let row = GtkBox::new(Orientation::Horizontal, 16);
     row.add_css_class("pane-pref-row");
     let text_col = GtkBox::new(Orientation::Vertical, 4);

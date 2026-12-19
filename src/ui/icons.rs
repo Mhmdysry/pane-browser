@@ -384,6 +384,7 @@ pub fn icon_button(icon_name: &str, tooltip: &str) -> Button {
 }
 
 pub fn label_icon_control(control: &impl IsA<gtk4::Widget>, tooltip: &str) {
+    let control: &gtk4::Widget = control.as_ref();
     control.set_tooltip_text(Some(tooltip));
     let name = tooltip
         .rsplit_once(" (Ctrl")
