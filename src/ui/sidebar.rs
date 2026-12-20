@@ -20,7 +20,18 @@ use crate::ui::motion::STRUCTURAL_MS;
 use crate::ui::new_tab::SwitchSpaceFn;
 use crate::ui::theme::{badge_tint_class, color_dot, widget_center_in_window};
 
+pub enum TabAction {
+    Mark(Uuid, bool),
+    Reorder(Uuid, Uuid, bool),
+    Duplicate(Uuid),
+    Sleep(Uuid),
+    CloseGroup(Uuid),
+}
+
 pub struct SidebarSnapshot {
+    pub marked: HashSet<Uuid>,
+    pub sleeping: HashSet<Uuid>,
+    pub horizontal: bool,
     pub spaces: Vec<Space>,
     pub active_space_id: Uuid,
     pub favorites: Vec<PinEntry>,
@@ -36,6 +47,7 @@ pub struct SidebarSnapshot {
 
 #[derive(Clone)]
 pub struct SidebarCallbacks {
+    pub on_tab_action: Rc<dyn Fn(TabAction)>,
     pub on_new_tab: Rc<dyn Fn()>,
     pub on_select_tab: Rc<dyn Fn(Uuid)>,
     pub on_close_tab: Rc<dyn Fn(Uuid)>,
@@ -347,35 +359,36 @@ impl SidebarView {
 
         self.scroll_content.append(&section_divider());
 
-        let tabs_heading = GtkBox::new(Orientation::Horizontal, 4);
-        tabs_heading.append(&section_label("Tabs"));
-        let new_tab = icon_button("pane-plus-symbolic", "New Tab (Ctrl+T)");
-        new_tab.add_css_class("pane-small-action");
-        {
-            let on_new_tab = self.callbacks.on_new_tab.clone();
-            new_tab.connect_clicked(move |_| on_new_tab());
-        }
-        tabs_heading.append(&new_tab);
-        self.scroll_content.append(&tabs_heading);
+        if !snapshot.horizontal {
+            let tabs_heading = GtkBox::new(Orientation::Horizontal, 4);
+            tabs_heading.append(&section_label("Tabs"));
+            let new_tab = icon_button("pane-plus-symbolic", "New Tab (Ctrl+T)");
+            new_tab.add_css_class("pane-small-action");
+            {
+                let on_new_tab = self.callbacks.on_new_tab.clone();
+                new_tab.connect_clicked(move |_| on_new_tab());
+            }
+            tabs_heading.append(&new_tab);
+            self.scroll_content.append(&tabs_heading);
 
-        let mut rendered_splits = HashSet::new();
-        for tab in &snapshot.regular_tabs {
-            if let Some(split) = snapshot.splits.iter().find(|split| split.contains(tab.id)) {
+            let mut rendered_splits = HashSet::new();
+            for tab in &snapshot.regular_tabs {
+                if let Some(split) = snapshot.splits.iter().find(|split| split.contains(tab.id)) {
+                    if rendered_splits.insert(split.id) {
+                        self.scroll_content
+                            .append(&self.split_pill(split, snapshot));
+                    }
+                } else {
+                    self.scroll_content.append(&self.tab_row(tab, snapshot));
+                }
+            }
+            for split in &snapshot.splits {
                 if rendered_splits.insert(split.id) {
                     self.scroll_content
                         .append(&self.split_pill(split, snapshot));
                 }
-            } else {
-                self.scroll_content.append(&self.tab_row(tab, snapshot));
             }
         }
-        for split in &snapshot.splits {
-            if rendered_splits.insert(split.id) {
-                self.scroll_content
-                    .append(&self.split_pill(split, snapshot));
-            }
-        }
-
         for space in &snapshot.spaces {
             let button = Button::new();
             button.add_css_class("flat");
@@ -606,9 +619,59 @@ impl SidebarView {
         section
     }
 
+    pub fn refresh_strip(&self, snapshot: &SidebarSnapshot, strip: &GtkBox, menu: &Popover) {
+        while let Some(child) = strip.first_child() {
+            strip.remove(&child);
+        }
+        if !snapshot.horizontal {
+            return;
+        }
+        let mut active = None;
+        for tab in &snapshot.regular_tabs {
+            let row = self.build_tab_row(tab, snapshot, Some(menu));
+            row.set_size_request(172, -1);
+            row.set_hexpand(false);
+            if snapshot.active_tab_id == Some(tab.id) {
+                active = Some(row.downgrade());
+            }
+            strip.append(&row);
+        }
+        if let Some(active) = active {
+            glib::idle_add_local_once(move || {
+                if let Some(row) = active.upgrade() {
+                    if let Some(scroll) = row
+                        .ancestor(ScrolledWindow::static_type())
+                        .and_then(|w| w.downcast::<ScrolledWindow>().ok())
+                    {
+                        let x = f64::from(row.allocation().x());
+                        scroll
+                            .hadjustment()
+                            .clamp_page(x, x + f64::from(row.width()));
+                    }
+                }
+            });
+        }
+    }
+
     fn tab_row(&self, tab: &TabEntry, snapshot: &SidebarSnapshot) -> GtkBox {
+        self.build_tab_row(tab, snapshot, None)
+    }
+
+    fn build_tab_row(
+        &self,
+        tab: &TabEntry,
+        snapshot: &SidebarSnapshot,
+        strip_menu: Option<&Popover>,
+    ) -> GtkBox {
         let row = GtkBox::new(Orientation::Horizontal, 4);
         row.add_css_class("pane-tab-row");
+        let marked = snapshot.marked.contains(&tab.id);
+        if marked {
+            row.add_css_class("marked");
+        }
+        if strip_menu.is_some() {
+            row.add_css_class("pane-strip-tab");
+        }
         let active = snapshot.active_tab_id == Some(tab.id);
         if active {
             row.add_css_class("active");
@@ -619,7 +682,7 @@ impl SidebarView {
         let button = Button::new();
         button.add_css_class("flat");
         button.add_css_class("pane-tab-select");
-        button.update_state(&[State::Selected(Some(active))]);
+        button.update_state(&[State::Selected(Some(active || marked))]);
         button.set_widget_name(&format!("pane-tab-{}", tab.id));
         button.set_hexpand(true);
         let content = GtkBox::new(Orientation::Horizontal, 8);
@@ -634,6 +697,14 @@ impl SidebarView {
                 "pane-globe-symbolic"
             };
             content.append(&icon_image(fallback_icon, 14));
+        }
+        if marked {
+            content.append(&Label::new(Some("✓")));
+        }
+        if snapshot.sleeping.contains(&tab.id) {
+            let asleep = Label::new(Some("Zz"));
+            asleep.set_tooltip_text(Some("Sleeping · Select to wake"));
+            content.append(&asleep);
         }
         let title = Label::new(Some(tab.display_title()));
         title.add_css_class("pane-tab-title");
@@ -650,6 +721,14 @@ impl SidebarView {
             let on_select = self.callbacks.on_select_tab.clone();
             let tab_id = tab.id;
             button.connect_clicked(move |_| on_select(tab_id));
+        }
+        if tab.pin_id.is_none() {
+            attach_tab_drag(
+                &button,
+                tab.id,
+                strip_menu.is_some(),
+                self.callbacks.on_tab_action.clone(),
+            );
         }
         row.append(&button);
         if tab.is_playing_audio || tab.is_muted {
@@ -687,7 +766,15 @@ impl SidebarView {
         row.append(&close);
 
         {
-            let view = self.clone_handles();
+            let mut view = self.clone_handles();
+            if let Some(menu) = strip_menu {
+                view.context_popover = menu.clone();
+                view.root = menu
+                    .parent()
+                    .and_then(|w| w.downcast::<GtkBox>().ok())
+                    .expect("tab strip menu parent");
+            }
+            let count = if marked { snapshot.marked.len() } else { 1 };
             let tab = tab.clone();
             let spaces = snapshot.spaces.clone();
             let split = snapshot
@@ -698,7 +785,7 @@ impl SidebarView {
             let root = view.root.clone();
             let popover = view.context_popover.clone();
             attach_context_click(&row, &root, &popover, move || {
-                view.show_tab_context(&tab, &spaces, split.as_ref());
+                view.show_tab_context(&tab, &spaces, split.as_ref(), count);
             });
         }
         row
@@ -1198,7 +1285,13 @@ impl SidebarHandles {
         name.grab_focus();
     }
 
-    fn show_tab_context(&self, tab: &TabEntry, spaces: &[Space], split: Option<&TabSplit>) {
+    fn show_tab_context(
+        &self,
+        tab: &TabEntry,
+        spaces: &[Space],
+        split: Option<&TabSplit>,
+        count: usize,
+    ) {
         let mut actions = Vec::new();
         if let Some(pin_id) = tab.pin_id {
             let callback = self.callbacks.on_unpin.clone();
@@ -1218,6 +1311,32 @@ impl SidebarHandles {
             actions.push((
                 "Pin to Sidebar".to_string(),
                 Rc::new(move || callback(tab_id, false)),
+            ));
+        }
+        let id = tab.id;
+        let multiple = count > 1;
+        let targets = if multiple {
+            format!("{count} Tabs")
+        } else {
+            "Tab".to_owned()
+        };
+        let callback = self.callbacks.on_tab_action.clone();
+        actions.push((
+            format!("Duplicate {targets}"),
+            Rc::new(move || callback(TabAction::Duplicate(id))),
+        ));
+        if tab.is_built && split.is_none() {
+            let callback = self.callbacks.on_tab_action.clone();
+            actions.push((
+                format!("Sleep {targets}"),
+                Rc::new(move || callback(TabAction::Sleep(id))),
+            ));
+        }
+        if multiple {
+            let callback = self.callbacks.on_tab_action.clone();
+            actions.push((
+                format!("Close {targets}"),
+                Rc::new(move || callback(TabAction::CloseGroup(id))),
             ));
         }
         if split.is_some() {
@@ -1342,4 +1461,90 @@ fn section_divider() -> GtkBox {
     let divider = GtkBox::new(Orientation::Horizontal, 0);
     divider.add_css_class("pane-section-divider");
     divider
+}
+
+fn attach_tab_drag(button: &Button, id: Uuid, horizontal: bool, action: Rc<dyn Fn(TabAction)>) {
+    let click = gtk4::GestureClick::new();
+    click.set_button(1);
+    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let mark = action.clone();
+    click.connect_pressed(move |gesture, _, _, _| {
+        let state = gesture.current_event_state();
+        let range = state.contains(gdk::ModifierType::SHIFT_MASK);
+        if range || state.contains(gdk::ModifierType::CONTROL_MASK) {
+            gesture.set_state(gtk4::EventSequenceState::Claimed);
+            mark(TabAction::Mark(id, range));
+        }
+    });
+    button.add_controller(click);
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let mark = action.clone();
+    keys.connect_key_pressed(move |_, k, _, state| {
+        if k == gdk::Key::space && state.contains(gdk::ModifierType::CONTROL_MASK) {
+            mark(TabAction::Mark(id, false));
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    button.add_controller(keys);
+    let drag = gtk4::DragSource::new();
+    drag.set_actions(gdk::DragAction::MOVE);
+    drag.connect_prepare(move |_, _, _| {
+        Some(gdk::ContentProvider::for_value(
+            &format!("pane-tab:{id}").to_value(),
+        ))
+    });
+    button.add_controller(drag);
+    let target = gtk4::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
+    target.connect_motion(move |target, x, y| {
+        if let Some(w) = target.widget() {
+            let after = if horizontal {
+                x > f64::from(w.width()) / 2.
+            } else {
+                y > f64::from(w.height()) / 2.
+            };
+            w.remove_css_class(if after {
+                "pane-drop-before"
+            } else {
+                "pane-drop-after"
+            });
+            w.add_css_class(if after {
+                "pane-drop-after"
+            } else {
+                "pane-drop-before"
+            });
+        }
+        gdk::DragAction::MOVE
+    });
+    target.connect_leave(|target| {
+        if let Some(w) = target.widget() {
+            w.remove_css_class("pane-drop-before");
+            w.remove_css_class("pane-drop-after");
+        }
+    });
+    target.connect_drop(move |target, value, x, y| {
+        let Some(w) = target.widget() else {
+            return false;
+        };
+        let Some(source) = value
+            .get::<String>()
+            .ok()
+            .and_then(|s| Uuid::parse_str(s.strip_prefix("pane-tab:")?).ok())
+        else {
+            return false;
+        };
+        if source == id || target.current_drop().and_then(|d| d.drag()).is_none() {
+            return false;
+        }
+        let after = if horizontal {
+            x > f64::from(w.width()) / 2.
+        } else {
+            y > f64::from(w.height()) / 2.
+        };
+        let action = action.clone();
+        glib::idle_add_local_once(move || action(TabAction::Reorder(source, id, after)));
+        true
+    });
+    button.add_controller(target);
 }

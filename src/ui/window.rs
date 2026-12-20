@@ -81,7 +81,16 @@ use crate::ui::webview::{
 };
 use crate::ui::welcome::build_welcome_page;
 
+mod actions;
+mod library;
+mod tabs;
+use actions::Command as BrowserCommand;
+
 struct WindowInner {
+    marked: HashSet<Uuid>,
+    mark_anchor: Option<Uuid>,
+    last_active: HashMap<Uuid, std::time::Instant>,
+    sleeping: HashMap<Uuid, Option<webkit6::WebViewSessionState>>,
     tabs: TabList,
     webviews: HashMap<Uuid, WebView>,
     user_content_managers: HashMap<Uuid, UserContentManager>,
@@ -144,6 +153,11 @@ struct BrowserController {
     main_col: GtkBox,
     sidebar: GtkBox,
     sidebar_view: Rc<RefCell<Option<SidebarView>>>,
+    tab_strip: GtkBox,
+    strip_items: GtkBox,
+    strip_menu: Popover,
+    notice_label: Label,
+    notice_serial: Rc<Cell<u64>>,
     sidebar_save_timer: Rc<RefCell<Option<glib::SourceId>>>,
     stage: SplitStage,
     address_entry: Entry,
@@ -605,6 +619,22 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     stage.set_sidebar_visible(sidebar_visible);
 
     let find_bar = FindBar::new();
+    let tab_strip = GtkBox::new(Orientation::Horizontal, 4);
+    tab_strip.add_css_class("pane-tab-strip");
+    let strip_items = GtkBox::new(Orientation::Horizontal, 4);
+    tab_strip.append(
+        &ScrolledWindow::builder()
+            .child(&strip_items)
+            .hexpand(true)
+            .hscrollbar_policy(gtk4::PolicyType::Automatic)
+            .vscrollbar_policy(gtk4::PolicyType::Never)
+            .build(),
+    );
+    let strip_add = icon_button("pane-plus-symbolic", "New tab");
+    tab_strip.append(&strip_add);
+    let strip_menu = Popover::new();
+    strip_menu.set_parent(&tab_strip);
+    main_col.append(&tab_strip);
     main_col.append(&progress_bar);
     main_col.append(&find_bar.widget());
     let popup_revealer = gtk4::Revealer::new();
@@ -694,6 +724,15 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let root_overlay = gtk4::Overlay::new();
     root_overlay.set_child(Some(&window_stack));
     root_overlay.add_overlay(profile_ripple.widget());
+    let notice_label = Label::new(None);
+    notice_label.set_wrap(true);
+    notice_label.set_max_width_chars(66);
+    notice_label.add_css_class("pane-toast");
+    notice_label.set_halign(Align::Center);
+    notice_label.set_valign(Align::End);
+    notice_label.set_can_target(false);
+    notice_label.set_visible(false);
+    root_overlay.add_overlay(&notice_label);
     window.set_child(Some(&root_overlay));
     window.set_titlebar(Some(&header_bar));
 
@@ -779,6 +818,10 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             self_weak: weak.clone(),
             app: app.clone(),
             inner: Rc::new(RefCell::new(WindowInner {
+                marked: HashSet::new(),
+                mark_anchor: None,
+                last_active: HashMap::new(),
+                sleeping: HashMap::new(),
                 tabs: tab_list,
                 webviews: HashMap::new(),
                 user_content_managers: HashMap::new(),
@@ -848,6 +891,11 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             main_col: main_col.clone(),
             sidebar,
             sidebar_view: Rc::new(RefCell::new(None)),
+            tab_strip,
+            strip_items,
+            strip_menu,
+            notice_label,
+            notice_serial: Rc::new(Cell::new(0)),
             sidebar_save_timer: Rc::new(RefCell::new(None)),
             stage,
             address_entry: address_entry.clone(),
@@ -962,6 +1010,36 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             split_unsplit_btn,
         }
     });
+    {
+        let weak = Rc::downgrade(&controller);
+        strip_add.connect_clicked(move |_| {
+            if let Some(c) = weak.upgrade() {
+                c.open_blank_tab();
+            }
+        });
+    }
+    for (index, (name, icon, cmd)) in [
+        ("Tabs", "pane-page-symbolic", BrowserCommand::Tabs),
+        ("History", "pane-restore-symbolic", BrowserCommand::History),
+        ("Commands", "pane-search-symbolic", BrowserCommand::Palette),
+        ("Tools", "pane-sliders-symbolic", BrowserCommand::Tools),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = qs_tile_button(icon, name);
+        let popover = settings_popover.downgrade();
+        let weak = Rc::downgrade(&controller);
+        b.connect_clicked(move |_| {
+            if let Some(popover) = popover.upgrade() {
+                popover.popdown();
+            }
+            if let Some(c) = weak.upgrade() {
+                c.run_command(cmd);
+            }
+        });
+        qs_grid.attach(&b, index as i32 % 2, 3 + index as i32 / 2, 1, 1);
+    }
     controller.downloads.button().set_visible(!is_webapp);
     controller.media_popover.button().set_visible(!is_webapp);
     controller.end_toolbar_box.insert_child_after(
@@ -1173,6 +1251,19 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             glib::ControlFlow::Continue
         });
     }
+    {
+        let weak = Rc::downgrade(&controller);
+        glib::timeout_add_local(Duration::from_secs(30), move || {
+            let Some(c) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if c.window.application().is_none() {
+                return glib::ControlFlow::Break;
+            }
+            c.sleep_background(true);
+            glib::ControlFlow::Continue
+        });
+    }
     controller.wire_shortcuts();
     controller.apply_toolbar_settings();
 
@@ -1287,6 +1378,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
 fn make_sidebar_callbacks(controller: &Rc<BrowserController>) -> SidebarCallbacks {
     let weak = Rc::downgrade(controller);
     SidebarCallbacks {
+        on_tab_action: {
+            let weak = weak.clone();
+            Rc::new(move |action| {
+                if let Some(c) = weak.upgrade() {
+                    c.tab_action(action);
+                }
+            })
+        },
         on_new_tab: {
             let weak = weak.clone();
             Rc::new(move || {
@@ -1775,234 +1874,17 @@ impl BrowserController {
     fn wire_shortcuts(&self) {
         let key_ctrl = EventControllerKey::new();
         key_ctrl.set_propagation_phase(PropagationPhase::Capture);
-
-        let ctrl = self.clone();
-        key_ctrl.connect_key_pressed(move |_, key, _, modifier| {
-            let has_ctrl = modifier.contains(gdk::ModifierType::CONTROL_MASK);
-            let has_shift = modifier.contains(gdk::ModifierType::SHIFT_MASK);
-            let has_alt = modifier.contains(gdk::ModifierType::ALT_MASK);
-
-            if has_ctrl && !has_alt {
-                if key.to_unicode() == Some(',') {
-                    ctrl.open_settings_tab("pane://settings");
-                    return glib::Propagation::Stop;
-                }
-                match key {
-                    gdk::Key::a | gdk::Key::A if has_shift => {
-                        ctrl.toggle_ai_panel();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::h | gdk::Key::H if has_shift => {
-                        ctrl.start_curtain_picker();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::n | gdk::Key::N if has_shift => {
-                        build_incognito_and_present(&ctrl.app);
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::l | gdk::Key::L if has_shift => {
-                        ctrl.toggle_translation_bar();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::l | gdk::Key::L => {
-                        ctrl.focus_address_bar();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::t | gdk::Key::T if has_shift => {
-                        ctrl.reopen_last_closed_tab();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::t | gdk::Key::T => {
-                        ctrl.open_blank_tab();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::b | gdk::Key::B if has_shift => {
-                        ctrl.open_settings_tab("pane://bookmarks");
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::b | gdk::Key::B => {
-                        ctrl.toggle_active_bookmark();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::d | gdk::Key::D if has_shift => {
-                        ctrl.split_active_with_blank();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::e | gdk::Key::E if has_shift => {
-                        ctrl.toggle_split_axis();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::u | gdk::Key::U if has_shift => {
-                        let active_id = { ctrl.inner.borrow().tabs.active_id() };
-                        if let Some(tab_id) = active_id {
-                            ctrl.unsplit_tab(tab_id);
-                        }
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::w | gdk::Key::W => {
-                        ctrl.close_active_tab();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::s | gdk::Key::S if !has_shift => {
-                        ctrl.toggle_sidebar();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::r | gdk::Key::R => {
-                        if let Some(wv) = ctrl.active_webview() {
-                            if has_shift {
-                                wv.reload_bypass_cache();
-                            } else {
-                                wv.reload();
-                            }
-                        }
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::f | gdk::Key::F if !has_shift => {
-                        ctrl.find_bar.set_webview(ctrl.active_webview().as_ref());
-                        ctrl.find_bar.open();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::j | gdk::Key::J if !has_shift => {
-                        ctrl.downloads.toggle();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::d | gdk::Key::D if !has_shift => {
-                        ctrl.toggle_active_pin();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::I | gdk::Key::i if has_shift => {
-                        ctrl.open_inspector();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::Tab => {
-                        ctrl.cycle_tab(if has_shift { -1 } else { 1 });
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::ISO_Left_Tab => {
-                        ctrl.cycle_tab(-1);
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::_1
-                    | gdk::Key::_2
-                    | gdk::Key::_3
-                    | gdk::Key::_4
-                    | gdk::Key::_5
-                    | gdk::Key::_6
-                    | gdk::Key::_7
-                    | gdk::Key::_8
-                    | gdk::Key::_9 => {
-                        if let Some(ch) = key.to_unicode() {
-                            if let Some(digit) = ch.to_digit(10) {
-                                ctrl.select_tab_index_in_active_space(
-                                    (digit as usize).saturating_sub(1),
-                                );
-                                return glib::Propagation::Stop;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-
-                match key.to_unicode() {
-                    Some('+') | Some('=') => {
-                        ctrl.adjust_zoom(0.1);
-                        return glib::Propagation::Stop;
-                    }
-                    Some('-') => {
-                        ctrl.adjust_zoom(-0.1);
-                        return glib::Propagation::Stop;
-                    }
-                    Some('0') => {
-                        ctrl.set_zoom(1.0);
-                        return glib::Propagation::Stop;
-                    }
-                    _ => {}
-                }
+        let weak = self.self_weak.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _, mods| {
+            if weak
+                .upgrade()
+                .is_some_and(|ctrl| ctrl.handle_command_key(key, mods))
+            {
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
             }
-
-            if has_ctrl && has_alt {
-                match key {
-                    gdk::Key::r | gdk::Key::R => {
-                        ctrl.toggle_reader_mode();
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::Left => {
-                        ctrl.switch_relative_space(-1);
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::Right => {
-                        ctrl.switch_relative_space(1);
-                        return glib::Propagation::Stop;
-                    }
-                    _ => {}
-                }
-            }
-
-            if has_alt && !has_ctrl {
-                match key.to_unicode() {
-                    Some('[') => {
-                        ctrl.focus_split_pane(-1);
-                        return glib::Propagation::Stop;
-                    }
-                    Some(']') => {
-                        ctrl.focus_split_pane(1);
-                        return glib::Propagation::Stop;
-                    }
-                    _ => {}
-                }
-                match key {
-                    gdk::Key::_1
-                    | gdk::Key::_2
-                    | gdk::Key::_3
-                    | gdk::Key::_4
-                    | gdk::Key::_5
-                    | gdk::Key::_6
-                    | gdk::Key::_7
-                    | gdk::Key::_8
-                    | gdk::Key::_9 => {
-                        if let Some(ch) = key.to_unicode() {
-                            if let Some(digit) = ch.to_digit(10) {
-                                ctrl.select_space_index((digit as usize).saturating_sub(1));
-                                return glib::Propagation::Stop;
-                            }
-                        }
-                    }
-                    gdk::Key::Left => {
-                        if let Some(wv) = ctrl.active_webview() {
-                            wv.go_back();
-                        }
-                        return glib::Propagation::Stop;
-                    }
-                    gdk::Key::Right => {
-                        if let Some(wv) = ctrl.active_webview() {
-                            wv.go_forward();
-                        }
-                        return glib::Propagation::Stop;
-                    }
-                    _ => {}
-                }
-            }
-
-            if key == gdk::Key::F12 {
-                ctrl.open_inspector();
-                return glib::Propagation::Stop;
-            }
-
-            if key == gdk::Key::Escape {
-                if ctrl.autocomplete_popover.is_visible() {
-                    ctrl.autocomplete_popover.popdown();
-                    ctrl.inner.borrow_mut().autocomplete_selected = None;
-                    return glib::Propagation::Stop;
-                }
-                if ctrl.find_bar.widget().reveals_child() {
-                    ctrl.find_bar.close();
-                    return glib::Propagation::Stop;
-                }
-            }
-
-            glib::Propagation::Proceed
         });
-
         self.window.add_controller(key_ctrl);
     }
 
@@ -2452,6 +2334,7 @@ impl BrowserController {
                 }
             }
             self.update_autocomplete(&self.address_entry.text());
+            self.invalidate_new_tab_views();
         }
         let sessions = self
             .inner
@@ -2490,6 +2373,7 @@ impl BrowserController {
         }
         if options.downloads {
             self.downloads.clear_finished();
+            self.inner.borrow().download_engine.clear_finished();
         }
     }
 
@@ -2899,6 +2783,9 @@ impl BrowserController {
                 })
                 .collect::<Vec<_>>();
             for id in &removed_tabs {
+                inner.marked.remove(id);
+                inner.sleeping.remove(id);
+                inner.last_active.remove(id);
                 inner.favicons.remove(id);
                 inner.pending_http.remove(id);
                 inner.blocked_sites.remove(id);
@@ -3358,11 +3245,16 @@ impl BrowserController {
                 .tabs
                 .tabs_in_space(space_id)
                 .into_iter()
-                .find(|tab| {
-                    InternalRoute::parse(&tab.url)
-                        .and_then(|route| route.settings_section())
-                        .is_some()
-                })
+                .find(
+                    |tab| match (InternalRoute::parse(url), InternalRoute::parse(&tab.url)) {
+                        (Some(requested), Some(existing)) => {
+                            requested == existing
+                                || (requested.settings_section().is_some()
+                                    && existing.settings_section().is_some())
+                        }
+                        _ => false,
+                    },
+                )
                 .map(|tab| tab.id);
             if let Some(tab_id) = existing_id {
                 if let Some(tab) = inner.tabs.get_mut(tab_id) {
@@ -3440,6 +3332,9 @@ impl BrowserController {
             let Some(tab) = inner.tabs.get(id).cloned() else {
                 return;
             };
+            inner.marked.remove(&id);
+            inner.sleeping.remove(&id);
+            inner.last_active.remove(&id);
             let was_active = inner.tabs.active_id() == Some(id);
             let visible_split_changed = inner
                 .splits
@@ -3555,6 +3450,7 @@ impl BrowserController {
     fn activate_tab(&self, id: Uuid, save: bool) {
         let (url_to_build, space_id, split) = {
             let mut inner = self.inner.borrow_mut();
+            Self::mark_activity(&mut inner, id);
             if !inner.tabs.select(id) {
                 return;
             }
@@ -3811,6 +3707,24 @@ impl BrowserController {
                 inner.pending_http.get(&tab_id).cloned(),
             )
         };
+        let custom = match route {
+            InternalRoute::History => Some(self.history_page()),
+            InternalRoute::Tools => Some(self.browsing_tools_page()),
+            InternalRoute::Shortcuts => Some(self.shortcut_page()),
+            InternalRoute::Tasks => Some(self.task_page()),
+            _ => None,
+        };
+        if let Some(root) = custom {
+            if let Some(old) = existing {
+                self.stage.remove_internal(tab_id, &old.root);
+            }
+            let mut state = self.inner.borrow_mut();
+            state
+                .internal_views
+                .insert(tab_id, SettingsPageHandle::from_root(root.clone()));
+            state.internal_routes.insert(tab_id, route);
+            return Some(root);
+        }
         if route == InternalRoute::SettingsPrivacy {
             if let Some((target_url, previous_url)) = pending_http {
                 if let Some(handle) = existing.clone() {
@@ -3902,8 +3816,9 @@ impl BrowserController {
         }
         let settings = self.inner.borrow().settings.clone();
         let weak = self.self_weak.clone();
-        let on_change = Rc::new(move |settings| {
+        let on_change = Rc::new(move |mut settings: Settings| {
             if let Some(controller) = weak.upgrade() {
+                settings.tools = controller.inner.borrow().settings.tools.clone();
                 controller.apply_settings(settings);
             }
         });
@@ -4481,6 +4396,7 @@ impl BrowserController {
             .unwrap_or((PERSONAL_SPACE_ID, false));
         let session = self.session_for_space(space_id);
         let privacy = self.inner.borrow().settings.privacy.clone();
+        let resume = self.inner.borrow_mut().sleeping.remove(&tab_id).flatten();
         let (wv, content_manager) = build_webview(
             tab_id,
             initial_url,
@@ -4489,6 +4405,7 @@ impl BrowserController {
             &privacy,
             &self.shield,
             callbacks,
+            resume,
         );
         if initial_muted {
             wv.set_is_muted(true);
@@ -4514,6 +4431,7 @@ impl BrowserController {
 
         {
             let mut inner = self.inner.borrow_mut();
+            inner.last_active.insert(tab_id, std::time::Instant::now());
             inner.webviews.insert(tab_id, wv.clone());
             inner.user_content_managers.insert(tab_id, content_manager);
             if let Some(tab) = inner.tabs.get_mut(tab_id) {
@@ -4604,6 +4522,9 @@ impl BrowserController {
                 })
                 .collect();
             SidebarSnapshot {
+                horizontal: inner.settings.tools.horizontal_tabs && !inner.is_webapp,
+                marked: inner.marked.clone(),
+                sleeping: inner.sleeping.keys().copied().collect(),
                 spaces: inner.spaces.spaces().to_vec(),
                 active_space_id: space_id,
                 favorites,
@@ -4630,6 +4551,8 @@ impl BrowserController {
         };
         let view = self.sidebar_view.borrow().clone();
         if let Some(view) = view {
+            self.tab_strip.set_visible(snapshot.horizontal);
+            view.refresh_strip(&snapshot, &self.strip_items, &self.strip_menu);
             view.refresh(&snapshot);
         }
     }

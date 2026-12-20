@@ -51,6 +51,16 @@ pub struct HistoryStore {
     entries: Vec<HistoryEntry>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryFilter {
+    All,
+    Day,
+    Week,
+    Month,
+    Older,
+    Frequent,
+}
+
 impl HistoryStore {
     pub fn load(path: &Path) -> Self {
         let Ok(bytes) = fs::read(path) else {
@@ -211,6 +221,32 @@ impl HistoryStore {
         sites.into_iter().map(|(site, _)| site).collect()
     }
 
+    pub fn filtered(&self, query: &str, filter: HistoryFilter, now: u64) -> Vec<&HistoryEntry> {
+        let query = query.trim().to_lowercase();
+        let mut matches: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                let age = now.saturating_sub(entry.last_visited);
+                let in_range = match filter {
+                    HistoryFilter::All => true,
+                    HistoryFilter::Day => age < 86_400,
+                    HistoryFilter::Week => age < 7 * 86_400,
+                    HistoryFilter::Month => age < 30 * 86_400,
+                    HistoryFilter::Older => age >= 30 * 86_400,
+                    HistoryFilter::Frequent => entry.visit_count >= 3,
+                };
+                in_range && matches_query(&query, &entry.url, &entry.title)
+            })
+            .collect();
+        matches.sort_unstable_by_key(|e| std::cmp::Reverse(e.last_visited));
+        matches
+    }
+
+    pub fn forget(&mut self, url: &str) {
+        self.entries.retain(|e| e.url != url);
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -241,6 +277,34 @@ fn now_unix() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_filter_sort_and_forget_individual_urls() {
+        let now = 4_000_000;
+        let mut store = HistoryStore::default();
+        for _ in 0..3 {
+            store.record_visit("https://old.test/", "Older", now - 30 * 86_400);
+        }
+        store.record_visit("https://one.test/a", "Needle", now - 86_400);
+        store.record_visit("https://one.test/b", "New", now);
+        assert_eq!(
+            store.filtered("one.TEST", HistoryFilter::All, now)[0].title,
+            "New"
+        );
+        assert_eq!(
+            store.filtered(" needLE ", HistoryFilter::Week, now).len(),
+            1
+        );
+        assert_eq!(store.filtered("", HistoryFilter::Day, now).len(), 1);
+        assert_eq!(store.filtered("", HistoryFilter::Month, now).len(), 2);
+        assert_eq!(
+            store.filtered("", HistoryFilter::Frequent, now),
+            store.filtered("", HistoryFilter::Older, now)
+        );
+        store.forget("https://one.test/a");
+        assert!(store.filtered("needle", HistoryFilter::All, now).is_empty());
+        assert_eq!(store.filtered("one.test", HistoryFilter::All, now).len(), 1);
+    }
 
     #[test]
     fn records_and_deduplicates_visits_and_ignores_local_pages() {

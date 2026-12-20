@@ -409,7 +409,7 @@ pub fn build_settings_page(
     search_entry.add_css_class("pane-settings-search");
     search_entry.update_property(&[gtk4::accessible::Property::Label("Search settings")]);
     search_entry.set_placeholder_text(Some("Search settings…"));
-    search_entry.set_tooltip_text(Some("Search settings (Ctrl+K)"));
+    search_entry.set_tooltip_text(Some("Search settings (Ctrl+F)"));
     search_entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("pane-search-symbolic"));
     search_entry.set_icon_activatable(EntryIconPosition::Primary, false);
     search_entry.set_icon_activatable(EntryIconPosition::Secondary, true);
@@ -773,7 +773,7 @@ pub fn build_settings_page(
         let stack = stack.clone();
         key_ctrl.connect_key_pressed(move |_, key, _, modifier| {
             if modifier.contains(gdk::ModifierType::CONTROL_MASK)
-                && matches!(key, gdk::Key::k | gdk::Key::K)
+                && matches!(key, gdk::Key::f | gdk::Key::F)
             {
                 search_entry.grab_focus();
                 return gtk4::glib::Propagation::Stop;

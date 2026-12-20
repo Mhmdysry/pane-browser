@@ -13,6 +13,10 @@ pub enum InternalRoute {
     Shield,
     Bookmarks,
     Downloads,
+    History,
+    Tools,
+    Shortcuts,
+    Tasks,
     Scripts,
 }
 
@@ -33,6 +37,10 @@ impl InternalRoute {
             "pane://shield" => Some(Self::Shield),
             "pane://bookmarks" => Some(Self::Bookmarks),
             "pane://downloads" => Some(Self::Downloads),
+            "pane://history" => Some(Self::History),
+            "pane://tools" => Some(Self::Tools),
+            "pane://shortcuts" => Some(Self::Shortcuts),
+            "pane://tasks" => Some(Self::Tasks),
             "pane://scripts" => Some(Self::Scripts),
             _ => None,
         }
@@ -53,6 +61,10 @@ impl InternalRoute {
             Self::Shield => "pane://shield",
             Self::Bookmarks => "pane://bookmarks",
             Self::Downloads => "pane://downloads",
+            Self::History => "pane://history",
+            Self::Tools => "pane://tools",
+            Self::Shortcuts => "pane://shortcuts",
+            Self::Tasks => "pane://tasks",
             Self::Scripts => "pane://scripts",
         }
     }
@@ -72,6 +84,10 @@ impl InternalRoute {
             Self::Shield => "Shield",
             Self::Bookmarks => "Bookmarks",
             Self::Downloads => "Downloads",
+            Self::History => "History",
+            Self::Tools => "Browsing tools",
+            Self::Shortcuts => "Keyboard shortcuts",
+            Self::Tasks => "Task manager",
             Self::Scripts => "Scripts",
         }
     }
@@ -90,6 +106,10 @@ impl InternalRoute {
             Self::Vault => "pane-m3-vault-symbolic",
             Self::Bookmarks => "pane-bookmark-symbolic",
             Self::Downloads => "pane-download-symbolic",
+            Self::History => "pane-restore-symbolic",
+            Self::Tools => "pane-sliders-symbolic",
+            Self::Shortcuts => "pane-settings-symbolic",
+            Self::Tasks => "pane-inspector-symbolic",
             Self::Scripts => "pane-code-symbolic",
         }
     }
@@ -150,6 +170,10 @@ mod tests {
             InternalRoute::Shield,
             InternalRoute::Bookmarks,
             InternalRoute::Downloads,
+            InternalRoute::History,
+            InternalRoute::Tools,
+            InternalRoute::Shortcuts,
+            InternalRoute::Tasks,
             InternalRoute::Scripts,
         ] {
             assert_eq!(InternalRoute::parse(route.url()), Some(route));

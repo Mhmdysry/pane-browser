@@ -245,9 +245,20 @@ pub struct DuskSettings {
     pub excluded_hosts: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct BrowsingTools {
+    pub horizontal_tabs: bool,
+    /// Zero disables automatic sleeping. Explicit sleep is always available.
+    pub sleep_minutes: u32,
+    pub keep_awake: Vec<String>,
+    pub shortcuts: HashMap<String, String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    pub tools: BrowsingTools,
     pub version: u32,
     pub search_engine: SearchEngine,
     pub custom_search_template: String,
@@ -282,6 +293,10 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
+            tools: BrowsingTools {
+                sleep_minutes: 30,
+                ..BrowsingTools::default()
+            },
             search_engine: SearchEngine::Google,
             custom_search_template: DEFAULT_CUSTOM_TEMPLATE.to_string(),
             zoom_levels: HashMap::new(),

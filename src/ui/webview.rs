@@ -166,6 +166,7 @@ pub fn apply_user_content_scripts(
 }
 
 /// Builds a lazily instantiated `webkit6::WebView` with modern web-app settings and Shield attached.
+#[allow(clippy::too_many_arguments)]
 pub fn build_webview(
     tab_id: Uuid,
     initial_url: &str,
@@ -174,6 +175,7 @@ pub fn build_webview(
     privacy: &PrivacySettings,
     shield: &ShieldManager,
     callbacks: WebViewCallbacks,
+    resume: Option<webkit6::WebViewSessionState>,
 ) -> (WebView, UserContentManager) {
     let settings = Settings::new();
     settings.set_enable_developer_extras(true);
@@ -400,7 +402,14 @@ pub fn build_webview(
         });
     }
 
-    if !initial_url.is_empty() {
+    if let Some(session) = resume {
+        webview.restore_session_state(&session);
+        if let Some(item) = webview.back_forward_list().and_then(|l| l.current_item()) {
+            webview.go_to_back_forward_list_item(&item);
+        } else {
+            webview.load_uri(initial_url);
+        }
+    } else if !initial_url.is_empty() {
         webview.load_uri(initial_url);
     }
 

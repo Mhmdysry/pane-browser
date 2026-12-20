@@ -270,6 +270,66 @@ impl TabList {
         Some(id)
     }
 
+    /// Reorder a block without disturbing the relative order of other Spaces or pins.
+    pub fn reorder(&mut self, ids: &[Uuid], target: Uuid, after: bool) -> bool {
+        let Some(anchor) = self.get(target) else {
+            return false;
+        };
+        if ids.contains(&target) || anchor.pin_id.is_some() || ids.is_empty() {
+            return false;
+        }
+        let space = anchor.space_id;
+        let mut selected = Vec::new();
+        let mut remaining = Vec::new();
+        for t in self.regular_tabs_in_space(space) {
+            if ids.contains(&t.id) {
+                selected.push(t.clone());
+            } else {
+                remaining.push(t.clone());
+            }
+        }
+        if selected.len() != ids.len() {
+            return false;
+        }
+        let Some(index) = remaining.iter().position(|t| t.id == target) else {
+            return false;
+        };
+        let index = index + usize::from(after);
+        remaining.splice(index..index, selected);
+        for (slot, tab) in self
+            .tabs
+            .iter_mut()
+            .filter(|t| t.space_id == space && t.pin_id.is_none())
+            .zip(remaining)
+        {
+            *slot = tab;
+        }
+        true
+    }
+
+    pub fn duplicate(&mut self, ids: &[Uuid], space: Uuid) -> Vec<Uuid> {
+        let mut duplicates = Vec::new();
+        let mut updated = Vec::with_capacity(self.tabs.len() + ids.len());
+        for tab in std::mem::take(&mut self.tabs) {
+            let copy = (tab.space_id == space && ids.contains(&tab.id)).then(|| {
+                TabEntry::new_with_url_in_space(
+                    space,
+                    tab.url.clone(),
+                    Some(tab.title.clone()),
+                    false,
+                    None,
+                )
+            });
+            updated.push(tab);
+            if let Some(copy) = copy {
+                duplicates.push(copy.id);
+                updated.push(copy);
+            }
+        }
+        self.tabs = updated;
+        duplicates
+    }
+
     pub fn move_to_space(&mut self, tab_id: Uuid, target_space_id: Uuid) -> Option<Uuid> {
         let index = self.tabs.iter().position(|tab| tab.id == tab_id)?;
         let old_space_id = self.tabs[index].space_id;
@@ -378,6 +438,29 @@ impl TabList {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn group_reorder_preserves_other_spaces_and_creates_lazy_copies() {
+        let other = Uuid::new_v4();
+        let mut list = TabList::default();
+        let a = list.add(TabEntry::new_blank(), true);
+        let b = list.add(TabEntry::new_blank_in_space(other), false);
+        let c = list.add(TabEntry::new_blank(), false);
+        let d = list.add(TabEntry::new_blank(), false);
+        assert!(!list.reorder(&[a, b], c, false));
+        assert!(!list.reorder(&[a], a, false));
+        assert!(list.reorder(&[c, a], d, true));
+        assert_eq!(
+            list.tabs().iter().map(|t| t.id).collect::<Vec<_>>(),
+            [d, b, a, c]
+        );
+        assert_eq!(list.active_id(), Some(a));
+        let copied = list.duplicate(&[a, b, c], PERSONAL_SPACE_ID);
+        assert_eq!(copied.len(), 2);
+        assert!(copied
+            .iter()
+            .all(|id| !list.get(*id).unwrap().is_built && ![a, b, c].contains(id)));
+    }
+
     use super::*;
 
     #[test]
