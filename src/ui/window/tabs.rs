@@ -152,7 +152,8 @@ impl BrowserController {
         let host = normalized_host(&tab.url)?;
         let webview = s.webviews.get(&id)?;
         let rules = &s.settings.tools;
-        if s.tabs.active_id() == Some(id)
+        if self.is_floating(id)
+            || s.tabs.active_id() == Some(id)
             || s.splits.split_for_tab(id).is_some()
             || tab.pin_id.is_some()
             || s.reader_tabs.contains(&id)

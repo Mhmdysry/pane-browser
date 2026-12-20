@@ -252,6 +252,7 @@ pub struct BrowsingTools {
     /// Zero disables automatic sleeping. Explicit sleep is always available.
     pub sleep_minutes: u32,
     pub keep_awake: Vec<String>,
+    pub side_panels: HashMap<String, String>,
     pub shortcuts: HashMap<String, String>,
 }
 

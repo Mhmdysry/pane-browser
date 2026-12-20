@@ -19,6 +19,14 @@ commands! {
     Tabs, "Switch tabs", "Ctrl+K";
     Palette, "Command palette", "Ctrl+Shift+P";
     History, "History", "Ctrl+H";
+    Video, "Picture in Picture", "Ctrl+Alt+V";
+    Panel, "Website side panel", "Ctrl+Alt+S";
+    Print, "Print page", "Ctrl+P";
+    Pdf, "Save as PDF", "Ctrl+Alt+P";
+    Capture, "Screenshot of visible page", "Ctrl+Shift+Y";
+    FullCapture, "Full-page screenshot", "Ctrl+Alt+Y";
+    ReadLater, "Save for offline reading", "Ctrl+Alt+B";
+    Reading, "Reading list", "Ctrl+Shift+O";
     Tools, "Browsing tools", "";
     Shortcuts, "Keyboard shortcuts", "";
     Tasks, "Task manager", "Shift+Escape";
@@ -198,6 +206,14 @@ impl BrowserController {
             Tabs | Palette => self.show_palette(cmd == Tabs),
             Tools => self.open_settings_tab("pane://tools"),
             History => self.open_settings_tab("pane://history"),
+            Video => self.picture_in_picture(),
+            Panel => self.toggle_panel(),
+            Print => self.print_page(false),
+            Pdf => self.print_page(true),
+            Capture => self.capture(false),
+            FullCapture => self.capture(true),
+            ReadLater => self.save_article(),
+            Reading => self.open_settings_tab("pane://reading"),
             Shortcuts => self.open_settings_tab("pane://shortcuts"),
             Tasks => self.open_settings_tab("pane://tasks"),
             Horizontal => self.change_tools(|s| s.horizontal_tabs = !s.horizontal_tabs),
@@ -420,7 +436,7 @@ impl BrowserController {
                     if let Some(row) = list.row_at_index(next.max(0)) {
                         list.select_row(Some(&row));
                         let adj = scroll.vadjustment();
-                        let y = f64::from(row.allocation().y());
+                        let y = row.compute_bounds(&list).map_or(0., |r| f64::from(r.y()));
                         adj.clamp_page(y, y + f64::from(row.height()));
                     }
                 }

@@ -182,6 +182,7 @@ impl BrowserController {
         }));
         body.append(&keep);
         for (cmd, subtitle) in [
+            (Command::Reading, "Read saved articles offline."),
             (
                 Command::Shortcuts,
                 "Change, clear or restore browser shortcuts.",

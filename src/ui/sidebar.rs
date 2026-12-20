@@ -643,7 +643,10 @@ impl SidebarView {
                         .ancestor(ScrolledWindow::static_type())
                         .and_then(|w| w.downcast::<ScrolledWindow>().ok())
                     {
-                        let x = f64::from(row.allocation().x());
+                        let x = row
+                            .parent()
+                            .and_then(|p| row.compute_bounds(&p))
+                            .map_or(0., |r| f64::from(r.x()));
                         scroll
                             .hadjustment()
                             .clamp_page(x, x + f64::from(row.width()));

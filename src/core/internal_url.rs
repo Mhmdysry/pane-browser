@@ -17,6 +17,7 @@ pub enum InternalRoute {
     Tools,
     Shortcuts,
     Tasks,
+    Reading,
     Scripts,
 }
 
@@ -41,6 +42,7 @@ impl InternalRoute {
             "pane://tools" => Some(Self::Tools),
             "pane://shortcuts" => Some(Self::Shortcuts),
             "pane://tasks" => Some(Self::Tasks),
+            "pane://reading" => Some(Self::Reading),
             "pane://scripts" => Some(Self::Scripts),
             _ => None,
         }
@@ -65,6 +67,7 @@ impl InternalRoute {
             Self::Tools => "pane://tools",
             Self::Shortcuts => "pane://shortcuts",
             Self::Tasks => "pane://tasks",
+            Self::Reading => "pane://reading",
             Self::Scripts => "pane://scripts",
         }
     }
@@ -88,6 +91,7 @@ impl InternalRoute {
             Self::Tools => "Browsing tools",
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Tasks => "Task manager",
+            Self::Reading => "Reading list",
             Self::Scripts => "Scripts",
         }
     }
@@ -110,6 +114,7 @@ impl InternalRoute {
             Self::Tools => "pane-sliders-symbolic",
             Self::Shortcuts => "pane-settings-symbolic",
             Self::Tasks => "pane-inspector-symbolic",
+            Self::Reading => "pane-bookmark-symbolic",
             Self::Scripts => "pane-code-symbolic",
         }
     }
@@ -174,6 +179,7 @@ mod tests {
             InternalRoute::Tools,
             InternalRoute::Shortcuts,
             InternalRoute::Tasks,
+            InternalRoute::Reading,
             InternalRoute::Scripts,
         ] {
             assert_eq!(InternalRoute::parse(route.url()), Some(route));

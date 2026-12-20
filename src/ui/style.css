@@ -1601,3 +1601,16 @@ button.pane-rail-btn:active {
   border-radius: 16px;
   border: 1px solid @pane_accent;
 }
+
+.pane-offline-copy, .pane-offline-copy text {
+  font-family: serif;
+  font-size: 18px;
+  color: @pane_fg;
+  background-color: @pane_card_bg;
+}
+.pane-web-panel {
+  border-left: 1px solid @pane_card_border;
+  background-color: @pane_sidebar_bg;
+  color: @pane_fg;
+}
+.pane-panel-header { padding: 4px 8px; }

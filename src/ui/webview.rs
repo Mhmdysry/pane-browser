@@ -35,6 +35,7 @@ pub struct WebViewCallbacks {
     pub on_loading_changed: Rc<dyn Fn(Uuid, bool)>,
     pub on_progress_changed: Rc<dyn Fn(Uuid, f64)>,
     pub on_open_new_tab: Rc<dyn Fn(String)>,
+    pub on_preview: Rc<dyn Fn(String)>,
     pub on_popup_blocked: Rc<dyn Fn(String)>,
     pub on_http_warning: Rc<dyn Fn(String)>,
     pub on_blocked_site: Rc<dyn Fn(String, BlockReason)>,
@@ -101,13 +102,7 @@ pub fn apply_session_privacy(session: &NetworkSession, privacy: &PrivacySettings
     }
 }
 
-pub fn apply_user_content_scripts(
-    manager: &UserContentManager,
-    privacy: &PrivacySettings,
-    userscripts: &[Userscript],
-) {
-    manager.remove_all_scripts();
-
+pub fn add_privacy_signals(manager: &UserContentManager, privacy: &PrivacySettings) {
     let mut assignments = Vec::new();
     if privacy.global_privacy_control {
         assignments.push(
@@ -129,6 +124,16 @@ pub fn apply_user_content_scripts(
         );
         manager.add_script(&privacy_script);
     }
+}
+
+pub fn apply_user_content_scripts(
+    manager: &UserContentManager,
+    privacy: &PrivacySettings,
+    userscripts: &[Userscript],
+) {
+    manager.remove_all_scripts();
+
+    add_privacy_signals(manager, privacy);
 
     let media_script = UserScript::new(
         MEDIA_CAPTURE_SCRIPT,
@@ -332,62 +337,85 @@ pub fn build_webview(
         let shield_clone = shield.clone();
         let ucm_clone = ucm.clone();
         let cb_new_tab = callbacks.on_open_new_tab.clone();
+        let preview = callbacks.on_preview.clone();
         let cb_http = callbacks.on_http_warning.clone();
         let cb_blocked = callbacks.on_blocked_site.clone();
         let check_blocked = callbacks.check_blocked_site.clone();
         let bypass_check = callbacks.is_https_bypassed.clone();
         let is_strip_tracking = callbacks.is_strip_tracking.clone();
         let is_https_only = callbacks.is_https_only.clone();
-        webview.connect_decide_policy(move |wv, decision, decision_type| match decision_type {
-            PolicyDecisionType::NavigationAction => {
-                if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
-                    if let Some(action) = nav.navigation_action() {
-                        if let Some(uri) = action.request().and_then(|req| req.uri()) {
-                            let uri = uri.to_string();
-                            let host = normalized_host(&uri);
-                            if let Some(host) = host.as_deref() {
-                                let block_reason = check_blocked(host);
-                                if let Some(reason) = block_reason {
+        webview.connect_decide_policy(move |wv, decision, decision_type| {
+            if let Some(action) = decision
+                .downcast_ref::<NavigationPolicyDecision>()
+                .and_then(|d| d.navigation_action())
+            {
+                if action.is_user_gesture()
+                    && action.modifiers() & gdk::ModifierType::ALT_MASK.bits() != 0
+                    && action.navigation_type() == webkit6::NavigationType::LinkClicked
+                {
+                    if let Some(url) = action
+                        .request()
+                        .and_then(|r| r.uri())
+                        .and_then(|s| crate::core::reading::web_address(&s))
+                    {
+                        decision.ignore();
+                        let preview = preview.clone();
+                        gtk4::glib::idle_add_local_once(move || preview(url));
+                        return true;
+                    }
+                }
+            }
+            match decision_type {
+                PolicyDecisionType::NavigationAction => {
+                    if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
+                        if let Some(action) = nav.navigation_action() {
+                            if let Some(uri) = action.request().and_then(|req| req.uri()) {
+                                let uri = uri.to_string();
+                                let host = normalized_host(&uri);
+                                if let Some(host) = host.as_deref() {
+                                    let block_reason = check_blocked(host);
+                                    if let Some(reason) = block_reason {
+                                        decision.ignore();
+                                        cb_blocked(host.to_string(), reason);
+                                        return true;
+                                    }
+                                }
+                                if is_https_only()
+                                    && uri.starts_with("http://")
+                                    && host.as_deref().is_some_and(|host| !bypass_check(host))
+                                {
                                     decision.ignore();
-                                    cb_blocked(host.to_string(), reason);
+                                    cb_http(uri);
                                     return true;
                                 }
+                                if is_strip_tracking() {
+                                    let clean_url = strip_tracking_params(&uri);
+                                    if clean_url != uri {
+                                        decision.ignore();
+                                        wv.load_uri(&clean_url);
+                                        return true;
+                                    }
+                                }
+                                shield_clone.tune(&ucm_clone, host.as_deref());
                             }
-                            if is_https_only()
-                                && uri.starts_with("http://")
-                                && host.as_deref().is_some_and(|host| !bypass_check(host))
-                            {
+                        }
+                    }
+                    false
+                }
+                PolicyDecisionType::NewWindowAction => {
+                    if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
+                        if let Some(action) = nav.navigation_action() {
+                            if let Some(uri) = action.request().and_then(|req| req.uri()) {
+                                cb_new_tab(uri.to_string());
                                 decision.ignore();
-                                cb_http(uri);
                                 return true;
                             }
-                            if is_strip_tracking() {
-                                let clean_url = strip_tracking_params(&uri);
-                                if clean_url != uri {
-                                    decision.ignore();
-                                    wv.load_uri(&clean_url);
-                                    return true;
-                                }
-                            }
-                            shield_clone.tune(&ucm_clone, host.as_deref());
                         }
                     }
+                    false
                 }
-                false
+                _ => false,
             }
-            PolicyDecisionType::NewWindowAction => {
-                if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
-                    if let Some(action) = nav.navigation_action() {
-                        if let Some(uri) = action.request().and_then(|req| req.uri()) {
-                            cb_new_tab(uri.to_string());
-                            decision.ignore();
-                            return true;
-                        }
-                    }
-                }
-                false
-            }
-            _ => false,
         });
     }
 

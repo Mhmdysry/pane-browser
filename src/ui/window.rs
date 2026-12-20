@@ -83,7 +83,10 @@ use crate::ui::welcome::build_welcome_page;
 
 mod actions;
 mod library;
+mod pages;
+mod panels;
 mod tabs;
+mod video;
 use actions::Command as BrowserCommand;
 
 struct WindowInner {
@@ -156,6 +159,9 @@ struct BrowserController {
     tab_strip: GtkBox,
     strip_items: GtkBox,
     strip_menu: Popover,
+    floating: Rc<RefCell<Option<video::FloatingVideo>>>,
+    panel: GtkBox,
+    panel_owner: Rc<RefCell<Option<String>>>,
     notice_label: Label,
     notice_serial: Rc<Cell<u64>>,
     sidebar_save_timer: Rc<RefCell<Option<glib::SourceId>>>,
@@ -736,6 +742,10 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     window.set_child(Some(&root_overlay));
     window.set_titlebar(Some(&header_bar));
 
+    let panel = GtkBox::new(Orientation::Vertical, 4);
+    panel.set_width_request(336);
+    panel.add_css_class("pane-web-panel");
+    panel.set_visible(false);
     let initial_sidebar_side = settings.sidebar_side;
     let controller = Rc::new_cyclic(|weak: &Weak<BrowserController>| {
         let downloads = DownloadManager::new(
@@ -894,6 +904,9 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             tab_strip,
             strip_items,
             strip_menu,
+            floating: Rc::new(RefCell::new(None)),
+            panel,
+            panel_owner: Rc::new(RefCell::new(None)),
             notice_label,
             notice_serial: Rc::new(Cell::new(0)),
             sidebar_save_timer: Rc::new(RefCell::new(None)),
@@ -1023,6 +1036,30 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         ("History", "pane-restore-symbolic", BrowserCommand::History),
         ("Commands", "pane-search-symbolic", BrowserCommand::Palette),
         ("Tools", "pane-sliders-symbolic", BrowserCommand::Tools),
+        ("Print", "pane-page-symbolic", BrowserCommand::Print),
+        ("Save PDF", "pane-download-symbolic", BrowserCommand::Pdf),
+        ("Screenshot", "pane-page-symbolic", BrowserCommand::Capture),
+        (
+            "Full page",
+            "pane-page-symbolic",
+            BrowserCommand::FullCapture,
+        ),
+        (
+            "Float video",
+            "pane-split-h-symbolic",
+            BrowserCommand::Video,
+        ),
+        ("Side panel", "pane-sidebar-symbolic", BrowserCommand::Panel),
+        (
+            "Save article",
+            "pane-bookmark-symbolic",
+            BrowserCommand::ReadLater,
+        ),
+        (
+            "Reading list",
+            "pane-m3-reader-symbolic",
+            BrowserCommand::Reading,
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -1056,7 +1093,13 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     let content_row = GtkBox::new(Orientation::Horizontal, 0);
     content_row.set_hexpand(true);
     content_row.set_vexpand(true);
-    content_row.append(&controller.stage.widget());
+    let browsing_panes = Paned::new(Orientation::Horizontal);
+    browsing_panes.set_hexpand(true);
+    browsing_panes.set_start_child(Some(&controller.stage.widget()));
+    browsing_panes.set_end_child(Some(&controller.panel));
+    browsing_panes.set_resize_end_child(false);
+    browsing_panes.set_shrink_end_child(false);
+    content_row.append(&browsing_panes);
     content_row.append(controller.ai_panel.widget());
     controller.main_col.append(&content_row);
 
@@ -1343,6 +1386,8 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             if let Some(source_id) = ctrl.sidebar_save_timer.borrow_mut().take() {
                 source_id.remove();
             }
+            ctrl.close_panel();
+            ctrl.unfloat();
             ctrl.persist_session();
             let clear_on_exit = {
                 let inner = ctrl.inner.borrow();
@@ -2142,6 +2187,7 @@ impl BrowserController {
             }
         }
         if privacy_changed {
+            self.close_panel();
             let webviews = self
                 .inner
                 .borrow()
@@ -2832,6 +2878,7 @@ impl BrowserController {
     }
 
     fn move_tab_to_space(&self, tab_id: Uuid, target_space_id: Uuid) {
+        self.inner.borrow_mut().sleeping.remove(&tab_id);
         let (
             removed_webview,
             removed_page,
@@ -3273,6 +3320,9 @@ impl BrowserController {
     }
 
     fn detach_and_remove_webview(&self, tab_id: Uuid, webview: WebView) {
+        if self.is_floating(tab_id) {
+            self.unfloat();
+        }
         self.find_bar.detach_webview(&webview);
         self.inner
             .borrow_mut()
@@ -3448,6 +3498,19 @@ impl BrowserController {
     /// Activates `id`, lazily constructing its `webkit6::WebView` only if it has a URL
     /// and has not been instantiated yet.
     fn activate_tab(&self, id: Uuid, save: bool) {
+        let redock = {
+            let s = self.inner.borrow();
+            self.floating.borrow().as_ref().is_some_and(|p| {
+                p.tab == id
+                    || s.splits
+                        .split_for_tab(id)
+                        .is_some_and(|split| split.contains(p.tab))
+                    || s.tabs.get(id).map(|t| t.space_id) != s.tabs.get(p.tab).map(|t| t.space_id)
+            })
+        };
+        if redock {
+            self.unfloat();
+        }
         let (url_to_build, space_id, split) = {
             let mut inner = self.inner.borrow_mut();
             Self::mark_activity(&mut inner, id);
@@ -3710,6 +3773,7 @@ impl BrowserController {
         let custom = match route {
             InternalRoute::History => Some(self.history_page()),
             InternalRoute::Tools => Some(self.browsing_tools_page()),
+            InternalRoute::Reading => Some(self.reading_page()),
             InternalRoute::Shortcuts => Some(self.shortcut_page()),
             InternalRoute::Tasks => Some(self.task_page()),
             _ => None,
@@ -4097,6 +4161,15 @@ impl BrowserController {
     }
 
     fn navigate_active(&self, url: &str) {
+        let redock = self
+            .inner
+            .borrow()
+            .tabs
+            .active_id()
+            .is_some_and(|id| self.is_floating(id));
+        if redock {
+            self.return_video(false);
+        }
         let sanitized = {
             let inner = self.inner.borrow();
             if inner.settings.privacy.strip_tracking_params {
@@ -4285,6 +4358,16 @@ impl BrowserController {
                         ctrl_progress.update_progress(progress);
                     }
                 }),
+                on_preview: {
+                    let weak = self.self_weak.clone();
+                    Rc::new(move |url| {
+                        if let Some(c) = weak.upgrade() {
+                            if c.inner.borrow().tabs.active_id() == Some(tab_id) {
+                                c.open_panel(&url, false);
+                            }
+                        }
+                    })
+                },
                 on_open_new_tab: Rc::new(move |url| {
                     ctrl_new_tab.open_url_in_new_tab(url);
                 }),
@@ -4438,6 +4521,7 @@ impl BrowserController {
                 tab.is_built = true;
             }
         }
+        self.wire_page_menu(&wv, tab_id);
         self.stage.register_webview(tab_id, &wv);
 
         wv
@@ -4558,6 +4642,7 @@ impl BrowserController {
     }
 
     fn refresh_chrome(&self) {
+        self.check_panel_owner();
         let (active_tab, active_wv, active_split) = {
             let inner = self.inner.borrow();
             let active = inner.tabs.active().cloned();
@@ -6190,6 +6275,7 @@ impl BrowserController {
     }
 
     fn toggle_ai_panel(&self) {
+        self.close_panel();
         let ai_cfg = self.inner.borrow().settings.ai.clone();
         let status = if !ai_cfg.enabled {
             "Disabled · Enable in Sync & AI Settings".to_string()

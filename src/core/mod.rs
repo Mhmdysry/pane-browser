@@ -15,6 +15,7 @@ pub mod page_tools;
 pub mod pins;
 pub mod privacy;
 pub mod processes;
+pub mod reading;
 pub mod recently_closed;
 pub mod session;
 pub mod settings;
