@@ -63,14 +63,18 @@ pub fn build_all_steps(
 }
 
 fn wrap_scroll(child: GtkBox) -> ScrolledWindow {
-    child.set_halign(Align::Center);
+    let width = if child.has_css_class("pane-welcome-shell") {
+        840
+    } else {
+        636
+    };
     child.set_valign(Align::Center);
     ScrolledWindow::builder()
-        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
         .vscrollbar_policy(gtk4::PolicyType::Automatic)
         .hexpand(true)
         .vexpand(true)
-        .child(&child)
+        .child(&crate::ui::clamp::centered(&child, width))
         .build()
 }
 
@@ -87,7 +91,7 @@ fn welcome_step(draft: &Draft, changed: Change, on_backup_import: BackupImport) 
     heading.add_css_class("pane-welcome-hero-title");
     heading.set_halign(Align::Center);
     let subtitle = Label::new(Some(
-        "A calm, fast Linux browser built around Spaces, privacy, and a distraction-free workspace.",
+        "Choose how Pane looks, where your tabs go and how you search.",
     ));
     subtitle.add_css_class("pane-welcome-caption");
     subtitle.set_halign(Align::Center);
@@ -108,23 +112,23 @@ fn welcome_step(draft: &Draft, changed: Change, on_backup_import: BackupImport) 
     let features = [
         (
             "pane-space-home-symbolic",
-            "Spaces & Isolated Sessions",
-            "Keep work, personal browsing, and projects neatly separated with their own cookies.",
+            "Separate profiles",
+            "Keep work and personal tabs, favorites and sign-ins separate.",
         ),
         (
             "pane-split-h-symbolic",
-            "Split View & Custom Start",
-            "Compare up to four tabs side-by-side and tailor your New Tab workspace.",
+            "Split view",
+            "Compare up to four pages in one window.",
         ),
         (
             "pane-shield-on-symbolic",
-            "Built-in Shield & Privacy",
-            "Native ad and tracker blocking with sensible privacy guards enabled out of the box.",
+            "Privacy controls",
+            "Use Shield to block ads and trackers, with exceptions for sites you trust.",
         ),
         (
             "pane-palette-symbolic",
-            "Composable Deep Themes",
-            "Light, Dark, Pure OLED, 50 curated accents, and custom palettes that respect CachyOS.",
+            "Personal themes",
+            "Pick a color and wallpaper for each profile or follow your desktop theme.",
         ),
     ];
     for (idx, (icon, title, body)) in features.into_iter().enumerate() {
@@ -265,7 +269,7 @@ fn welcome_step(draft: &Draft, changed: Change, on_backup_import: BackupImport) 
 fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
     let page = page(
         "Look & Feel",
-        "Pick your color mode, accent, and surface intensity. Watch the preview update live.",
+        "Preview light and dark themes, then choose your accent color.",
     );
     let settings = draft.borrow().clone();
 
@@ -300,6 +304,7 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
     page.append(&mode_row);
 
     let accents = gtk4::FlowBox::new();
+    accents.set_halign(Align::Start);
     accents.set_selection_mode(gtk4::SelectionMode::None);
     accents.set_max_children_per_line(8);
     accents.set_min_children_per_line(6);
@@ -316,6 +321,8 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
         let button = Button::new();
         button.add_css_class("flat");
         button.add_css_class("pane-accent-choice");
+        button.set_halign(Align::Center);
+        button.set_valign(Align::Center);
         button.set_tooltip_text(Some(&format!("{} — {}", preset.name, preset.description)));
         button.update_property(&[gtk4::accessible::Property::Label(preset.name)]);
         let dot = gtk4::DrawingArea::new();
@@ -339,7 +346,7 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
             let _ = context.fill();
         });
         button.set_child(Some(&dot));
-        button.set_size_request(32, 32);
+        button.set_size_request(36, 36);
         set_selected(&button, settings.theme.accent_id == preset.id);
         accents.insert(&button, -1);
         if let Some(child) = accents.child_at_index(index as i32) {
@@ -417,7 +424,7 @@ fn appearance_step(draft: &Draft, changed: Change) -> GtkBox {
 fn layout_step(draft: &Draft, changed: Change) -> GtkBox {
     let page = page(
         "Layout & Workspace",
-        "Place the sidebar where it feels most natural and pick a calm New Tab style.",
+        "Choose where tabs appear and what you see when you open one.",
     );
     let settings = draft.borrow().clone();
 
@@ -447,6 +454,20 @@ fn layout_step(draft: &Draft, changed: Change) -> GtkBox {
             }
         });
     }
+    let positions = gtk4::DropDown::from_strings(&["In the sidebar", "Above the page"]);
+    positions.set_selected(u32::from(settings.tools.horizontal_tabs));
+    positions.connect_selected_notify({
+        let draft = draft.clone();
+        let changed = changed.clone();
+        move |dropdown| {
+            update(&draft, &changed, |settings| {
+                settings.tools.horizontal_tabs = dropdown.selected() == 1;
+            })
+        }
+    });
+    page.append(&caption("Tab position"));
+    positions.update_property(&[gtk4::accessible::Property::Label("Tab position")]);
+    page.append(&positions);
     page.append(&caption("Sidebar position"));
     page.append(&side);
 
@@ -484,17 +505,15 @@ fn layout_step(draft: &Draft, changed: Change) -> GtkBox {
             layout_hint.set_text(new_tab_layout_caption(value));
         });
     }
-    page.append(&caption("New Tab style"));
+    page.append(&caption("Start Page layout"));
     page.append(&layouts);
     page.append(&layout_hint);
 
     let compact_card = GtkBox::new(Orientation::Vertical, 4);
     compact_card.add_css_class("pane-welcome-feature");
-    let compact = gtk4::CheckButton::with_label("Use Compact HeaderBar");
+    let compact = gtk4::CheckButton::with_label("Use a compact toolbar");
     compact.set_active(settings.toolbar.compact_header);
-    let compact_desc = Label::new(Some(
-        "Reduces top toolbar height to maximize vertical space for websites.",
-    ));
+    let compact_desc = Label::new(Some("A shorter toolbar leaves more room for the page."));
     compact_desc.add_css_class("pane-welcome-caption");
     compact_desc.set_halign(Align::Start);
     compact_desc.set_wrap(true);
@@ -886,9 +905,9 @@ fn ready_step(
 
 fn new_tab_layout_caption(layout: NewTabLayout) -> &'static str {
     match layout {
-        NewTabLayout::Balanced => "Shows search bar, shortcut tiles, and top visited sites.",
-        NewTabLayout::Minimal => "Clean search bar only with zero shortcut distractions.",
-        NewTabLayout::Focused => "Shows search bar and your pinned custom shortcuts cleanly.",
+        NewTabLayout::Balanced => "Search, favorites, shortcuts and frequently visited sites.",
+        NewTabLayout::Minimal => "Keep the search field and hide site tiles.",
+        NewTabLayout::Focused => "Search and saved sites, without browsing history.",
     }
 }
 

@@ -20,7 +20,7 @@ pub fn present_action_modal(
         .title(title)
         .modal(true)
         .resizable(false)
-        .default_width(360)
+        .default_width(400)
         .build();
     modal.add_css_class("pane-modal-window");
     if let Some(parent) = parent {
@@ -35,7 +35,8 @@ pub fn present_action_modal(
     root.set_margin_end(16);
 
     let heading = Label::new(Some(title));
-    heading.add_css_class("pane-welcome-feature-title");
+    heading.add_css_class("pane-modal-heading");
+    heading.set_wrap(true);
     heading.set_halign(Align::Start);
     root.append(&heading);
 
@@ -51,6 +52,7 @@ pub fn present_action_modal(
 
     let actions = GtkBox::new(Orientation::Horizontal, 8);
     actions.set_halign(Align::End);
+    actions.set_margin_top(8);
     let cancel = Button::with_label("Cancel");
     cancel.add_css_class("flat");
     cancel.add_css_class("pane-outlined-action");
@@ -116,6 +118,7 @@ pub fn prompt_passphrase(
     let entry = PasswordEntry::new();
     entry.set_placeholder_text(Some("Backup passphrase"));
     entry.set_show_peek_icon(true);
+    entry.update_property(&[gtk4::accessible::Property::Label("Backup passphrase")]);
     body.append(&entry);
 
     let on_submit = Rc::new(RefCell::new(Some(Box::new(on_submit))));

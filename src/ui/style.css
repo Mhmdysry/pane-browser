@@ -226,8 +226,9 @@ button.pane-settings-action {
     border-color: transparent;
     box-shadow: none;
     border-radius: 7px;
-    padding: 6px 10px;
-    min-height: 28px;
+    padding: 4px 12px;
+    min-height: 26px;
+    color: @pane_fg;
 }
 
 button.pane-context-item:hover,
@@ -336,7 +337,7 @@ button.pane-tab-select {
 .pane-site-info,
 .pane-site-info-popover {
     color: @pane_fg;
-    background-color: @pane_card_bg;
+    background-color: @pane_window_bg;
 }
 
 .pane-site-info-host {
@@ -598,8 +599,9 @@ entry.pane-find-entry image.left {
 }
 
 .pane-find-count {
-    font-size: 0.786rem;
-    padding: 0 6px;
+    font-size: 0.86rem;
+    padding: 0 8px;
+    color: @pane_fg_muted;
 }
 
 .pane-stage {
@@ -619,7 +621,7 @@ entry.pane-find-entry image.left {
 }
 
 .pane-card {
-    min-width: 120px;
+    min-width: 80px;
     min-height: 100px;
     border-radius: 11px;
     border: 1px solid @pane_card_border;
@@ -778,7 +780,7 @@ button.pane-rail-btn.active {
 }
 
 .pane-pref-row {
-    padding: 12px 16px;
+    padding: 16px;
 }
 
 .pane-pref-group > .pane-pref-row + .pane-pref-row {
@@ -1016,12 +1018,12 @@ button.pane-welcome-dot.active {
 
 button.pane-accent-choice {
     border-radius: 999px;
-    min-width: 32px;
-    min-height: 32px;
+    min-width: 26px;
+    min-height: 26px;
     padding: 2px;
     background-color: transparent;
     background-image: none;
-    border: 2px solid @pane_card_border;
+    border: 2px solid transparent;
     box-shadow: none;
     transition: border-color 180ms ease-out;
 }
@@ -1032,8 +1034,6 @@ button.pane-accent-choice:hover {
 
 button.pane-accent-choice.selected {
     border-color: @pane_fg;
-    outline: 2px solid @pane_space_ring;
-    outline-offset: 1px;
 }
 
 .pane-favorites > flowboxchild, .pane-site-grid > flowboxchild {
@@ -1161,8 +1161,8 @@ menubutton.pane-space-badge > button {
 }
 
 menubutton.pane-space-badge > button:hover {
-    background-color: @pane_hover_bg;
-    border-color: @pane_control_border;
+    background-color: mix(@pane_card_bg, @pane_fg, 0.08);
+    border-color: @pane_card_border;
 }
 
 .pane-inline-switcher {
@@ -1194,7 +1194,7 @@ button.pane-inline-switcher-item.active {
 }
 
 .pane-profile-pulse {
-    color: @pane_accent;
+    color: @pane_fg;
     background-color: @pane_accent_soft;
     border-radius: 8px;
     transition: color 180ms ease-out, background-color 180ms ease-out;
@@ -1459,8 +1459,9 @@ button.pane-suggestion {
     background-image: none;
     border: none;
     box-shadow: none;
-    border-radius: 7px;
-    padding: 6px 8px;
+    border-radius: 10px;
+    padding: 8px 12px;
+    color: @pane_fg;
 }
 
 button.pane-suggestion:hover,
@@ -1469,12 +1470,12 @@ button.pane-suggestion:hover,
 }
 
 .pane-open-tab-badge {
-    font-size: 0.714rem;
+    font-size: 0.8rem;
     font-weight: 600;
-    padding: 2px 7px;
+    padding: 4px 8px;
     border-radius: 999px;
     background-color: alpha(@pane_fg, 0.10);
-    opacity: 0.78;
+    color: @pane_fg;
 }
 
 .pane-download-badge {
@@ -1564,6 +1565,11 @@ button.pane-tab-audio:hover {
 }
 
 /* Shared native interaction states. Inset outlines stay inside clipped scrollers. */
+.pane-modal button:focus-visible,
+.pane-modal entry:focus-within,
+.pane-modal passwordentry:focus-within,
+.pane-welcome-page button:focus-visible,
+.pane-welcome-page entry:focus-within,
 .pane-window button:focus-visible,
 .pane-headerbar button:focus-visible,
 .pane-window switch:focus-visible,
@@ -1578,6 +1584,8 @@ button.pane-tab-audio:hover {
     outline-offset: -2px;
 }
 
+.pane-modal button.pane-welcome-primary:focus-visible,
+.pane-welcome-page button.pane-welcome-primary:focus-visible,
 .pane-window button.pane-welcome-primary:focus-visible {
     outline-color: @pane_accent_fg;
 }
@@ -1790,3 +1798,36 @@ button.pane-category.active {
 button.pane-category.active image {
     color: mix(@pane_accent, @pane_fg, 0.36);
 }
+
+.pane-modal-heading {
+    color: @pane_fg;
+    font-size: 1.21rem;
+    font-weight: 650;
+}
+
+.pane-window .pane-settings-card > entry,
+.pane-modal passwordentry {
+    background-color: @pane_card_bg;
+    background-image: none;
+    color: @pane_fg;
+    border: 1px solid @pane_card_border;
+    box-shadow: none;
+    border-radius: 8px;
+    min-height: 34px;
+    padding: 0 12px;
+}
+
+.pane-ai-panel .pane-settings-search { margin: 0; }
+.pane-site-info button.pane-settings-action { padding: 4px 8px; }
+.pane-site-info separator { background-color: @pane_card_border; min-height: 1px; }
+.pane-internal-page .pane-settings-caption.error, .pane-popup-notice .error {
+    color: mix(rgb(230, 60, 74), @pane_fg, 0.55);
+}
+.pane-favorites > flowboxchild { min-width: 0; }
+.pane-tab-strip button.pane-tab-close, .pane-sidebar button.pane-tab-close {
+    padding: 0;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 7px;
+}
+.pane-headerbar.pane-private .pane-incognito-badge { margin: 6px 0; }

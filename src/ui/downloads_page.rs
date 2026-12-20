@@ -48,7 +48,7 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
     title.add_css_class("pane-settings-title");
     title.set_halign(Align::Start);
     let subtitle = Label::new(Some(
-        "Multi-part HTTP Range queue with pause/resume, automatic stall recovery, and speed limits.",
+        "Manage downloads, set speed limits and retry stalled transfers.",
     ));
     subtitle.add_css_class("pane-settings-caption");
     subtitle.set_halign(Align::Start);
@@ -69,12 +69,11 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
     add_card.add_css_class("pane-settings-card");
     let add_row = GtkBox::new(Orientation::Horizontal, 8);
     let url_entry = Entry::new();
-    url_entry.set_placeholder_text(Some(
-        "Paste direct file URL (https://…) to start multi-part download",
-    ));
+    url_entry.set_placeholder_text(Some("Paste a file address"));
     url_entry.set_hexpand(true);
     let start_btn = Button::with_label("Download");
-    start_btn.add_css_class("suggested-action");
+    start_btn.add_css_class("flat");
+    start_btn.add_css_class("pane-welcome-primary");
     add_row.append(&url_entry);
     add_row.append(&start_btn);
     let status_lbl = Label::new(None);
@@ -86,7 +85,7 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
     root.append(&add_card);
 
     // Preferences card (custom folder, speed limit, parallel workers, stall retry)
-    let prefs_card = GtkBox::new(Orientation::Horizontal, 14);
+    let prefs_card = GtkBox::new(Orientation::Vertical, 12);
     prefs_card.add_css_class("pane-settings-card");
 
     let folder_lbl = Label::new(Some(&format!(
@@ -132,22 +131,22 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
     stall_box.append(&stall_lbl);
     stall_box.append(&stall_sw);
 
-    prefs_card.append(&folder_lbl);
-    prefs_card.append(&folder_btn);
-    prefs_card.append(&speed_dd);
-    prefs_card.append(&worker_dd);
-    prefs_card.append(&stall_box);
+    let location = GtkBox::new(Orientation::Horizontal, 12);
+    location.append(&folder_lbl);
+    location.append(&folder_btn);
+    prefs_card.append(&location);
+    let limits = GtkBox::new(Orientation::Horizontal, 12);
+    limits.append(&speed_dd);
+    limits.append(&worker_dd);
+    stall_box.set_hexpand(true);
+    stall_box.set_halign(Align::End);
+    limits.append(&stall_box);
+    prefs_card.append(&limits);
     root.append(&prefs_card);
 
     // Queue list
     let list_box = GtkBox::new(Orientation::Vertical, 10);
-    let scroller = ScrolledWindow::builder()
-        .vexpand(true)
-        .hexpand(true)
-        .hscrollbar_policy(gtk4::PolicyType::Never)
-        .child(&list_box)
-        .build();
-    root.append(&scroller);
+    root.append(&list_box);
 
     let last_snapshot: Rc<RefCell<Option<Vec<ManagedDownloadItem>>>> = Rc::new(RefCell::new(None));
     type RefreshFn = Rc<dyn Fn(bool)>;
@@ -175,7 +174,7 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
                 empty.set_halign(Align::Fill);
                 let icon = icon_image("pane-download-symbolic", 24);
                 icon.add_css_class("dim-label");
-                let lbl = Label::new(Some("No managed downloads in queue"));
+                let lbl = Label::new(Some("No downloads yet"));
                 lbl.add_css_class("pane-settings-caption");
                 empty.append(&icon);
                 empty.append(&lbl);
@@ -323,7 +322,16 @@ pub fn build(engine: DownloadEngine, callbacks: DownloadsPageCallbacks) -> GtkBo
         glib::ControlFlow::Continue
     });
 
-    root
+    let page = GtkBox::new(Orientation::Vertical, 0);
+    page.add_css_class("pane-internal-page");
+    page.append(
+        &ScrolledWindow::builder()
+            .vexpand(true)
+            .hexpand(true)
+            .child(&crate::ui::clamp::centered(&root, 880))
+            .build(),
+    );
+    page
 }
 
 fn build_item_card(

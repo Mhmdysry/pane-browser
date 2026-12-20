@@ -44,10 +44,8 @@ impl TranslationBar {
         });
 
         let row = GtkBox::new(Orientation::Horizontal, 8);
-        row.add_css_class("pane-popup-notice");
-
-        let title = Label::new(Some("Translate"));
-        title.add_css_class("pane-section-label");
+        let layout = GtkBox::new(Orientation::Vertical, 4);
+        layout.add_css_class("pane-popup-notice");
 
         let offline_badge = Label::new(Some("Offline · Local"));
         offline_badge.add_css_class("pane-offline-badge");
@@ -60,6 +58,7 @@ impl TranslationBar {
         let source_dropdown = DropDown::from_strings(&source_labels);
         source_dropdown.add_css_class("pane-settings-dropdown");
         source_dropdown.set_selected(0);
+        source_dropdown.update_property(&[gtk4::accessible::Property::Label("Translate from")]);
 
         let arrow = Label::new(Some("→"));
         arrow.add_css_class("pane-settings-caption");
@@ -68,36 +67,41 @@ impl TranslationBar {
         let target_dropdown = DropDown::from_strings(&target_labels);
         target_dropdown.add_css_class("pane-settings-dropdown");
         target_dropdown.set_selected(0);
+        target_dropdown.update_property(&[gtk4::accessible::Property::Label("Translate to")]);
 
-        let translate_btn = Button::with_label("Translate Page");
+        let translate_btn = Button::with_label("Translate");
         translate_btn.add_css_class("flat");
-        translate_btn.add_css_class("pane-settings-action");
+        translate_btn.add_css_class("pane-welcome-primary");
 
         let restore_btn = Button::with_label("Show Original");
         restore_btn.add_css_class("flat");
         restore_btn.add_css_class("pane-outlined-action");
         restore_btn.set_sensitive(false);
 
-        let status_label = Label::new(Some(
-            "Opt-in: page text is only sent when you click Translate.",
-        ));
+        let status_label = Label::new(Some("Page text is sent only when you select Translate."));
         status_label.add_css_class("pane-settings-caption");
         status_label.set_halign(Align::Start);
         status_label.set_hexpand(true);
-        status_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        status_label.set_wrap(true);
+        status_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        status_label.set_xalign(0.0);
 
         let close_btn = icon_button("pane-close-symbolic", "Close translation bar");
 
-        row.append(&title);
-        row.append(&offline_badge);
+        let status_row = GtkBox::new(Orientation::Horizontal, 8);
+        status_row.append(&offline_badge);
         row.append(&source_dropdown);
         row.append(&arrow);
         row.append(&target_dropdown);
         row.append(&translate_btn);
         row.append(&restore_btn);
-        row.append(&status_label);
+        status_row.append(&status_label);
+        close_btn.set_hexpand(true);
+        close_btn.set_halign(Align::End);
         row.append(&close_btn);
-        revealer.set_child(Some(&row));
+        layout.append(&row);
+        layout.append(&status_row);
+        revealer.set_child(Some(&layout));
 
         let bar = Self {
             revealer,
@@ -158,9 +162,9 @@ impl TranslationBar {
         self.offline_badge.set_visible(is_offline_local);
         self.set_status(
             if is_offline_local {
-                "Offline · Local: traffic stays on localhost / argos-translate-cli."
+                "Page text stays on this device."
             } else {
-                "Opt-in: page text is only sent when you click Translate."
+                "Page text is sent only when you select Translate."
             },
             false,
         );

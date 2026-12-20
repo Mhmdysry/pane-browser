@@ -68,7 +68,11 @@ pub(super) fn build(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> G
 
     let options = GtkBox::new(Orientation::Vertical, 4);
     for (label, current, update) in [
-        ("Show Top Sites", settings.new_tab.show_top_sites, 0_u8),
+        (
+            "Show frequently visited sites",
+            settings.new_tab.show_top_sites,
+            0_u8,
+        ),
         ("Show keyboard hints", settings.new_tab.show_hints, 1_u8),
         ("Compact toolbar", settings.toolbar.compact_header, 2_u8),
     ] {
@@ -173,7 +177,7 @@ pub(super) fn build(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> G
     wallpaper_box.add_css_class("pane-settings-section");
     wallpaper_box.append(&wallpaper);
     wallpaper_box.append(&dim_row);
-    root.append(&section("New Tab Wallpaper", wallpaper_box));
+    root.append(&section("Start Page wallpaper", wallpaper_box));
 
     root.append(&build_tiles(draft, on_change.clone()));
     root.append(&build_toolbar(draft, on_change));

@@ -28,17 +28,10 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
     let scroller = ScrolledWindow::new();
     scroller.set_hexpand(true);
     scroller.set_vexpand(true);
-    scroller.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+    scroller.set_policy(gtk4::PolicyType::Automatic, gtk4::PolicyType::Automatic);
 
     let column = GtkBox::new(Orientation::Vertical, 16);
     column.add_css_class("pane-settings-column");
-    column.set_margin_top(24);
-    column.set_margin_bottom(32);
-    column.set_margin_start(28);
-    column.set_margin_end(28);
-    column.set_halign(Align::Center);
-    column.set_width_request(620);
-
     let body_host = GtkBox::new(Orientation::Vertical, 16);
     let passkeys = Button::with_label("Manage passkeys on a security key…");
     passkeys.add_css_class("flat");
@@ -46,9 +39,9 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
     passkeys.set_halign(Align::Start);
     let open = callbacks.on_open_passkeys;
     passkeys.connect_clicked(move |_| open());
-    column.append(&passkeys);
     column.append(&body_host);
-    scroller.set_child(Some(&column));
+    column.append(&passkeys);
+    scroller.set_child(Some(&crate::ui::clamp::centered(&column, 792)));
     outer.append(&scroller);
 
     let filter_query = Rc::new(RefCell::new(String::new()));
@@ -93,6 +86,8 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
             }));
             sub.add_css_class("pane-settings-caption");
             sub.set_halign(Align::Start);
+            sub.set_wrap(true);
+            sub.set_xalign(0.0);
             title_col.append(&title);
             title_col.append(&sub);
             header.append(&title_col);

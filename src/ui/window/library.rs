@@ -51,8 +51,8 @@ impl BrowserController {
         let scroll = ScrolledWindow::builder()
             .vexpand(true)
             .hexpand(true)
-            .hscrollbar_policy(gtk4::PolicyType::Never)
-            .child(&body)
+            .hscrollbar_policy(gtk4::PolicyType::Automatic)
+            .child(&crate::ui::clamp::centered(&body, 920))
             .build();
         outer.append(&scroll);
         (outer, body)
@@ -89,15 +89,46 @@ impl BrowserController {
     }
 
     pub(super) fn change_tools(&self, change: impl FnOnce(&mut BrowsingTools)) {
-        let save = {
+        let (save, reveal_tabs) = {
             let mut state = self.inner.borrow_mut();
+            let top = state.settings.tools.horizontal_tabs;
             change(&mut state.settings.tools);
-            !state.is_incognito && !state.is_webapp
+            (
+                !state.is_incognito && !state.is_webapp,
+                top && !state.settings.tools.horizontal_tabs
+                    && !state.sidebar_visible
+                    && !state.is_webapp,
+            )
         };
+        if reveal_tabs {
+            self.toggle_sidebar();
+        }
         if save {
             self.persist_settings();
         }
         self.rebuild_sidebar_rows();
+    }
+
+    pub(super) fn tab_position_control(&self) -> gtk4::DropDown {
+        let positions = gtk4::DropDown::from_strings(&["Sidebar", "Top"]);
+        positions.update_property(&[gtk4::accessible::Property::Label("Tab position")]);
+        positions.set_valign(Align::Center);
+        // Keep both Layout and Browsing tools in sync with the keyboard shortcut.
+        self.tab_strip
+            .bind_property("visible", &positions, "selected")
+            .transform_to(|_, horizontal: bool| Some(u32::from(horizontal)))
+            .sync_create()
+            .build();
+        let weak = self.self_weak.clone();
+        positions.connect_selected_notify(move |dd| {
+            if let Some(ctrl) = weak.upgrade() {
+                let top = dd.selected() == 1;
+                if ctrl.inner.borrow().settings.tools.horizontal_tabs != top {
+                    ctrl.change_tools(|s| s.horizontal_tabs = top);
+                }
+            }
+        });
+        positions
     }
 
     pub(super) fn browsing_tools_page(&self) -> GtkBox {
@@ -110,15 +141,7 @@ impl BrowserController {
             "Tab position",
             "Keep profiles, favorites and pinned links in the sidebar.",
         );
-        let positions = gtk4::DropDown::from_strings(&["Sidebar", "Top"]);
-        positions.set_selected(u32::from(tools.horizontal_tabs));
-        let weak = self.self_weak.clone();
-        positions.connect_selected_notify(move |dd| {
-            if let Some(ctrl) = weak.upgrade() {
-                ctrl.change_tools(|s| s.horizontal_tabs = dd.selected() == 1);
-            }
-        });
-        layout.append(&positions);
+        layout.append(&self.tab_position_control());
         body.append(&layout);
         let sleep = Self::tool_row(
             "Sleep inactive tabs",

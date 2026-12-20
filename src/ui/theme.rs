@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use gtk4::{gdk, CssProvider};
+use gtk4::{gdk, glib, prelude::*, CssProvider};
 
 use crate::core::theme_model::{resolve_palette_for_profile, ProfileThemeOverride, ThemeSettings};
 
@@ -40,7 +40,18 @@ impl SpaceThemeProvider {
         let t0 = Instant::now();
         let palette = resolve_palette_for_profile(theme, profile, self.system_is_dark);
         if let Some(settings) = gtk4::Settings::default() {
-            if settings.is_gtk_application_prefer_dark_theme() != palette.is_dark {
+            // GTK 4.20 introduced this setting. Keep compatibility with the
+            // GTK 4.12 build target and with older installed runtimes.
+            if let Some(property) = settings.find_property(COLOR_SCHEME) {
+                let scheme = if palette.is_dark { "dark" } else { "light" };
+                if let Some(value) = glib::EnumClass::with_type(property.value_type())
+                    .and_then(|class| class.to_value_by_nick(scheme))
+                {
+                    if scheme_name(&settings).as_deref() != Some(scheme) {
+                        settings.set_property_from_value(COLOR_SCHEME, &value);
+                    }
+                }
+            } else if settings.is_gtk_application_prefer_dark_theme() != palette.is_dark {
                 settings.set_gtk_application_prefer_dark_theme(palette.is_dark);
             }
         }
@@ -75,12 +86,24 @@ pub fn animations_enabled() -> bool {
     gtk4::Settings::default().is_none_or(|settings| settings.is_gtk_enable_animations())
 }
 
+const COLOR_SCHEME: &str = "gtk-interface-color-scheme";
+
+fn scheme_name(settings: &gtk4::Settings) -> Option<String> {
+    settings.find_property(COLOR_SCHEME)?;
+    let value = settings.property_value(COLOR_SCHEME);
+    let (_, scheme) = glib::EnumValue::from_value(&value)?;
+    Some(scheme.nick().to_owned())
+}
+
 pub fn is_dark_theme() -> bool {
     let Some(settings) = gtk4::Settings::default() else {
         return true;
     };
-    if settings.is_gtk_application_prefer_dark_theme() {
-        return true;
+    match scheme_name(&settings).as_deref() {
+        Some("dark") => return true,
+        Some("light") => return false,
+        None if settings.is_gtk_application_prefer_dark_theme() => return true,
+        _ => {}
     }
     settings.gtk_theme_name().is_some_and(|name| {
         let lower = name.to_ascii_lowercase();
@@ -104,7 +127,6 @@ pub fn badge_tint_class(key: &str) -> &'static str {
 }
 
 pub fn color_dot(rgb: Option<(u8, u8, u8)>, size: i32) -> gtk4::DrawingArea {
-    use gtk4::prelude::*;
     let area = gtk4::DrawingArea::new();
     area.set_content_width(size);
     area.set_content_height(size);
@@ -136,7 +158,6 @@ pub fn color_dot(rgb: Option<(u8, u8, u8)>, size: i32) -> gtk4::DrawingArea {
 pub fn widget_center_in_window(
     widget: &impl gtk4::prelude::IsA<gtk4::Widget>,
 ) -> Option<(f64, f64)> {
-    use gtk4::prelude::*;
     let root = widget.root()?;
     let root_widget = root.upcast::<gtk4::Widget>();
     let bounds = widget.compute_bounds(&root_widget)?;

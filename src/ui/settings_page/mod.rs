@@ -229,6 +229,7 @@ pub fn filter_settings_index(query: &str) -> Vec<&'static SettingIndexItem> {
 }
 
 pub struct SettingsPageCallbacks {
+    pub tab_position: gtk4::DropDown,
     pub on_change: Rc<dyn Fn(Settings)>,
     pub on_route: Rc<dyn Fn(String)>,
     pub on_back: Rc<dyn Fn()>,
@@ -297,6 +298,7 @@ pub fn build_settings_page(
     callbacks: SettingsPageCallbacks,
 ) -> SettingsPageHandle {
     let SettingsPageCallbacks {
+        tab_position,
         on_change,
         on_route,
         on_back,
@@ -602,6 +604,14 @@ pub fn build_settings_page(
         InternalRoute::SettingsLayout.title(),
         Some("Arrange the sidebar, customize your Start Page and choose toolbar buttons."),
     );
+    layout_content.append(&pref_group(
+        None,
+        vec![pref_row(
+            "Tab position",
+            Some("Show tabs above the page or in the sidebar."),
+            &tab_position,
+        )],
+    ));
     layout_content.append(&layout_tab::build(&draft, on_change.clone()));
     stack.add_named(&wrap_scroller(&layout_content), Some("layout"));
 

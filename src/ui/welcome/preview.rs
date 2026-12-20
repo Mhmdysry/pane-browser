@@ -12,6 +12,7 @@ pub struct MiniPreview {
     body: GtkBox,
     sidebar: GtkBox,
     stage: GtkBox,
+    tabs: GtkBox,
     tiles_row: GtkBox,
     layout_badge: Label,
     summary_label: Label,
@@ -24,7 +25,7 @@ impl MiniPreview {
         root.set_valign(Align::Center);
         root.set_halign(Align::Fill);
 
-        let kicker = Label::new(Some("LIVE WORKSPACE PREVIEW"));
+        let kicker = Label::new(Some("Preview"));
         kicker.add_css_class("pane-section-label");
         kicker.set_halign(Align::Start);
         root.append(&kicker);
@@ -88,6 +89,7 @@ impl MiniPreview {
         }
         sidebar.append(&favs);
 
+        let tabs = GtkBox::new(Orientation::Vertical, 4);
         let tab_active = GtkBox::new(Orientation::Horizontal, 6);
         tab_active.add_css_class("pane-preview-tab");
         tab_active.add_css_class("active");
@@ -95,7 +97,7 @@ impl MiniPreview {
         let tab_lbl = Label::new(Some("New Tab"));
         tab_lbl.add_css_class("pane-preview-tab-text");
         tab_active.append(&tab_lbl);
-        sidebar.append(&tab_active);
+        tabs.append(&tab_active);
 
         let tab_idle = GtkBox::new(Orientation::Horizontal, 6);
         tab_idle.add_css_class("pane-preview-tab");
@@ -103,7 +105,7 @@ impl MiniPreview {
         let idle_lbl = Label::new(Some("Docs"));
         idle_lbl.add_css_class("pane-preview-tab-text");
         tab_idle.append(&idle_lbl);
-        sidebar.append(&tab_idle);
+        tabs.append(&tab_idle);
 
         let stage = GtkBox::new(Orientation::Vertical, 0);
         stage.add_css_class("pane-theme-preview-stage");
@@ -130,16 +132,17 @@ impl MiniPreview {
         search_bar.add_css_class("pane-preview-search-pill");
         search_bar.set_halign(Align::Center);
         search_bar.append(&icon_image("pane-search-symbolic", 11));
-        let search_hint = Label::new(Some("Search or enter address"));
+        let search_hint = Label::new(Some("Search"));
         search_hint.add_css_class("pane-preview-url-text");
         search_bar.append(&search_hint);
         card.append(&search_bar);
 
         let tiles_row = GtkBox::new(Orientation::Horizontal, 6);
         tiles_row.set_halign(Align::Center);
-        for _ in 0..4 {
+        for index in 0..4 {
             let tile = GtkBox::new(Orientation::Vertical, 0);
             tile.add_css_class("pane-preview-tile");
+            tile.add_css_class(&format!("pane-tint-{index}"));
             tiles_row.append(&tile);
         }
         card.append(&tiles_row);
@@ -165,6 +168,7 @@ impl MiniPreview {
             body,
             sidebar,
             stage,
+            tabs,
             tiles_row,
             layout_badge,
             summary_label,
@@ -174,6 +178,16 @@ impl MiniPreview {
     pub fn refresh(&self, settings: &Settings) {
         while let Some(child) = self.body.first_child() {
             self.body.remove(&child);
+        }
+        if let Some(parent) = self.tabs.parent().and_downcast::<GtkBox>() {
+            parent.remove(&self.tabs);
+        }
+        if settings.tools.horizontal_tabs {
+            self.tabs.set_orientation(Orientation::Horizontal);
+            self.stage.prepend(&self.tabs);
+        } else {
+            self.tabs.set_orientation(Orientation::Vertical);
+            self.sidebar.append(&self.tabs);
         }
         if settings.sidebar_side == SidebarSide::Left {
             self.sidebar.remove_css_class("right");

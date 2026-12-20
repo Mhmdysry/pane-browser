@@ -48,9 +48,10 @@ impl AiPanel {
             }
         });
 
-        let shell = GtkBox::new(Orientation::Vertical, 10);
+        let shell = GtkBox::new(Orientation::Vertical, 12);
         shell.add_css_class("pane-ai-panel");
-        shell.set_width_request(350);
+        shell.set_width_request(320);
+        shell.set_hexpand(false);
         shell.set_vexpand(true);
 
         // Header
@@ -59,9 +60,9 @@ impl AiPanel {
         let title_col = GtkBox::new(Orientation::Vertical, 2);
         title_col.set_hexpand(true);
         let title = Label::new(Some("Local AI"));
-        title.add_css_class("pane-section-label");
+        title.add_css_class("pane-pref-title");
         title.set_halign(Align::Start);
-        let status_label = Label::new(Some("Loopback only · 127.0.0.1"));
+        let status_label = Label::new(Some("Local connection"));
         status_label.add_css_class("pane-settings-caption");
         status_label.set_halign(Align::Start);
         status_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
@@ -83,7 +84,7 @@ impl AiPanel {
 
         // Quick action bar
         let actions_row = GtkBox::new(Orientation::Horizontal, 8);
-        let summarize_btn = Button::with_label("Summarize Current Page");
+        let summarize_btn = Button::with_label("Summarize this page");
         summarize_btn.add_css_class("suggested-action");
         summarize_btn.add_css_class("pane-welcome-primary");
         summarize_btn.set_hexpand(true);
@@ -97,10 +98,12 @@ impl AiPanel {
         let feed_box = GtkBox::new(Orientation::Vertical, 8);
         feed_box.set_margin_end(4);
         let intro = Label::new(Some(
-            "Ask anything about the active tab or click Summarize Current Page. Traffic only goes to your local Ollama or llama-server daemon.",
+            "Ask about the open page or summarize it with your local model.",
         ));
         intro.add_css_class("pane-settings-caption");
         intro.set_wrap(true);
+        intro.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        intro.set_xalign(0.0);
         intro.set_halign(Align::Start);
         feed_box.append(&intro);
         scroller.set_child(Some(&feed_box));
@@ -110,7 +113,9 @@ impl AiPanel {
         let composer = GtkBox::new(Orientation::Horizontal, 6);
         let prompt_entry = Entry::new();
         prompt_entry.add_css_class("pane-settings-search");
+        prompt_entry.set_width_chars(12);
         prompt_entry.set_hexpand(true);
+        prompt_entry.update_property(&[gtk4::accessible::Property::Label("Ask about this page")]);
         prompt_entry.set_placeholder_text(Some("Ask about this page…"));
         let send_btn = Button::with_label("Ask");
         send_btn.add_css_class("flat");
@@ -204,6 +209,7 @@ impl AiPanel {
 
     pub fn set_status(&self, text: &str) {
         self.status_label.set_text(text);
+        self.status_label.set_tooltip_text(Some(text));
     }
 
     pub fn history_snapshot(&self) -> Vec<ChatMessage> {
@@ -220,6 +226,8 @@ impl AiPanel {
         user_card.add_css_class("pane-ai-msg-user");
         let user_label = Label::new(Some(user_prompt));
         user_label.set_wrap(true);
+        user_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        user_label.set_xalign(0.0);
         user_label.set_halign(Align::Start);
         user_label.set_selectable(true);
         user_card.append(&user_label);
@@ -240,6 +248,8 @@ impl AiPanel {
 
         let ai_label = Label::new(Some("Thinking…"));
         ai_label.set_wrap(true);
+        ai_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        ai_label.set_xalign(0.0);
         ai_label.set_halign(Align::Start);
         ai_label.set_selectable(true);
         {
@@ -313,6 +323,8 @@ impl AiPanel {
         ));
         intro.add_css_class("pane-settings-caption");
         intro.set_wrap(true);
+        intro.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+        intro.set_xalign(0.0);
         intro.set_halign(Align::Start);
         self.feed_box.append(&intro);
     }

@@ -107,7 +107,7 @@ pub fn build(store: UserscriptStore, callbacks: ScriptsPageCallbacks) -> GtkBox 
     // Left rail: script list and install actions.
     let rail = GtkBox::new(Orientation::Vertical, 8);
     rail.add_css_class("pane-settings-rail");
-    rail.set_size_request(280, -1);
+    rail.set_hexpand(false);
 
     let rail_title = Label::new(Some("Userscripts"));
     rail_title.add_css_class("pane-section-label");
@@ -130,6 +130,8 @@ pub fn build(store: UserscriptStore, callbacks: ScriptsPageCallbacks) -> GtkBox 
     let url_entry = Entry::new();
     url_entry.set_placeholder_text(Some("https://…/*.user.js"));
     url_entry.set_hexpand(true);
+    url_entry.set_width_chars(10);
+    url_entry.set_max_width_chars(15);
     let install_btn = Button::with_label("Install");
     install_btn.add_css_class("flat");
     install_btn.add_css_class("pane-outlined-action");
@@ -163,19 +165,24 @@ pub fn build(store: UserscriptStore, callbacks: ScriptsPageCallbacks) -> GtkBox 
     meta_label.add_css_class("pane-settings-caption");
     meta_label.set_halign(Align::Start);
     meta_label.set_wrap(true);
+    meta_label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+    meta_label.set_lines(2);
+    meta_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     title_box.append(&title_label);
     title_box.append(&meta_label);
 
     let save_btn = Button::with_label("Save & Apply");
-    save_btn.add_css_class("suggested-action");
+    save_btn.add_css_class("flat");
+    save_btn.add_css_class("pane-welcome-primary");
     let update_btn = Button::with_label("Update");
     update_btn.add_css_class("flat");
     update_btn.add_css_class("pane-outlined-action");
     let delete_btn = Button::with_label("Delete");
     delete_btn.add_css_class("flat");
-    delete_btn.add_css_class("destructive-action");
+    delete_btn.add_css_class("pane-settings-danger");
 
-    header.append(&title_box);
+    content.append(&title_box);
+    header.set_halign(Align::End);
     header.append(&update_btn);
     header.append(&delete_btn);
     header.append(&save_btn);

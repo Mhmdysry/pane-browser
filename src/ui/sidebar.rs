@@ -500,7 +500,7 @@ impl SidebarView {
         }
         button.set_tooltip_text(Some(&format!("{}\n{}", pin.title, pin.home_url)));
         let content = GtkBox::new(Orientation::Vertical, 4);
-        content.set_halign(Align::Center);
+        content.set_halign(Align::Fill);
         content.set_valign(Align::Center);
         if let Some(texture) = snapshot
             .pin_tabs
@@ -514,7 +514,7 @@ impl SidebarView {
             let initial = pin
                 .title
                 .chars()
-                .find(|character| character.is_ascii_alphanumeric())
+                .find(|character| character.is_alphanumeric())
                 .unwrap_or('?')
                 .to_ascii_uppercase()
                 .to_string();
@@ -528,7 +528,7 @@ impl SidebarView {
         title.add_css_class("pane-fav-title");
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title.set_width_chars(1);
-        title.set_max_width_chars(7);
+        title.set_max_width_chars(10);
         if strip.is_none() {
             content.append(&title);
         }

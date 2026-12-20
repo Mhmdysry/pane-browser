@@ -427,6 +427,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
 
     // --- Right main stage ---
     let main_col = GtkBox::new(Orientation::Vertical, 0);
+    main_col.set_width_request(320);
     main_col.set_hexpand(true);
     main_col.set_vexpand(true);
     main_col.set_overflow(gtk4::Overflow::Hidden);
@@ -449,7 +450,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
         "Search or enter a website address",
     )]);
     address_entry.set_hexpand(true);
-    address_entry.set_placeholder_text(Some("Search or enter website"));
+    address_entry.set_placeholder_text(Some("Search or enter a website"));
     address_entry.set_width_chars(10);
     address_entry.set_max_width_chars(72);
     address_entry.set_icon_from_icon_name(EntryIconPosition::Primary, Some("pane-search-symbolic"));
@@ -1791,6 +1792,7 @@ impl BrowserController {
 
         {
             let key_ctrl = EventControllerKey::new();
+            key_ctrl.set_propagation_phase(PropagationPhase::Capture);
             let ctrl = self.clone();
             key_ctrl.connect_key_pressed(move |_, key, _, _| match key {
                 gdk::Key::Down => {
@@ -2050,6 +2052,8 @@ impl BrowserController {
             inner.autocomplete_suggestions = suggestions.clone();
             inner.autocomplete_selected = None;
         }
+        self.autocomplete_box
+            .set_width_request((self.address_entry.width() - 24).clamp(280, 640));
         self.render_autocomplete(&suggestions, None);
         if suggestions.is_empty() {
             self.autocomplete_popover.popdown();
@@ -2059,6 +2063,9 @@ impl BrowserController {
     }
 
     fn move_autocomplete_selection(&self, delta: isize) {
+        if !self.autocomplete_popover.is_visible() {
+            return;
+        }
         let selected = {
             let mut inner = self.inner.borrow_mut();
             let len = inner.autocomplete_suggestions.len();
@@ -2087,14 +2094,23 @@ impl BrowserController {
             if selected == Some(index) {
                 row.add_css_class("selected");
             }
+            let icon = match &suggestion.kind {
+                SuggestionKind::OpenTab(_) => "pane-page-symbolic",
+                SuggestionKind::History => "pane-history-symbolic",
+            };
+            row.append(&icon_image(icon, 16));
             let text = GtkBox::new(Orientation::Vertical, 2);
             let title = Label::new(Some(&suggestion.title));
+            title.set_single_line_mode(true);
+            title.set_max_width_chars(48);
             title.set_halign(Align::Start);
             title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             let url = Label::new(Some(&suggestion.url));
+            url.set_max_width_chars(48);
+            url.set_single_line_mode(true);
             url.set_halign(Align::Start);
             url.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            url.add_css_class("dim-label");
+            url.add_css_class("pane-settings-caption");
             text.append(&title);
             text.append(&url);
             text.set_hexpand(true);
@@ -2107,6 +2123,8 @@ impl BrowserController {
             let button = Button::new();
             button.add_css_class("flat");
             button.add_css_class("pane-suggestion");
+            button.set_focus_on_click(false);
+            button.set_focusable(false);
             button.set_child(Some(&row));
             let ctrl = self.clone();
             let suggestion = suggestion.clone();
@@ -3801,32 +3819,62 @@ impl BrowserController {
             }
             self.stage.remove_new_tab(tab_id, &page);
         }
-        let config = {
+        let space_id = {
             let inner = self.inner.borrow();
-            let space_id = inner
+            inner
                 .tabs
                 .get(tab_id)
-                .map_or(inner.active_space_id, |tab| tab.space_id);
+                .map_or(inner.active_space_id, |tab| tab.space_id)
+        };
+        let favicon_db = self
+            .session_for_space(space_id)
+            .website_data_manager()
+            .filter(|manager| manager.is_favicons_enabled())
+            .and_then(|manager| manager.favicon_database());
+        let config = {
+            let inner = self.inner.borrow();
+            let favorites = inner
+                .pins
+                .favorites_for(space_id)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>();
+            let settings = inner.settings.new_tab.clone();
+            let top_sites = if settings.show_top_sites
+                && settings.layout == crate::core::settings::NewTabLayout::Balanced
+            {
+                let shown: HashSet<_> = favorites
+                    .iter()
+                    .map(|pin| pin.home_url.as_str())
+                    .chain(settings.custom_tiles.iter().map(|tile| tile.url.as_str()))
+                    .filter_map(normalized_host)
+                    .collect();
+                inner
+                    .history
+                    .top_sites(8 + shown.len())
+                    .into_iter()
+                    .filter(|site| !shown.contains(&site.host))
+                    .take(8)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             NewTabConfig {
                 spaces: inner.spaces.spaces().to_vec(),
                 active_space_id: space_id,
                 engine_name: inner.settings.search_engine.display_name().to_string(),
-                favorites: inner
-                    .pins
-                    .favorites_for(space_id)
-                    .into_iter()
-                    .cloned()
-                    .collect(),
+                favorites,
                 favicons: inner
                     .tabs
                     .tabs_in_space(space_id)
                     .into_iter()
                     .filter_map(|tab| Some((tab.url.clone(), inner.favicons.get(&tab.id)?.clone())))
                     .collect(),
+                favicon_db,
                 private: inner.is_incognito,
-                top_sites: inner.history.top_sites(8),
+                top_sites,
                 compact,
-                settings: inner.settings.new_tab.clone(),
+                settings,
             }
         };
         let ctrl = self.clone();
@@ -4235,6 +4283,7 @@ impl BrowserController {
             settings,
             self.shield.is_enabled(),
             SettingsPageCallbacks {
+                tab_position: self.tab_position_control(),
                 on_change,
                 on_route,
                 on_back,

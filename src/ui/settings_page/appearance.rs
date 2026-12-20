@@ -98,6 +98,7 @@ pub(super) fn build(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> G
     root.append(&section("Surface intensity", intensity));
 
     let presets = FlowBox::new();
+    presets.set_halign(Align::Start);
     presets.set_selection_mode(gtk4::SelectionMode::None);
     presets.set_max_children_per_line(10);
     presets.set_min_children_per_line(4);
@@ -607,6 +608,8 @@ fn accent_button(preset: &AccentPreset, selected: bool) -> Button {
     let button = Button::new();
     button.add_css_class("flat");
     button.add_css_class("pane-accent-choice");
+    button.set_halign(Align::Center);
+    button.set_valign(Align::Center);
     set_selected(&button, selected);
     button.set_tooltip_text(Some(&format!("{} — {}", preset.name, preset.description)));
     button.update_property(&[gtk4::accessible::Property::Label(preset.name)]);
@@ -631,7 +634,7 @@ fn accent_button(preset: &AccentPreset, selected: bool) -> Button {
         let _ = context.fill();
     });
     button.set_child(Some(&dot));
-    button.set_size_request(32, 32);
+    button.set_size_request(36, 36);
     button
 }
 

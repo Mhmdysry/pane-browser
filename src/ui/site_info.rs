@@ -57,7 +57,7 @@ impl SiteInfoPopover {
         content.set_margin_bottom(12);
         content.set_margin_start(12);
         content.set_margin_end(12);
-        content.set_size_request(292, -1);
+        content.set_size_request(312, -1);
 
         let header = GtkBox::new(Orientation::Horizontal, 8);
         header.append(&icon_image("pane-globe-symbolic", 18));
@@ -197,6 +197,7 @@ impl SiteInfoPopover {
         content.append(&header);
         content.append(&connection);
         content.append(&permissions);
+        content.append(&gtk4::Separator::new(Orientation::Horizontal));
         content.append(&shield);
         content.append(&bookmark);
         content.append(&dusk_site);
@@ -205,12 +206,20 @@ impl SiteInfoPopover {
         content.append(&webapp);
         content.append(&media);
         content.append(&vault);
+        content.append(&gtk4::Separator::new(Orientation::Horizontal));
+        clear.add_css_class("pane-settings-danger");
         content.append(&clear);
         content.append(&status);
 
         let popover = Popover::new();
         popover.add_css_class("pane-site-info-popover");
-        popover.set_child(Some(&content));
+        let scroll = gtk4::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(460)
+            .child(&content)
+            .build();
+        popover.set_child(Some(&scroll));
         popover.set_parent(entry);
         Self {
             popover,

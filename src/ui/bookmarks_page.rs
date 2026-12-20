@@ -67,6 +67,9 @@ pub fn build(store: BookmarkStore, callbacks: BookmarksPageCallbacks) -> GtkBox 
     let new_folder_entry = Entry::new();
     new_folder_entry.set_placeholder_text(Some("New folder…"));
     new_folder_entry.set_hexpand(true);
+    new_folder_entry.set_width_chars(9);
+    new_folder_entry.set_max_width_chars(14);
+    rail.set_hexpand(false);
     let add_folder_btn = Button::with_label("Add");
     add_folder_btn.add_css_class("flat");
     add_folder_btn.add_css_class("pane-outlined-action");
@@ -100,6 +103,12 @@ pub fn build(store: BookmarkStore, callbacks: BookmarksPageCallbacks) -> GtkBox 
     let search_entry = Entry::new();
     search_entry.set_placeholder_text(Some("Search bookmarks by title or URL…"));
     search_entry.set_hexpand(true);
+    search_entry.set_width_chars(10);
+    search_entry.set_icon_from_icon_name(
+        gtk4::EntryIconPosition::Primary,
+        Some("pane-search-symbolic"),
+    );
+    search_entry.set_icon_activatable(gtk4::EntryIconPosition::Primary, false);
     let add_bookmark_btn = Button::with_label("+ Add Bookmark");
     add_bookmark_btn.add_css_class("flat");
     add_bookmark_btn.add_css_class("pane-settings-action");
@@ -120,8 +129,8 @@ pub fn build(store: BookmarkStore, callbacks: BookmarksPageCallbacks) -> GtkBox 
     let scroller = ScrolledWindow::builder()
         .hexpand(true)
         .vexpand(true)
-        .hscrollbar_policy(gtk4::PolicyType::Never)
-        .child(&content)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .child(&crate::ui::clamp::centered(&content, 920))
         .build();
     root.append(&scroller);
 

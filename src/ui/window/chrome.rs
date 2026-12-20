@@ -102,8 +102,7 @@ impl BrowserController {
             compact_address(&tab.url)
         };
         self.address_entry.remove_css_class("error");
-        self.address_entry
-            .set_tooltip_text((display != tab.url).then_some(tab.url.as_str()));
+        self.address_entry.set_tooltip_text(None);
         gtk4::prelude::EditableExt::set_alignment(
             &self.address_entry,
             if editing { 0.0 } else { 0.5 },

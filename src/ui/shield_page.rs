@@ -372,8 +372,8 @@ pub fn build(
     let scroller = ScrolledWindow::new();
     scroller.set_hexpand(true);
     scroller.set_vexpand(true);
-    scroller.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
-    scroller.set_child(Some(&root));
+    scroller.set_policy(gtk4::PolicyType::Automatic, gtk4::PolicyType::Automatic);
+    scroller.set_child(Some(&crate::ui::clamp::centered(&root, 840)));
     outer.append(&scroller);
     outer
 }

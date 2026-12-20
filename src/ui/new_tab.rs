@@ -22,6 +22,7 @@ pub struct NewTabConfig {
     pub engine_name: String,
     pub favorites: Vec<PinEntry>,
     pub favicons: HashMap<String, gtk4::gdk::Texture>,
+    pub favicon_db: Option<webkit6::FaviconDatabase>,
     pub private: bool,
     pub top_sites: Vec<TopSite>,
     pub compact: bool,
@@ -164,13 +165,17 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
 
             let on_switch = callbacks.on_switch_space.clone();
             let space_id = space.id;
-            let anchor = pill_btn.clone();
+            let anchor = pill_btn.downgrade();
             let icon_for_pulse = pill_icon.clone();
-            let pop_ref = pop.clone();
+            let pop_ref = pop.downgrade();
             let active_space_id = active_space.id;
             row_btn.connect_clicked(move |_| {
-                let origin = widget_center_in_window(&anchor);
-                pop_ref.popdown();
+                let origin = anchor
+                    .upgrade()
+                    .and_then(|anchor| widget_center_in_window(&anchor));
+                if let Some(pop) = pop_ref.upgrade() {
+                    pop.popdown();
+                }
                 if space_id == active_space_id && crate::ui::theme::animations_enabled() {
                     icon_for_pulse.add_css_class("pane-profile-pulse");
                     let icon_clear = icon_for_pulse.clone();
@@ -201,9 +206,11 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         manage_btn.set_child(Some(&manage_row));
         {
             let on_manage = callbacks.on_manage_profiles.clone();
-            let pop_ref = pop.clone();
+            let pop_ref = pop.downgrade();
             manage_btn.connect_clicked(move |_| {
-                pop_ref.popdown();
+                if let Some(pop) = pop_ref.upgrade() {
+                    pop.popdown();
+                }
                 on_manage();
             });
         }
@@ -236,10 +243,12 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         search.set_max_width_chars(66);
     }
     gtk4::prelude::EditableExt::set_alignment(&search, 0.5);
-    search.set_placeholder_text(Some(&format!(
-        "Search {} or enter an address…",
-        config.engine_name
-    )));
+    let prompt = if config.compact {
+        "Search or enter address".to_owned()
+    } else {
+        format!("Search {} or enter an address…", config.engine_name)
+    };
+    search.set_placeholder_text(Some(&prompt));
     {
         let on_submit = callbacks.on_submit.clone();
         search.connect_activate(move |entry| on_submit(entry.text().to_string()));
@@ -381,10 +390,7 @@ fn site_button(config: &NewTabConfig, title: &str, url: &str) -> Button {
     badge.set_halign(Align::Center);
     badge.add_css_class("pane-site-icon");
     if let Some(texture) = config.favicons.get(url) {
-        let icon = gtk4::Image::from_paintable(Some(texture));
-        icon.set_pixel_size(if config.compact { 20 } else { 32 });
-        icon.set_vexpand(true);
-        badge.append(&icon);
+        show_favicon(&badge, texture, config.compact);
     } else {
         let initial = title
             .chars()
@@ -394,8 +400,28 @@ fn site_button(config: &NewTabConfig, title: &str, url: &str) -> Button {
             .to_string();
         let letter = Label::new(Some(&initial));
         letter.set_vexpand(true);
-        badge.add_css_class(badge_tint_class(url));
+        let color = badge_tint_class(url);
+        badge.add_css_class(color);
         badge.append(&letter);
+        if let Some(db) = config
+            .favicon_db
+            .as_ref()
+            .filter(|_| url.starts_with("https://") || url.starts_with("http://"))
+        {
+            // The profile's local WebKit cache can outlive its open tabs.
+            // Never fetch an icon or keep a closed page alive for this lookup.
+            let badge = badge.downgrade();
+            let compact = config.compact;
+            db.favicon(url, gtk4::gio::Cancellable::NONE, move |result| {
+                if let (Ok(texture), Some(badge)) = (result, badge.upgrade()) {
+                    if let Some(letter) = badge.first_child() {
+                        badge.remove(&letter);
+                    }
+                    badge.remove_css_class(color);
+                    show_favicon(&badge, &texture, compact);
+                }
+            });
+        }
     }
     body.append(&badge);
     let label = Label::new(Some(title));
@@ -407,6 +433,13 @@ fn site_button(config: &NewTabConfig, title: &str, url: &str) -> Button {
     button
 }
 
+fn show_favicon(badge: &GtkBox, texture: &gtk4::gdk::Texture, compact: bool) {
+    let icon = gtk4::Image::from_paintable(Some(texture));
+    icon.set_pixel_size(if compact { 20 } else { 32 });
+    icon.set_vexpand(true);
+    badge.append(&icon);
+}
+
 fn shortcut_editor(on_add_tile: Rc<dyn Fn(String, String)>) -> MenuButton {
     let add = MenuButton::new();
     add.add_css_class("flat");
@@ -416,6 +449,7 @@ fn shortcut_editor(on_add_tile: Rc<dyn Fn(String, String)>) -> MenuButton {
     row.append(&Label::new(Some("Add shortcut")));
     add.set_child(Some(&row));
     let editor = GtkBox::new(Orientation::Vertical, 8);
+    editor.add_css_class("pane-inline-popover");
     editor.set_margin_top(12);
     editor.set_margin_bottom(12);
     editor.set_margin_start(12);
@@ -430,6 +464,12 @@ fn shortcut_editor(on_add_tile: Rc<dyn Fn(String, String)>) -> MenuButton {
     save.add_css_class("flat");
     save.add_css_class("pane-welcome-primary");
     save.set_sensitive(false);
+    let submit = save.downgrade();
+    url.connect_activate(move |_| {
+        if let Some(save) = submit.upgrade().filter(|save| save.is_sensitive()) {
+            save.emit_clicked();
+        }
+    });
     for entry in [&title, &url] {
         let title = title.downgrade();
         let url = url.downgrade();
