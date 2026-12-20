@@ -259,6 +259,7 @@ pub struct BrowsingTools {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(default = "legacy_tools")]
     pub tools: BrowsingTools,
     pub version: u32,
     pub search_engine: SearchEngine,
@@ -290,13 +291,21 @@ pub struct Settings {
     pub ai: LocalAiSettings,
 }
 
+// Profiles created before tab placement was configurable used the sidebar.
+fn legacy_tools() -> BrowsingTools {
+    BrowsingTools {
+        sleep_minutes: 30,
+        ..BrowsingTools::default()
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
             tools: BrowsingTools {
-                sleep_minutes: 30,
-                ..BrowsingTools::default()
+                horizontal_tabs: true,
+                ..legacy_tools()
             },
             search_engine: SearchEngine::Google,
             custom_search_template: DEFAULT_CUSTOM_TEMPLATE.to_string(),
@@ -439,6 +448,26 @@ mod tests {
         assert_eq!(settings.sidebar_side, SidebarSide::Left);
         assert_eq!(settings.new_tab.layout, NewTabLayout::Balanced);
         assert_eq!(settings.theme.accent_id, "blue");
+    }
+
+    #[test]
+    fn top_tabs_are_the_fresh_install_default_only() {
+        assert!(Settings::default().tools.horizontal_tabs);
+        let old = Settings::import_settings_json("{}").unwrap();
+        assert!(!old.tools.horizontal_tabs);
+        assert_eq!(old.tools.sleep_minutes, 30);
+        for horizontal in [false, true] {
+            let mut settings = Settings::default();
+            settings.tools.horizontal_tabs = horizontal;
+            let saved = settings.export_settings_json().unwrap();
+            assert_eq!(
+                Settings::import_settings_json(&saved)
+                    .unwrap()
+                    .tools
+                    .horizontal_tabs,
+                horizontal
+            );
+        }
     }
 
     #[test]

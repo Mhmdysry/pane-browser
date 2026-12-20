@@ -162,6 +162,11 @@ impl BrowserController {
                 self.inner.borrow_mut().autocomplete_selected = None;
                 return true;
             }
+            if self.address.dirty.get() && !mods.contains(gdk::ModifierType::SHIFT_MASK) {
+                self.reset_address();
+                self.address_entry.select_region(0, -1);
+                return true;
+            }
             if self.find_bar.widget().reveals_child() {
                 self.find_bar.close();
                 return true;

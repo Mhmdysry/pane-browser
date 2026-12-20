@@ -1,3 +1,12 @@
+/* One native font scale. Use the user's GTK size, including desktop scaling. */
+.pane-window,
+.pane-headerbar,
+.pane-welcome-page,
+.pane-modal-window,
+.pane-palette {
+    font-family: Inter, "Noto Sans", sans-serif;
+}
+
 .pane-window {
     color: @pane_fg;
     background-color: @pane_window_bg;
@@ -11,7 +20,7 @@
     background-color: @pane_window_bg;
     transition: background-color 180ms ease-out, color 180ms ease-out;
     min-height: 40px;
-    padding: 4px 8px;
+    padding: 6px 12px;
     border-bottom: 1px solid @pane_card_border;
     background-image: none;
 }
@@ -25,15 +34,14 @@
     padding: 0 4px;
 }
 
-.pane-toolbar-sep {
-    min-width: 1px;
-    min-height: 16px;
-    margin: 0 4px;
-    background-color: @pane_card_border;
+.pane-headerbar.pane-private {
+    background-image: linear-gradient(rgba(132, 97, 216, 0.12), rgba(132, 97, 216, 0.08));
 }
 
-.pane-nav-group {
-    padding: 0;
+.pane-toolbar-overflow {
+    padding: 4px 8px;
+    background-color: @pane_card_bg;
+    border-radius: 12px;
 }
 
 .pane-root-paned > separator {
@@ -70,7 +78,7 @@
     background-color: @pane_sidebar_bg;
     border-right: none;
     transition: background-color 180ms ease-out, color 180ms ease-out;
-    padding: 8px;
+    padding: 12px;
     background-image: none;
 }
 
@@ -81,8 +89,9 @@ button.pane-space-header {
     border-radius: 8px;
     padding: 8px;
     color: @pane_fg;
-    background-color: @pane_card_bg;
+    background-color: alpha(@pane_card_bg, 0.7);
     border: 1px solid @pane_card_border;
+    transition: background-color 180ms ease-out;
 }
 
 button.pane-space-header:hover {
@@ -91,21 +100,36 @@ button.pane-space-header:hover {
 
 .pane-space-title {
     font-weight: 600;
-    font-size: 14px;
+    font-size: 1.0rem;
 }
 
-.pane-space-dot {
-    min-width: 7px;
-    min-height: 7px;
-    border-radius: 999px;
-    margin-right: 2px;
+.pane-sidebar-hint {
+    color: @pane_fg_muted;
+    font-size: 0.857rem;
+    padding: 0 8px 8px;
 }
+
+button.pane-library-item {
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+    color: @pane_fg;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: none;
+    min-height: 26px;
+    transition: background-color 180ms ease-out;
+}
+
+button.pane-library-item:hover { background-color: @pane_hover_bg; }
+button.pane-library-item.active { background-color: @pane_accent_soft; }
+button.pane-library-item image { color: mix(@pane_accent, @pane_fg, 0.38); }
 
 .pane-section-label {
-    font-size: 12px;
+    font-size: 0.857rem;
     font-weight: 600;
     color: @pane_fg_muted;
-    padding: 8px 4px 4px;
+    padding: 8px 8px 4px;
 }
 
 button.pane-small-action {
@@ -122,7 +146,7 @@ button.pane-small-action:hover {
     border-radius: 8px;
     transition: background-color 180ms ease-out;
     padding: 0 4px;
-    border-left: 3px solid transparent;
+    border-left: 2px solid transparent;
 }
 
 .pane-pin-row:hover {
@@ -131,7 +155,7 @@ button.pane-small-action:hover {
 
 .pane-pin-row.active {
     background-color: @pane_accent_soft;
-    border-left-color: @pane_control_border;
+    border-left-color: @pane_accent;
 }
 
 .pane-pin-row.active .pane-tab-title,
@@ -142,25 +166,25 @@ button.pane-small-action:hover {
 .pane-pin-row:dir(rtl),
 .pane-tab-row:dir(rtl) {
     border-left: none;
-    border-right: 3px solid transparent;
+    border-right: 2px solid transparent;
 }
 
 .pane-pin-row.active:dir(rtl),
 .pane-tab-row.active:dir(rtl) {
-    border-right-color: @pane_control_border;
+    border-right-color: @pane_accent;
 }
 
 .pane-fav-initial {
-    min-width: 22px;
-    min-height: 22px;
-    border-radius: 999px;
-    background-color: alpha(@pane_fg, 0.12);
-    font-size: 11px;
-    font-weight: 700;
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: 9px;
+    font-size: 1.0rem;
+    font-weight: 650;
+    color: @pane_fg;
 }
 
 .pane-fav-title {
-    font-size: 11px;
+    font-size: 0.786rem;
     color: @pane_fg;
 }
 
@@ -192,6 +216,7 @@ button.pane-small-action:hover {
     min-width: 220px;
 }
 
+button.pane-context-item,
 button.pane-context-action,
 button.pane-split-menu-action,
 button.pane-settings-action {
@@ -205,6 +230,7 @@ button.pane-settings-action {
     min-height: 28px;
 }
 
+button.pane-context-item:hover,
 button.pane-context-action:hover,
 button.pane-split-menu-action:hover,
 button.pane-settings-action:hover {
@@ -213,7 +239,7 @@ button.pane-settings-action:hover {
 
 button.pane-settings-action.pane-settings-danger:hover {
     background-color: rgba(230, 84, 102, 0.16);
-    color: rgb(245, 130, 142);
+    color: @pane_fg;
 }
 
 .pane-space-editor {
@@ -265,7 +291,7 @@ button.pane-space-icon-choice.selected {
     border-radius: 8px;
     transition: background-color 180ms ease-out;
     padding: 0 4px;
-    border-left: 3px solid transparent;
+    border-left: 2px solid transparent;
 }
 
 .pane-tab-row:hover {
@@ -274,12 +300,19 @@ button.pane-space-icon-choice.selected {
 
 .pane-tab-row.active {
     background-color: @pane_accent_soft;
-    border-left-color: @pane_control_border;
+    border-left-color: @pane_accent;
 }
 
 .pane-tab-row button.pane-tab-close {
-    opacity: 0;
-    transition: opacity 180ms ease-out;
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 7px;
+    color: @pane_fg_muted;
 }
 
 .pane-tab-row:hover button.pane-tab-close,
@@ -319,12 +352,12 @@ button.pane-tab-select {
 }
 
 .pane-incognito-badge {
-    padding: 4px 8px;
-    border-radius: 999px;
-    color: @pane_accent_fg;
-    background-color: @pane_accent;
-    font-size: 11px;
-    font-weight: 650;
+    padding: 4px 12px;
+    border-radius: 16px;
+    color: @pane_fg;
+    background-color: rgba(141, 105, 217, 0.20);
+    font-size: 0.857rem;
+    font-weight: 600;
 }
 
 .pane-agent-pill {
@@ -332,7 +365,7 @@ button.pane-tab-select {
     border-radius: 999px;
     color: @pane_accent_fg;
     background-color: @pane_accent;
-    font-size: 11px;
+    font-size: 0.786rem;
     font-weight: 650;
 }
 
@@ -340,7 +373,7 @@ button.pane-tab-select {
     padding: 2px 6px;
     border-radius: 999px;
     color: @pane_accent_fg;
-    font-size: 11px;
+    font-size: 0.786rem;
     font-weight: 700;
 }
 
@@ -350,7 +383,7 @@ button.pane-tab-select {
     color: @pane_fg;
     background-color: @pane_card_bg;
     border: 1px solid @pane_card_border;
-    font-size: 11px;
+    font-size: 0.786rem;
     font-weight: 600;
 }
 
@@ -378,13 +411,13 @@ button.pane-tab-select {
 .pane-shield-manager {
     padding: 24px;
     color: @pane_fg;
-    background-color: @pane_card_bg;
+    background-color: @pane_window_bg;
 }
 
 .pane-modal-window,
 .pane-modal {
     color: @pane_fg;
-    background-color: @pane_card_bg;
+    background-color: @pane_window_bg;
 }
 
 .pane-shield-summary,
@@ -403,7 +436,7 @@ button.pane-tab-select {
 }
 
 button.pane-settings-danger {
-    color: rgb(196, 56, 68);
+    color: mix(rgb(230, 60, 74), @pane_fg, 0.5);
     background: transparent;
     background-image: none;
     border: 1px solid @pane_card_border;
@@ -420,7 +453,7 @@ button.pane-tab-select:hover {
 }
 
 .pane-tab-title {
-    font-size: 13px;
+    font-size: 0.929rem;
 }
 
 .pane-tab-row.lazy .pane-tab-title {
@@ -428,7 +461,7 @@ button.pane-tab-select:hover {
 }
 
 .pane-folder-title {
-    font-size: 12.5px;
+    font-size: 0.893rem;
     font-weight: 500;
 }
 
@@ -464,7 +497,7 @@ menubutton.pane-nav-btn > button {
     min-height: 28px;
     transition: background-color 180ms ease-out;
     color: @pane_fg;
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 2px 4px;
 }
 
@@ -489,20 +522,28 @@ entry.pane-address {
     background-image: none;
     box-shadow: none;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
-    border-radius: 8px;
-    min-height: 32px;
-    font-size: 13px;
+    border-radius: 12px;
+    min-height: 34px;
+    font-size: 0.929rem;
     background-color: @pane_card_bg;
-    border: 1px solid @pane_control_border;
+    border: 1px solid @pane_card_border;
+}
+
+.pane-headerbar.compact entry.pane-address {
+    min-height: 28px;
+    border-radius: 9px;
 }
 
 entry.pane-address:hover {
-    background-color: @pane_hover_bg;
+    border-color: alpha(@pane_fg, 0.28);
 }
 
 entry.pane-address:focus-within {
-    background-color: @pane_card_bg;
-    border-color: @pane_fg;
+    border-color: @pane_accent;
+}
+
+entry.pane-address.error {
+    border-color: rgb(214, 65, 73);
 }
 
 entry.pane-address image.left {
@@ -517,19 +558,22 @@ entry.pane-address.is-secure image.left {
     color: @pane_fg_muted;
 }
 
-.pane-progress {
-    min-height: 2px;
-}
-
-.pane-progress trough,
-.pane-progress progress {
+.pane-progress, .pane-progress trough, .pane-progress progress {
     min-height: 2px;
     border-radius: 0;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+.pane-progress progress {
+    background-color: @pane_accent;
 }
 
 .pane-find-bar {
-    padding: 6px 10px;
-    background-color: alpha(@pane_fg, 0.035);
+    padding: 8px 12px;
+    background-color: @pane_sidebar_bg;
     border-bottom: 1px solid alpha(@pane_fg, 0.08);
 }
 
@@ -537,7 +581,7 @@ entry.pane-find-entry {
     border-radius: 8px;
     min-height: 28px;
     padding: 0 10px;
-    font-size: 12.5px;
+    font-size: 0.893rem;
     background-image: none;
     background-color: alpha(@pane_fg, 0.065);
     border: 1px solid alpha(@pane_fg, 0.09);
@@ -554,19 +598,24 @@ entry.pane-find-entry image.left {
 }
 
 .pane-find-count {
-    font-size: 11px;
+    font-size: 0.786rem;
     padding: 0 6px;
 }
 
 .pane-stage {
-    padding: 4px 8px 8px 4px;
+    padding: 0;
     background-color: @pane_window_bg;
     background-image: linear-gradient(@pane_space_wash, @pane_space_wash);
     transition: background-color 180ms ease-out;
 }
 
-.pane-stage.sidebar-hidden {
-    padding-left: 8px;
+.pane-stage.split {
+    padding: 8px;
+}
+
+.pane-stage > .pane-card {
+    border: none;
+    border-radius: 0;
 }
 
 .pane-card {
@@ -586,7 +635,7 @@ entry.pane-find-entry image.left {
 .pane-settings-page,
 .pane-welcome-page {
     color: @pane_fg;
-    background-color: @pane_card_bg;
+    background-color: @pane_window_bg;
     background-image: none;
     transition: background-color 180ms ease-out, color 180ms ease-out;
 }
@@ -621,7 +670,7 @@ entry.pane-find-entry image.left {
 }
 
 .pane-welcome-hero-title {
-    font-size: 28px;
+    font-size: 2.286rem;
     font-weight: 700;
     color: @pane_fg;
 }
@@ -629,16 +678,16 @@ entry.pane-find-entry image.left {
 .pane-internal-title,
 .pane-settings-title,
 .pane-welcome-title {
-    font-size: 24px;
+    font-size: 1.857rem;
     font-weight: 650;
     color: @pane_fg;
 }
 
 .pane-welcome-feature {
     padding: 14px;
-    border-radius: 10px;
+    border-radius: 16px;
     border: 1px solid @pane_card_border;
-    background-color: @pane_sidebar_bg;
+    background-color: @pane_card_bg;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
@@ -648,12 +697,12 @@ entry.pane-find-entry image.left {
     padding: 8px;
     border-radius: 8px;
     background-color: @pane_accent_soft;
-    color: @pane_accent;
+    color: mix(@pane_accent, @pane_fg, 0.44);
     transition: background-color 180ms ease-out, color 180ms ease-out;
 }
 
 .pane-welcome-feature-title {
-    font-size: 13px;
+    font-size: 0.929rem;
     font-weight: 600;
     color: @pane_fg;
 }
@@ -661,7 +710,7 @@ entry.pane-find-entry image.left {
 .pane-internal-caption,
 .pane-settings-caption,
 .pane-welcome-caption {
-    font-size: 12px;
+    font-size: 0.857rem;
     color: @pane_fg_muted;
 }
 
@@ -669,22 +718,22 @@ entry.pane-find-entry image.left {
     background-color: @pane_sidebar_bg;
     border-right: 1px solid @pane_card_border;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
-    min-width: 184px;
+    min-width: 156px;
     padding: 16px 12px;
 }
 
 entry.pane-settings-search {
     padding: 0 12px;
-    font-size: 13px;
+    font-size: 0.929rem;
     color: @pane_fg;
     margin-bottom: 4px;
     transition: border-color 180ms ease-out, background-color 180ms ease-out;
     background-color: @pane_card_bg;
     background-image: none;
     box-shadow: none;
-    min-height: 36px;
+    min-height: 32px;
     border-radius: 8px;
-    border: 1px solid @pane_control_border;
+    border: 1px solid @pane_card_border;
 }
 
 entry.pane-settings-search:focus-within {
@@ -693,7 +742,7 @@ entry.pane-settings-search:focus-within {
 }
 
 .pane-settings-subtitle {
-    font-size: 13px;
+    font-size: 0.929rem;
     color: @pane_fg_muted;
     margin-bottom: 4px;
 }
@@ -750,7 +799,7 @@ button.pane-rail-btn.active {
     padding: 16px;
     border-radius: 12px;
     border: 1px solid @pane_card_border;
-    background-color: @pane_sidebar_bg;
+    background-color: @pane_card_bg;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
@@ -762,8 +811,8 @@ button.pane-theme-choice {
     border: 1px solid @pane_card_border;
     border-radius: 8px;
     box-shadow: none;
-    padding: 7px 12px;
-    min-height: 32px;
+    padding: 4px 12px;
+    min-height: 26px;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
 }
 
@@ -776,7 +825,7 @@ button.pane-engine-card {
     border-radius: 999px;
     background-color: @pane_accent;
     color: @pane_accent_fg;
-    font-size: 10.5px;
+    font-size: 0.75rem;
     font-weight: 600;
 }
 
@@ -790,7 +839,7 @@ button.pane-theme-choice.selected {
     background-color: @pane_accent_soft;
     color: @pane_fg;
     font-weight: 600;
-    border-color: @pane_control_border;
+    border-color: @pane_space_ring;
 }
 
 button.pane-welcome-primary {
@@ -800,8 +849,8 @@ button.pane-welcome-primary {
     border: none;
     border-radius: 8px;
     box-shadow: none;
-    padding: 8px 16px;
-    min-height: 34px;
+    padding: 6px 16px;
+    min-height: 26px;
     font-weight: 600;
     transition: background-color 180ms ease-out, opacity 180ms ease-out;
 }
@@ -810,6 +859,10 @@ button.pane-welcome-primary:hover {
     opacity: 0.92;
 }
 
+.pane-tool-page entry,
+.pane-modal entry,
+.pane-inline-popover entry,
+.pane-settings-section entry,
 .pane-settings-content entry,
 .pane-welcome-content entry {
     color: @pane_fg;
@@ -819,8 +872,8 @@ button.pane-welcome-primary:hover {
     box-shadow: none;
     min-height: 32px;
     transition: border-color 180ms ease-out, background-color 180ms ease-out;
-    padding: 4px 8px;
-    border: 1px solid @pane_control_border;
+    padding: 0 12px;
+    border: 1px solid alpha(@pane_fg, 0.28);
 }
 
 .pane-settings-content entry:focus-within,
@@ -863,7 +916,7 @@ button.pane-welcome-primary:hover {
 }
 
 .pane-preview-url-text {
-    font-size: 10px;
+    font-size: 0.714rem;
     color: @pane_fg_muted;
 }
 
@@ -892,7 +945,7 @@ button.pane-welcome-primary:hover {
 }
 
 .pane-preview-tab-text {
-    font-size: 10px;
+    font-size: 0.714rem;
     color: @pane_fg;
 }
 
@@ -956,44 +1009,9 @@ button.pane-welcome-dot.active {
     color: @pane_fg;
 }
 
-.pane-newtab-wallpaper {
-    background-color: @pane_window_bg;
-}
-
 .pane-newtab-wallpaper-scrim {
     background-color: #000000;
     background-image: none;
-}
-
-.pane-custom-tile {
-    min-width: 96px;
-    background-color: @pane_card_bg;
-    border: 1px solid @pane_card_border;
-    background-image: none;
-    box-shadow: none;
-    padding: 4px;
-    border-radius: 8px;
-}
-
-button.pane-custom-tile-open,
-menubutton.pane-custom-tile-add > button {
-    color: @pane_fg;
-    background: transparent;
-    background-image: none;
-    box-shadow: none;
-    border-radius: 8px;
-    padding: 6px 10px;
-    transition: background-color 180ms ease-out;
-    border: 1px dashed @pane_control_border;
-}
-
-menubutton.pane-custom-tile-add > button {
-    border: 1px dashed @pane_card_border;
-}
-
-menubutton.pane-custom-tile-add > button:hover {
-    background-color: @pane_hover_bg;
-    border-color: @pane_fg;
 }
 
 button.pane-accent-choice {
@@ -1014,29 +1032,49 @@ button.pane-accent-choice:hover {
 
 button.pane-accent-choice.selected {
     border-color: @pane_fg;
-    box-shadow: 0 0 0 2px @pane_space_ring;
+    outline: 2px solid @pane_space_ring;
+    outline-offset: 1px;
 }
 
-button.pane-fav-tile {
-    min-width: 48px;
-    min-height: 48px;
+.pane-favorites > flowboxchild, .pane-site-grid > flowboxchild {
+    padding: 0;
+    background-color: transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
+button.pane-fav-tile, button.pane-strip-pin {
+    min-width: 52px;
+    min-height: 52px;
+    color: @pane_fg;
     background-image: none;
     box-shadow: none;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
     padding: 4px;
-    border-radius: 8px;
-    background-color: @pane_card_bg;
-    border: 1px solid @pane_card_border;
+    border-radius: 10px;
+    background-color: transparent;
+    border: 1px solid transparent;
 }
 
-button.pane-fav-tile:hover {
+button.pane-strip-pin {
+    min-width: 32px;
+    min-height: 28px;
+    padding: 0;
+}
+.pane-strip-pin .pane-fav-initial {
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 7px;
+    font-size: 0.857rem;
+}
+
+button.pane-fav-tile:hover, button.pane-strip-pin:hover {
     background-color: @pane_hover_bg;
-    border-color: @pane_control_border;
 }
 
-button.pane-fav-tile.active {
-    background-color: @pane_accent_soft;
-    border: 1px solid @pane_control_border;
+button.pane-fav-tile.active, button.pane-strip-pin.active {
+    background-color: @pane_card_bg;
+    border-color: @pane_card_border;
 }
 
 .pane-section-divider {
@@ -1074,7 +1112,7 @@ button.pane-folder-header:hover {
 
 .pane-split-label {
     font-weight: 600;
-    font-size: 11px;
+    font-size: 0.786rem;
     color: @pane_fg_muted;
 }
 
@@ -1098,7 +1136,7 @@ button.pane-space-btn {
 
 button.pane-space-btn.active {
     background-color: @pane_accent_soft;
-    border: 1px solid @pane_control_border;
+    border: 1px solid @pane_card_border;
     padding: 1px 3px;
 }
 
@@ -1115,11 +1153,11 @@ menubutton.pane-space-badge > button {
     background-image: none;
     border: 1px solid @pane_card_border;
     box-shadow: none;
-    font-size: 12px;
+    font-size: 0.857rem;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
     padding: 4px 12px;
     background-color: @pane_card_bg;
-    min-height: 28px;
+    min-height: 24px;
 }
 
 menubutton.pane-space-badge > button:hover {
@@ -1138,7 +1176,7 @@ menubutton.pane-space-badge > button:hover {
 button.pane-inline-switcher-item {
     border-radius: 8px;
     padding: 5px 8px;
-    font-size: 12px;
+    font-size: 0.857rem;
     background: transparent;
     background-image: none;
     border: none;
@@ -1169,7 +1207,7 @@ button.pane-qs-seg {
     box-shadow: none;
     border-radius: 8px;
     padding: 4px 8px;
-    font-size: 12px;
+    font-size: 0.857rem;
     color: @pane_fg;
     border: 1px solid transparent;
 }
@@ -1182,7 +1220,7 @@ button.pane-qs-seg:hover {
 button.pane-qs-seg.selected {
     color: @pane_fg;
     background-color: @pane_accent_soft;
-    border-color: @pane_control_border;
+    border-color: @pane_card_border;
     font-weight: 700;
 }
 
@@ -1195,7 +1233,7 @@ button.pane-qs-tile {
     border-radius: 8px;
     padding: 4px 8px;
     min-height: 32px;
-    font-size: 13px;
+    font-size: 0.929rem;
     background-color: @pane_card_bg;
 }
 
@@ -1205,7 +1243,7 @@ button.pane-qs-tile:hover {
 
 button.pane-qs-tile.active {
     background-color: @pane_accent_soft;
-    border-color: @pane_control_border;
+    border-color: @pane_card_border;
     color: @pane_fg;
     font-weight: 700;
 }
@@ -1227,7 +1265,7 @@ button.pane-qs-mini:hover {
 }
 
 .pane-qs-mini-label {
-    font-size: 12px;
+    font-size: 0.857rem;
 }
 
 button.pane-qs-icon-btn {
@@ -1244,25 +1282,34 @@ button.pane-qs-icon-btn:hover {
     background-color: @pane_hover_bg;
 }
 
+/* Start Page */
 .pane-newtab {
     color: @pane_fg;
-    background-color: @pane_card_bg;
+    background-color: @pane_window_bg;
     background-image: linear-gradient(to bottom, @pane_newtab_tint, @pane_space_wash);
-    padding: 24px;
 }
 
-.pane-newtab.compact {
-    padding: 12px;
+.pane-horizon { color: @pane_newtab_tint; }
+.pane-newtab-content { padding: 32px 24px; }
+.pane-newtab.compact .pane-newtab-content { padding: 12px; }
+.pane-newtab-footer { padding: 12px 20px; }
+
+.pane-newtab.has-wallpaper .pane-newtab-content {
+    margin: 16px;
+    background-color: alpha(@pane_window_bg, 0.94);
+    border: 1px solid @pane_card_border;
+    border-radius: 20px;
 }
 
-.pane-newtab-title {
-    color: @pane_fg;
-    font-size: 32px;
-    font-weight: 650;
+.pane-newtab-hints {
+    font-size: 0.857rem;
+    color: @pane_fg_muted;
+    border-radius: 12px;
+    padding: 6px 12px;
 }
 
-.pane-newtab.compact .pane-newtab-title {
-    font-size: 20px;
+.pane-newtab.has-wallpaper .pane-newtab-hints {
+    background-color: alpha(@pane_window_bg, 0.94);
 }
 
 entry.pane-newtab-search {
@@ -1270,63 +1317,98 @@ entry.pane-newtab-search {
     background-image: none;
     box-shadow: none;
     transition: background-color 180ms ease-out, border-color 180ms ease-out;
-    min-height: 44px;
-    padding: 0 16px;
-    border-radius: 12px;
-    font-size: 14px;
+    min-height: 48px;
+    padding: 0 20px;
+    border-radius: 16px;
+    font-size: 1.071rem;
     background-color: @pane_card_bg;
-    border: 1px solid @pane_control_border;
+    border: 1px solid alpha(@pane_fg, 0.18);
 }
 
-entry.pane-newtab-search:focus-within {
-    background-color: @pane_card_bg;
-    border-color: @pane_fg;
+.pane-newtab.compact entry.pane-newtab-search {
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 0.929rem;
+}
+entry.pane-newtab-search:focus-within { border-color: @pane_accent; }
+entry.pane-newtab-search image.left { margin-right: 8px; }
+
+.pane-start-header {
+    margin-top: 8px;
+    padding: 0 8px;
+    font-size: 1.286rem;
+    font-weight: 650;
 }
 
-entry.pane-newtab-search image.left {
-    margin-right: 8px;
-}
-
-.pane-topsite-grid {
-    margin-top: 4px;
-}
-
-button.pane-topsite-card {
+button.pane-site-tile, menubutton.pane-custom-tile-add > button, button.pane-start-customize {
     color: @pane_fg;
     background-image: none;
-    border: 1px solid @pane_card_border;
+    background-color: transparent;
+    border: none;
     box-shadow: none;
-    transition: background-color 180ms ease-out, border-color 180ms ease-out;
-    border-radius: 8px;
     padding: 8px;
-    min-width: 100px;
+    border-radius: 12px;
+    transition: background-color 180ms ease-out;
+    font-size: 0.857rem;
+    font-weight: 500;
+}
+
+button.pane-site-tile { min-width: 80px; }
+.pane-newtab.compact button.pane-site-tile { min-width: 56px; padding: 4px; }
+
+button.pane-start-customize {
     background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    min-width: 20px;
+    min-height: 20px;
 }
 
-button.pane-topsite-card:hover {
+button.pane-site-tile:hover, menubutton.pane-custom-tile-add > button:hover {
     background-color: @pane_hover_bg;
-    border-color: @pane_control_border;
 }
 
-.pane-topsite-initial {
-    min-width: 28px;
-    min-height: 28px;
-    border-radius: 999px;
-    background-color: @pane_active_bg;
-    font-weight: 700;
-    font-size: 12px;
+button.pane-start-customize:hover {
+    background-color: mix(@pane_card_bg, @pane_fg, 0.08);
 }
 
-.pane-topsite-title {
-    font-size: 12px;
+button.pane-custom-tile-remove {
+    color: @pane_fg;
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0;
+    opacity: 0;
+    border-radius: 12px;
+    border: 1px solid @pane_card_border;
+    background-color: @pane_card_bg;
+    transition: opacity 180ms ease-out;
+}
+
+.pane-custom-tile:hover button.pane-custom-tile-remove,
+.pane-custom-tile:focus-within button.pane-custom-tile-remove { opacity: 1; }
+
+.pane-site-icon {
+    min-width: 56px;
+    min-height: 56px;
+    border-radius: 15px;
+    background-color: @pane_card_bg;
+    border: 1px solid @pane_card_border;
+    font-size: 1.714rem;
     font-weight: 600;
 }
 
-.pane-topsite-host,
-.pane-newtab-hints {
-    font-size: 12px;
-    color: @pane_fg_muted;
+.pane-newtab.compact .pane-site-icon {
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: 11px;
+    font-size: 1.286rem;
 }
+
+.pane-site-icon.pane-tint-0 { background-color: mix(@pane_card_bg, #398cff, 0.30); }
+.pane-site-icon.pane-tint-1 { background-color: mix(@pane_card_bg, #28ab77, 0.30); }
+.pane-site-icon.pane-tint-2 { background-color: mix(@pane_card_bg, #f0a135, 0.30); }
+.pane-site-icon.pane-tint-3 { background-color: mix(@pane_card_bg, #ee536c, 0.30); }
+.pane-site-icon.pane-tint-4 { background-color: mix(@pane_card_bg, #9866ed, 0.30); }
+.pane-site-icon.pane-tint-5 { background-color: mix(@pane_card_bg, #28afca, 0.30); }
 
 .pane-paned > separator {
     min-width: 6px;
@@ -1368,7 +1450,7 @@ button.pane-mini-action {
 }
 
 .pane-autocomplete {
-    min-width: 440px;
+    min-width: 280px;
     padding: 4px;
 }
 
@@ -1387,7 +1469,7 @@ button.pane-suggestion:hover,
 }
 
 .pane-open-tab-badge {
-    font-size: 10px;
+    font-size: 0.714rem;
     font-weight: 600;
     padding: 2px 7px;
     border-radius: 999px;
@@ -1396,7 +1478,7 @@ button.pane-suggestion:hover,
 }
 
 .pane-download-badge {
-    font-size: 9px;
+    font-size: 0.643rem;
     font-weight: 700;
     padding: 1px 4px;
     border-radius: 999px;
@@ -1422,7 +1504,7 @@ button.pane-download-action {
     box-shadow: none;
     min-height: 24px;
     padding: 2px 9px;
-    font-size: 11px;
+    font-size: 0.786rem;
 }
 
 button.pane-download-action:hover {
@@ -1431,7 +1513,7 @@ button.pane-download-action:hover {
 
 .pane-webapp-title {
     font-weight: 600;
-    font-size: 13px;
+    font-size: 0.929rem;
     color: @pane_fg;
 }
 
@@ -1449,10 +1531,10 @@ entry.pane-address.pane-reader-active {
     border-radius: 3px;
 }
 
-.pane-code-editor {
+.pane-code-editor, .pane-code-editor text {
     font-family: monospace;
-    font-size: 13px;
-    background-color: @pane_surface;
+    font-size: 0.929rem;
+    background-color: @pane_card_bg;
     color: @pane_fg;
 }
 
@@ -1492,7 +1574,7 @@ button.pane-tab-audio:hover {
 .pane-window entry:focus-within,
 .pane-headerbar entry:focus-within,
 .pane-quick-popover button:focus-visible {
-    outline: 2px solid @pane_fg;
+    outline: 2px solid mix(@pane_accent, @pane_fg, 0.5);
     outline-offset: -2px;
 }
 
@@ -1511,12 +1593,13 @@ button.pane-tab-audio:hover {
 .pane-headerbar menubutton.pane-nav-btn > button:active,
 .pane-sidebar button.pane-tab-select:active,
 .pane-quick-popover button:active,
-button.pane-topsite-card:active,
-button.pane-custom-tile-open:hover,
+button.pane-site-tile:active,
 button.pane-rail-btn:active {
     background-color: @pane_active_bg;
 }
 
+.pane-window popover > contents,
+.pane-headerbar popover > contents,
 .pane-quick-popover > contents {
     color: @pane_fg;
     background-color: @pane_window_bg;
@@ -1533,33 +1616,38 @@ button.pane-rail-btn:active {
 }
 
 .pane-qs-heading {
-    font-size: 12px;
+    font-size: 0.857rem;
     padding: 0 4px;
-}
-
-.pane-newtab.has-wallpaper .pane-newtab-content {
-    background-color: @pane_window_bg;
-    border: 1px solid @pane_card_border;
-    border-radius: 12px;
-    padding: 24px;
-}
-
-.pane-newtab.compact.has-wallpaper .pane-newtab-content {
-    padding: 12px;
-}
-
-.pane-newtab.has-wallpaper button.pane-topsite-card:hover {
-    background-color: @pane_card_bg;
-    border-color: @pane_control_border;
 }
 
 /* Tab placement and built-in browser tools */
 .pane-tab-strip {
-  background-color: @pane_sidebar_bg;
-  padding: 4px 8px;
-  border-bottom: 1px solid @pane_card_border;
+    background-color: @pane_window_bg;
+    padding: 4px 8px;
+    border-bottom: 1px solid @pane_card_border;
 }
-.pane-strip-tab { min-height: 32px; }
+
+.pane-tab-row.pane-strip-tab,
+.pane-tab-row.pane-strip-tab:dir(rtl) {
+    min-height: 32px;
+    min-width: 116px;
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+}
+
+.pane-strip-tab .pane-tab-title { font-size: 0.857rem; }
+.pane-strip-tab button.pane-tab-select { padding: 2px 4px; }
+.pane-tab-row.pane-strip-tab.active {
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+    border-color: alpha(@pane_fg, 0.16);
+}
+
+.pane-strip-tab.active .pane-tab-title { font-weight: 600; }
+.pane-strip-tab button.pane-tab-close { margin: 4px 0; }
+.pane-tab-row button.pane-tab-audio { padding: 0; min-height: 24px; min-width: 24px; }
+
 .pane-tab-row.marked {
   background-color: @pane_accent_soft;
   outline: 1px solid @pane_accent;
@@ -1604,7 +1692,7 @@ button.pane-rail-btn:active {
 
 .pane-offline-copy, .pane-offline-copy text {
   font-family: serif;
-  font-size: 18px;
+  font-size: 1.286rem;
   color: @pane_fg;
   background-color: @pane_card_bg;
 }
@@ -1614,3 +1702,91 @@ button.pane-rail-btn:active {
   color: @pane_fg;
 }
 .pane-panel-header { padding: 4px 8px; }
+
+
+.pane-settings-card {
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+    border-radius: 14px;
+    border: 1px solid @pane_card_border;
+    padding: 16px;
+}
+
+.pane-settings-column {
+    padding: 24px;
+    color: @pane_fg;
+}
+
+.pane-internal-page dropdown > button,
+.pane-welcome-page dropdown > button,
+.pane-popup-notice dropdown > button {
+    color: @pane_fg;
+    background-color: @pane_card_bg;
+    background-image: none;
+    box-shadow: none;
+    border: 1px solid alpha(@pane_fg, 0.24);
+    border-radius: 8px;
+    padding: 4px 12px;
+    min-height: 26px;
+}
+
+.pane-internal-page switch:checked,
+.pane-welcome-page switch:checked {
+    background-color: @pane_accent;
+    background-image: none;
+}
+
+.pane-internal-page switch:checked slider,
+.pane-welcome-page switch:checked slider {
+    background-color: @pane_accent_fg;
+    background-image: none;
+}
+
+.pane-preferences-header {
+    color: @pane_fg;
+    background-color: @pane_window_bg;
+    border-bottom: 1px solid @pane_card_border;
+    padding: 12px 16px 8px;
+}
+
+.pane-preferences-header .pane-pref-title {
+    font-size: 1.15rem;
+}
+
+.pane-preferences-header entry.pane-settings-search {
+    margin: 0;
+    border-radius: 10px;
+}
+
+button.pane-category, menubutton.pane-managers > button {
+    background-image: none;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    box-shadow: none;
+    color: @pane_fg_muted;
+    transition: background-color 180ms ease-out, color 180ms ease-out;
+    padding: 6px 8px;
+    min-width: 48px;
+    font-size: 0.85rem;
+    font-weight: 500;
+}
+
+menubutton.pane-managers > button {
+    background-color: @pane_card_bg;
+    border-color: @pane_card_border;
+    padding: 4px 12px;
+    color: @pane_fg;
+}
+
+button.pane-category:hover, menubutton.pane-managers > button:hover {
+    background-color: @pane_hover_bg;
+}
+button.pane-category.active {
+    background-color: @pane_accent_soft;
+    color: @pane_fg;
+    font-weight: 600;
+}
+button.pane-category.active image {
+    color: mix(@pane_accent, @pane_fg, 0.36);
+}

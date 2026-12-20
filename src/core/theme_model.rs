@@ -55,7 +55,7 @@ pub const ACCENT_PRESETS: &[AccentPreset] = &[
     preset!("sand", "Sand", "Warm neutral", (166, 139, 104), true),
     preset!("stone", "Stone", "Balanced gray", (132, 127, 119), false),
     preset!("slate", "Slate", "Blue-gray neutral", (100, 119, 139), true),
-    preset!("blue", "Blue", "Clear everyday blue", (66, 133, 245), true),
+    preset!("blue", "Blue", "Clear everyday blue", (0, 122, 255), true),
     preset!("ocean", "Ocean", "Deep ocean blue", (38, 112, 190), false),
     preset!("sky", "Sky", "Bright open blue", (71, 166, 230), false),
     preset!(
@@ -374,10 +374,10 @@ pub fn resolve_palette_for_profile(
             if theme.surface_intensity == SurfaceIntensity::NoTint {
                 "#f2f2f2"
             } else {
-                "#f0f2f6"
+                "#f5f5f7"
             }
         } else {
-            "#1a1d23"
+            "#1d1d1f"
         }
         .to_string(),
         fg_muted: if is_dark { "#e0e4ec" } else { "#323741" }.to_string(),
@@ -484,8 +484,8 @@ fn base_window_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
         (true, SurfaceIntensity::PureOled) => (0, 0, 0),
         (false, SurfaceIntensity::PureOled) => (255, 255, 255),
         (true, SurfaceIntensity::NoTint) => (23, 23, 23),
-        (true, _) => (23, 25, 29),
-        (false, _) => (244, 245, 247),
+        (true, _) => (28, 28, 30),
+        (false, _) => (245, 245, 247),
     }
 }
 
@@ -496,9 +496,9 @@ fn base_sidebar_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
     match (dark, intensity) {
         (true, SurfaceIntensity::NoTint) => (26, 26, 26),
         (true, SurfaceIntensity::StrongTint) => (17, 21, 28),
-        (true, _) => (28, 31, 36),
+        (true, _) => (34, 34, 37),
         (false, SurfaceIntensity::StrongTint) => (233, 237, 243),
-        (false, _) => (238, 240, 243),
+        (false, _) => (236, 237, 240),
     }
 }
 
@@ -509,7 +509,7 @@ fn base_card_rgb(dark: bool, intensity: SurfaceIntensity) -> (u8, u8, u8) {
     match (dark, intensity) {
         (true, SurfaceIntensity::NoTint) => (31, 31, 31),
         (true, SurfaceIntensity::StrongTint) => (36, 41, 51),
-        (true, _) => (34, 37, 42),
+        (true, _) => (44, 44, 46),
         (false, SurfaceIntensity::StrongTint) => (248, 250, 255),
         (false, _) => (255, 255, 255),
     }
@@ -546,7 +546,7 @@ fn apply_accent(palette: &mut ResolvedPalette, rgb: (u8, u8, u8), intensity: Sur
     }
     .to_string();
     palette.accent_ring = format!("rgba({r}, {g}, {b}, 0.82)");
-    palette.accent_soft = format!("rgba({r}, {g}, {b}, 0.18)");
+    palette.accent_soft = format!("rgba({r}, {g}, {b}, 0.15)");
     let (r, g, b) = safari_surface_tint(rgb, palette.is_dark);
     palette.space_wash = match intensity {
         SurfaceIntensity::NoTint | SurfaceIntensity::PureOled => "transparent".to_string(),
@@ -608,7 +608,7 @@ mod tests {
         let dark_palette = resolve_palette(&oled_dark, SpaceAccent::None, false);
         assert_eq!(dark_palette.window_bg, "#000000");
         assert_eq!(dark_palette.space_wash, "transparent");
-        assert_eq!(dark_palette.fg, "#f0f2f6");
+        assert_eq!(dark_palette.fg, "#f5f5f7");
 
         let oled_light = ThemeSettings {
             mode: ThemeMode::Light,
@@ -617,7 +617,7 @@ mod tests {
         let light_palette = resolve_palette(&oled_light, SpaceAccent::None, true);
         assert_eq!(light_palette.window_bg, "#ffffff");
         assert_eq!(light_palette.space_wash, "transparent");
-        assert_eq!(light_palette.fg, "#1a1d23");
+        assert_eq!(light_palette.fg, "#1d1d1f");
 
         let no_tint = ThemeSettings {
             surface_intensity: SurfaceIntensity::NoTint,

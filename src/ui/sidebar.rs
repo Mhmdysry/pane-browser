@@ -11,6 +11,7 @@ use gtk4::{
 };
 use uuid::Uuid;
 
+use crate::core::internal_url::InternalRoute;
 use crate::core::pins::{PinEntry, PinFolder};
 use crate::core::spaces::{Space, SpaceAccent, SPACE_ICONS};
 use crate::core::splits::TabSplit;
@@ -32,6 +33,8 @@ pub struct SidebarSnapshot {
     pub marked: HashSet<Uuid>,
     pub sleeping: HashSet<Uuid>,
     pub horizontal: bool,
+    pub open_pins: Vec<PinEntry>,
+    pub active_route: Option<InternalRoute>,
     pub spaces: Vec<Space>,
     pub active_space_id: Uuid,
     pub favorites: Vec<PinEntry>,
@@ -48,6 +51,7 @@ pub struct SidebarSnapshot {
 #[derive(Clone)]
 pub struct SidebarCallbacks {
     pub on_tab_action: Rc<dyn Fn(TabAction)>,
+    pub on_open_library: Rc<dyn Fn(InternalRoute)>,
     pub on_new_tab: Rc<dyn Fn()>,
     pub on_select_tab: Rc<dyn Fn(Uuid)>,
     pub on_close_tab: Rc<dyn Fn(Uuid)>,
@@ -288,14 +292,15 @@ impl SidebarView {
         if !snapshot.favorites.is_empty() {
             self.scroll_content.append(&section_label("Favorites"));
             let favorites = FlowBox::new();
-            favorites.set_max_children_per_line(3);
+            favorites.add_css_class("pane-favorites");
+            favorites.set_max_children_per_line(4);
             favorites.set_min_children_per_line(1);
             favorites.set_homogeneous(true);
-            favorites.set_row_spacing(5);
-            favorites.set_column_spacing(5);
+            favorites.set_row_spacing(4);
+            favorites.set_column_spacing(4);
             favorites.set_selection_mode(SelectionMode::None);
             for pin in &snapshot.favorites {
-                let tile = self.favorite_tile(pin, snapshot);
+                let tile = self.favorite_tile(pin, snapshot, None);
                 favorites.insert(&tile, -1);
             }
             self.scroll_content.append(&favorites);
@@ -357,6 +362,13 @@ impl SidebarView {
                 .append(&self.folder_section(folder, snapshot));
         }
 
+        if snapshot.root_pins.is_empty() && snapshot.folders.is_empty() {
+            let hint = Label::new(Some("Right-click a tab to pin it here."));
+            hint.set_wrap(true);
+            hint.set_xalign(0.0);
+            hint.add_css_class("pane-sidebar-hint");
+            self.scroll_content.append(&hint);
+        }
         self.scroll_content.append(&section_divider());
 
         if !snapshot.horizontal {
@@ -387,6 +399,37 @@ impl SidebarView {
                     self.scroll_content
                         .append(&self.split_pill(split, snapshot));
                 }
+            }
+        }
+        if snapshot.horizontal {
+            self.scroll_content.append(&section_label("Library"));
+            for route in [
+                InternalRoute::Bookmarks,
+                InternalRoute::History,
+                InternalRoute::Reading,
+                InternalRoute::Downloads,
+            ] {
+                let button = Button::new();
+                button.set_widget_name(&format!("pane-library-{}", route.url()));
+                button.add_css_class("flat");
+                button.add_css_class("pane-library-item");
+                let selected = snapshot.active_route == Some(route);
+                if selected {
+                    button.add_css_class("active");
+                }
+                button.update_state(&[State::Selected(Some(selected))]);
+                let line = GtkBox::new(Orientation::Horizontal, 12);
+                let icon = if route == InternalRoute::Reading {
+                    "pane-book-open-symbolic"
+                } else {
+                    route.icon_name()
+                };
+                line.append(&icon_image(icon, 16));
+                line.append(&Label::new(Some(route.title())));
+                button.set_child(Some(&line));
+                let open = self.callbacks.on_open_library.clone();
+                button.connect_clicked(move |_| open(route));
+                self.scroll_content.append(&button);
             }
         }
         for space in &snapshot.spaces {
@@ -432,10 +475,20 @@ impl SidebarView {
         }
     }
 
-    fn favorite_tile(&self, pin: &PinEntry, snapshot: &SidebarSnapshot) -> Button {
+    fn favorite_tile(
+        &self,
+        pin: &PinEntry,
+        snapshot: &SidebarSnapshot,
+        strip: Option<&Popover>,
+    ) -> Button {
         let button = Button::new();
         button.add_css_class("flat");
-        button.add_css_class("pane-fav-tile");
+        button.add_css_class(if strip.is_some() {
+            "pane-strip-pin"
+        } else {
+            "pane-fav-tile"
+        });
+        button.update_property(&[Property::Label(&pin.title)]);
         let active = snapshot
             .pin_tabs
             .get(&pin.id)
@@ -455,7 +508,7 @@ impl SidebarView {
             .and_then(|tab| snapshot.favicons.get(&tab.id))
         {
             let icon = gtk4::Image::from_paintable(Some(texture));
-            icon.set_pixel_size(18);
+            icon.set_pixel_size(if strip.is_some() { 16 } else { 24 });
             content.append(&icon);
         } else {
             let initial = pin
@@ -467,6 +520,7 @@ impl SidebarView {
                 .to_string();
             let label = Label::new(Some(&initial));
             label.add_css_class("pane-fav-initial");
+            label.set_halign(Align::Center);
             label.add_css_class(badge_tint_class(&pin.home_url));
             content.append(&label);
         }
@@ -474,7 +528,10 @@ impl SidebarView {
         title.add_css_class("pane-fav-title");
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title.set_width_chars(1);
-        content.append(&title);
+        title.set_max_width_chars(7);
+        if strip.is_none() {
+            content.append(&title);
+        }
         button.set_child(Some(&content));
         {
             let on_activate = self.callbacks.on_activate_pin.clone();
@@ -482,7 +539,7 @@ impl SidebarView {
             button.connect_clicked(move |_| on_activate(pin_id));
         }
         {
-            let view = self.clone_handles();
+            let view = self.menu_handles(strip);
             let pin = pin.clone();
             let pin_tab = snapshot.pin_tabs.get(&pin.id).cloned();
             let folders = snapshot.folders.clone();
@@ -490,7 +547,7 @@ impl SidebarView {
             let root = view.root.clone();
             let popover = view.context_popover.clone();
             attach_context_click(&button, &root, &popover, move || {
-                view.show_pin_context(&pin, pin_tab.as_ref(), true, &folders, &spaces);
+                view.show_pin_context(&pin, pin_tab.as_ref(), pin.is_favorite, &folders, &spaces);
             });
         }
         button
@@ -619,39 +676,77 @@ impl SidebarView {
         section
     }
 
+    fn menu_handles(&self, menu: Option<&Popover>) -> SidebarHandles {
+        let mut view = self.clone_handles();
+        if let Some(menu) = menu {
+            view.context_popover = menu.clone();
+            view.root = menu
+                .parent()
+                .and_then(|w| w.downcast::<GtkBox>().ok())
+                .expect("tab strip menu parent");
+        }
+        view
+    }
+
     pub fn refresh_strip(&self, snapshot: &SidebarSnapshot, strip: &GtkBox, menu: &Popover) {
+        let previous = strip
+            .root()
+            .and_then(|root| root.focus())
+            .filter(|focus| focus.is_ancestor(strip))
+            .map(|focus| focus.widget_name());
         while let Some(child) = strip.first_child() {
             strip.remove(&child);
         }
         if !snapshot.horizontal {
             return;
         }
-        let mut active = None;
+
+        // Pin buttons stay compact. The regular tabs divide the remaining
+        // viewport evenly until the minimum label width requires scrolling.
+        let mut active: Option<gtk4::Widget> = None;
+        for pin in &snapshot.open_pins {
+            let button = self.favorite_tile(pin, snapshot, Some(menu));
+            if button.has_css_class("active") {
+                active = Some(button.clone().upcast());
+            }
+            strip.append(&button);
+        }
+        let tabs = GtkBox::new(Orientation::Horizontal, 4);
+        tabs.set_homogeneous(true);
+        tabs.set_hexpand(true);
+        strip.append(&tabs);
         for tab in &snapshot.regular_tabs {
             let row = self.build_tab_row(tab, snapshot, Some(menu));
-            row.set_size_request(172, -1);
-            row.set_hexpand(false);
             if snapshot.active_tab_id == Some(tab.id) {
-                active = Some(row.downgrade());
+                active = Some(row.clone().upcast());
             }
-            strip.append(&row);
+            tabs.append(&row);
         }
-        if let Some(active) = active {
-            glib::idle_add_local_once(move || {
-                if let Some(row) = active.upgrade() {
-                    if let Some(scroll) = row
-                        .ancestor(ScrolledWindow::static_type())
-                        .and_then(|w| w.downcast::<ScrolledWindow>().ok())
-                    {
-                        let x = row
-                            .parent()
-                            .and_then(|p| row.compute_bounds(&p))
-                            .map_or(0., |r| f64::from(r.x()));
+        if let Some(focus) = previous.and_then(|name| find_named_control(strip.upcast_ref(), &name))
+        {
+            focus.grab_focus();
+        }
+        if let Some(row) = active {
+            let strip = strip.downgrade();
+            row.add_tick_callback(move |row, _| {
+                let Some(strip) = strip.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if row.width() <= 0 {
+                    return glib::ControlFlow::Continue;
+                }
+                if let Some(scroll) = strip
+                    .ancestor(ScrolledWindow::static_type())
+                    .and_then(|w| w.downcast::<ScrolledWindow>().ok())
+                {
+                    if let Some(bounds) = row.compute_bounds(&strip) {
+                        let x = f64::from(bounds.x());
                         scroll
                             .hadjustment()
-                            .clamp_page(x, x + f64::from(row.width()));
+                            .clamp_page(x, x + f64::from(bounds.width()));
                     }
                 }
+                glib::ControlFlow::Break
             });
         }
     }
@@ -689,12 +784,19 @@ impl SidebarView {
         button.set_widget_name(&format!("pane-tab-{}", tab.id));
         button.set_hexpand(true);
         let content = GtkBox::new(Orientation::Horizontal, 8);
-        if let Some(favicon) = snapshot.favicons.get(&tab.id) {
+        if tab.is_loading {
+            let spinner = gtk4::Spinner::new();
+            spinner.set_size_request(16, 16);
+            spinner.start();
+            content.append(&spinner);
+        } else if let Some(favicon) = snapshot.favicons.get(&tab.id) {
             let image = gtk4::Image::from_paintable(Some(favicon));
             image.set_pixel_size(16);
             content.append(&image);
         } else {
-            let fallback_icon = if tab.url.is_empty() {
+            let fallback_icon = if let Some(route) = InternalRoute::parse(&tab.url) {
+                route.icon_name()
+            } else if tab.url.is_empty() {
                 "pane-page-symbolic"
             } else {
                 "pane-globe-symbolic"
@@ -715,6 +817,12 @@ impl SidebarView {
         title.set_hexpand(true);
         title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
         title.set_width_chars(1);
+        title.set_single_line_mode(true);
+        if strip_menu.is_some() {
+            content.set_halign(Align::Center);
+            title.set_hexpand(false);
+            title.set_max_width_chars(32);
+        }
         content.append(&title);
         button.set_child(Some(&content));
         if !tab.url.is_empty() {
@@ -769,14 +877,7 @@ impl SidebarView {
         row.append(&close);
 
         {
-            let mut view = self.clone_handles();
-            if let Some(menu) = strip_menu {
-                view.context_popover = menu.clone();
-                view.root = menu
-                    .parent()
-                    .and_then(|w| w.downcast::<GtkBox>().ok())
-                    .expect("tab strip menu parent");
-            }
+            let view = self.menu_handles(strip_menu);
             let count = if marked { snapshot.marked.len() } else { 1 };
             let tab = tab.clone();
             let spaces = snapshot.spaces.clone();

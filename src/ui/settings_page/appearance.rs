@@ -305,13 +305,13 @@ fn build_custom_theme_editor(
     name.set_placeholder_text(Some("Theme name (e.g. Midnight Slate)"));
     let accent = Entry::new();
     accent.set_placeholder_text(Some("Accent #RRGGBB"));
-    accent.set_text("#4285f5");
+    accent.set_text("#007aff");
     let background = Entry::new();
     background.set_placeholder_text(Some("Window background #RRGGBB"));
-    background.set_text("#17191d");
+    background.set_text("#1c1c1e");
     let surface = Entry::new();
     surface.set_placeholder_text(Some("Card surface #RRGGBB"));
-    surface.set_text("#22252a");
+    surface.set_text("#2c2c2e");
     let dark = gtk4::CheckButton::with_label("Dark base");
     dark.set_active(true);
 
@@ -320,9 +320,16 @@ fn build_custom_theme_editor(
     status.set_halign(Align::Start);
 
     let color_row = GtkBox::new(Orientation::Horizontal, 8);
-    accent.set_hexpand(true);
-    background.set_hexpand(true);
-    surface.set_hexpand(true);
+    for (field, name) in [
+        (&accent, "Accent"),
+        (&background, "Window"),
+        (&surface, "Surface"),
+    ] {
+        field.set_width_chars(9);
+        field.set_hexpand(true);
+        field.set_tooltip_text(Some(name));
+        field.update_property(&[gtk4::accessible::Property::Label(name)]);
+    }
     color_row.append(&accent);
     color_row.append(&background);
     color_row.append(&surface);

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gtk4::accessible::{Property, State};
@@ -9,6 +10,7 @@ use gtk4::{
 use uuid::Uuid;
 
 use crate::core::history::TopSite;
+use crate::core::pins::PinEntry;
 use crate::core::settings::{NewTabLayout, NewTabSettings};
 use crate::core::spaces::Space;
 use crate::ui::icons::{icon_button, icon_image, label_icon_control};
@@ -18,6 +20,9 @@ pub struct NewTabConfig {
     pub spaces: Vec<Space>,
     pub active_space_id: Uuid,
     pub engine_name: String,
+    pub favorites: Vec<PinEntry>,
+    pub favicons: HashMap<String, gtk4::gdk::Texture>,
+    pub private: bool,
     pub top_sites: Vec<TopSite>,
     pub compact: bool,
     pub settings: NewTabSettings,
@@ -31,6 +36,8 @@ pub struct NewTabCallbacks {
     pub on_add_tile: Rc<dyn Fn(String, String)>,
     pub on_remove_tile: Rc<dyn Fn(Uuid)>,
     pub on_switch_space: SwitchSpaceFn,
+    pub on_customize: Rc<dyn Fn()>,
+    pub on_activate_pin: Rc<dyn Fn(Uuid)>,
     pub on_manage_profiles: Rc<dyn Fn()>,
 }
 
@@ -54,7 +61,6 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
     let overlay = Overlay::new();
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
-    let mut has_wallpaper = false;
     let effective_wallpaper = active_space
         .wallpaper_path
         .as_deref()
@@ -67,7 +73,6 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
                 .filter(|p| std::path::Path::new(p).is_file())
         });
     if let Some(path) = effective_wallpaper {
-        has_wallpaper = true;
         root.add_css_class("has-wallpaper");
         let picture = Picture::builder()
             .file(&gtk4::gio::File::for_path(path))
@@ -83,26 +88,19 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         scrim.set_opacity(config.settings.wallpaper_dim);
         scrim.set_can_target(false);
         overlay.add_overlay(&scrim);
+    } else {
+        overlay.set_child(Some(&horizon()));
     }
 
     let content = GtkBox::new(Orientation::Vertical, if config.compact { 12 } else { 16 });
     content.add_css_class("pane-newtab-content");
-    content.set_halign(Align::Center);
     content.set_valign(Align::Center);
     content.set_hexpand(true);
     content.set_vexpand(true);
 
-    let identity = GtkBox::new(Orientation::Horizontal, 12);
-    identity.set_halign(Align::Center);
-    identity.append(&icon_image(
-        "app.pane.Browser",
-        if config.compact { 26 } else { 40 },
-    ));
-    let title = Label::new(Some("Pane"));
-    title.add_css_class("pane-newtab-title");
-    identity.append(&title);
-
-    if !config.compact {
+    if !config.compact && config.settings.layout != NewTabLayout::Focused {
+        let identity = GtkBox::new(Orientation::Horizontal, 8);
+        identity.set_halign(Align::Center);
         let pill_btn = MenuButton::new();
         pill_btn.add_css_class("flat");
         pill_btn.add_css_class("pane-space-badge");
@@ -112,10 +110,15 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         );
 
         let pill_inner = GtkBox::new(Orientation::Horizontal, 6);
-        pill_inner.append(&color_dot(active_space.effective_rgb(), 8));
+        if let Some(rgb) = active_space.effective_rgb() {
+            pill_inner.append(&color_dot(Some(rgb), 8));
+        }
         let pill_icon = icon_image(&active_space.icon_name(), 12);
         pill_inner.append(&pill_icon);
-        pill_inner.append(&Label::new(Some(&active_space.name)));
+        let profile_name = Label::new(Some(&active_space.name));
+        profile_name.set_max_width_chars(24);
+        profile_name.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        pill_inner.append(&profile_name);
         let chev = icon_image("pane-chevron-down-symbolic", 11);
         chev.add_css_class("dim-label");
         pill_inner.append(&chev);
@@ -148,6 +151,8 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
             let lbl = Label::new(Some(&space.name));
             lbl.set_halign(Align::Start);
             lbl.set_hexpand(true);
+            lbl.set_max_width_chars(24);
+            lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
             row.append(&lbl);
             if space.id == config.active_space_id {
                 let badge = Label::new(Some("Active"));
@@ -206,8 +211,11 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
 
         pill_btn.set_popover(Some(&pop));
         identity.append(&pill_btn);
-    }
-    if config.settings.layout != NewTabLayout::Focused {
+        if config.private {
+            let badge = Label::new(Some("Private browsing"));
+            badge.add_css_class("pane-incognito-badge");
+            identity.append(&badge);
+        }
         content.append(&identity);
     }
 
@@ -225,8 +233,9 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         search.set_max_width_chars(28);
     } else {
         search.set_width_chars(12);
-        search.set_max_width_chars(52);
+        search.set_max_width_chars(66);
     }
+    gtk4::prelude::EditableExt::set_alignment(&search, 0.5);
     search.set_placeholder_text(Some(&format!(
         "Search {} or enter an address…",
         config.engine_name
@@ -237,170 +246,62 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
     }
     content.append(&search);
 
+    if config.settings.layout != NewTabLayout::Minimal {
+        let heading = section_header("Favorites");
+        let add = shortcut_editor(callbacks.on_add_tile);
+        let tiles = site_grid(config.compact);
+        for pin in &config.favorites {
+            let button = site_button(config, &pin.title, &pin.home_url);
+            let on_activate = callbacks.on_activate_pin.clone();
+            let id = pin.id;
+            button.connect_clicked(move |_| on_activate(id));
+            tiles.insert(&button, -1);
+        }
+        for tile in &config.settings.custom_tiles {
+            let item = Overlay::new();
+            item.add_css_class("pane-custom-tile");
+            let button = site_button(config, &tile.title, &tile.url);
+            let open = callbacks.on_open_url.clone();
+            let url = tile.url.clone();
+            button.connect_clicked(move |_| open(url.clone()));
+            item.set_child(Some(&button));
+            let remove = icon_button(
+                "pane-close-symbolic",
+                &format!("Remove shortcut: {}", tile.title),
+            );
+            remove.add_css_class("pane-custom-tile-remove");
+            remove.set_halign(Align::End);
+            remove.set_valign(Align::Start);
+            let on_remove = callbacks.on_remove_tile.clone();
+            let id = tile.id;
+            remove.connect_clicked(move |_| on_remove(id));
+            item.add_overlay(&remove);
+            tiles.insert(&item, -1);
+        }
+        if tiles.first_child().is_some() {
+            heading.append(&add);
+            content.append(&heading);
+            content.append(&tiles);
+        } else {
+            add.set_halign(Align::Center);
+            content.append(&add);
+        }
+    }
+
     if config.settings.layout == NewTabLayout::Balanced
         && config.settings.show_top_sites
         && !config.top_sites.is_empty()
     {
-        let sites = FlowBox::new();
-        sites.add_css_class("pane-topsite-grid");
-        sites.set_halign(Align::Center);
-        sites.set_max_children_per_line(if config.compact { 1 } else { 4 });
-        sites.set_min_children_per_line(1);
-        sites.set_selection_mode(SelectionMode::None);
-        sites.set_homogeneous(true);
-        sites.set_row_spacing(8);
-        sites.set_column_spacing(8);
+        content.append(&section_header("Frequently visited"));
+        let sites = site_grid(config.compact);
         for site in &config.top_sites {
-            let tile = Button::new();
-            tile.add_css_class("flat");
-            tile.add_css_class("pane-topsite-card");
-            tile.set_tooltip_text(Some(&site.url));
-            let tile_content = GtkBox::new(Orientation::Horizontal, 12);
-            let initial = site
-                .host
-                .chars()
-                .find(|character| character.is_ascii_alphanumeric())
-                .unwrap_or('?')
-                .to_ascii_uppercase();
-            let badge = Label::new(Some(&initial.to_string()));
-            badge.add_css_class("pane-topsite-initial");
-            badge.add_css_class(badge_tint_class(&site.host));
-            tile_content.append(&badge);
-            let labels = GtkBox::new(Orientation::Vertical, 2);
-            let title = Label::new(Some(&site.title));
-            title.add_css_class("pane-topsite-title");
-            title.set_halign(Align::Start);
-            title.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            if config.compact {
-                title.set_max_width_chars(18);
-            }
-            let host = Label::new(Some(&site.host));
-            host.add_css_class("pane-topsite-host");
-            host.set_halign(Align::Start);
-            host.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            if config.compact {
-                host.set_max_width_chars(18);
-            }
-            labels.append(&title);
-            labels.append(&host);
-            tile_content.append(&labels);
-            tile.set_child(Some(&tile_content));
-            {
-                let on_open_url = callbacks.on_open_url.clone();
-                let url = site.url.clone();
-                tile.connect_clicked(move |_| on_open_url(url.clone()));
-            }
-            sites.insert(&tile, -1);
+            let button = site_button(config, &site.title, &site.url);
+            let open = callbacks.on_open_url.clone();
+            let url = site.url.clone();
+            button.connect_clicked(move |_| open(url.clone()));
+            sites.insert(&button, -1);
         }
         content.append(&sites);
-    }
-
-    if config.settings.layout != NewTabLayout::Minimal {
-        let tiles = FlowBox::new();
-        tiles.add_css_class("pane-custom-tile-grid");
-        tiles.set_halign(Align::Center);
-        tiles.set_max_children_per_line(if config.compact { 1 } else { 4 });
-        tiles.set_selection_mode(SelectionMode::None);
-        tiles.set_row_spacing(8);
-        tiles.set_column_spacing(8);
-        for tile in &config.settings.custom_tiles {
-            let tile_row = GtkBox::new(Orientation::Horizontal, 4);
-            tile_row.add_css_class("pane-custom-tile");
-            let tile_button = Button::new();
-            let label = Label::new(Some(&tile.title));
-            label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-            label.set_width_chars(1);
-            label.set_max_width_chars(18);
-            tile_button.set_child(Some(&label));
-            tile_button.add_css_class("flat");
-            tile_button.add_css_class("pane-custom-tile-open");
-            tile_button.set_tooltip_text(Some(&tile.url));
-            {
-                let on_open_url = callbacks.on_open_url.clone();
-                let url = tile.url.clone();
-                tile_button.connect_clicked(move |_| on_open_url(url.clone()));
-            }
-            let remove = icon_button(
-                "pane-trash-symbolic",
-                &format!("Remove shortcut: {}", tile.title),
-            );
-            remove.add_css_class("pane-custom-tile-remove");
-            {
-                let on_remove_tile = callbacks.on_remove_tile.clone();
-                let id = tile.id;
-                remove.connect_clicked(move |_| on_remove_tile(id));
-            }
-            tile_row.append(&tile_button);
-            tile_row.append(&remove);
-            tiles.insert(&tile_row, -1);
-        }
-        let add = MenuButton::new();
-        add.add_css_class("flat");
-        add.add_css_class("pane-custom-tile-add");
-        add.set_label("+ Add Shortcut");
-        let editor = GtkBox::new(Orientation::Vertical, 8);
-        editor.set_margin_top(12);
-        editor.set_margin_bottom(12);
-        editor.set_margin_start(12);
-        editor.set_margin_end(12);
-        let title = Entry::new();
-        title.set_placeholder_text(Some("Title"));
-        title.update_property(&[Property::Label("Shortcut title")]);
-        let url = Entry::new();
-        url.set_placeholder_text(Some("https://example.com"));
-        url.update_property(&[Property::Label("Shortcut address")]);
-        let save = Button::with_label("Add");
-        save.add_css_class("flat");
-        save.add_css_class("pane-welcome-primary");
-        save.set_sensitive(false);
-        for entry in [&title, &url] {
-            let title = title.downgrade();
-            let url = url.downgrade();
-            let save = save.downgrade();
-            entry.connect_changed(move |_| {
-                if let (Some(title), Some(url), Some(save)) =
-                    (title.upgrade(), url.upgrade(), save.upgrade())
-                {
-                    save.set_sensitive(
-                        !title.text().trim().is_empty() && !url.text().trim().is_empty(),
-                    );
-                }
-            });
-        }
-        {
-            let on_add_tile = callbacks.on_add_tile.clone();
-            let title = title.clone();
-            let url = url.clone();
-            let menu = add.clone();
-            save.connect_clicked(move |_| {
-                if title.text().trim().is_empty() || url.text().trim().is_empty() {
-                    return;
-                }
-                on_add_tile(title.text().to_string(), url.text().to_string());
-                title.set_text("");
-                url.set_text("");
-                menu.popdown();
-            });
-        }
-        editor.append(&title);
-        editor.append(&url);
-        editor.append(&save);
-        let popover = Popover::new();
-        popover.set_child(Some(&editor));
-        add.set_popover(Some(&popover));
-        tiles.insert(&add, -1);
-        content.append(&tiles);
-    }
-
-    if !config.compact && config.settings.show_hints {
-        let hints = Label::new(Some(
-            "Ctrl+L Address  ·  Ctrl+T New Tab  ·  Ctrl+Shift+D Split  ·  Alt+1–9 Profiles",
-        ));
-        hints.add_css_class("pane-newtab-hints");
-        hints.set_wrap(true);
-        hints.set_max_width_chars(64);
-        hints.set_justify(gtk4::Justification::Center);
-        content.append(&hints);
     }
 
     let content_scroll = ScrolledWindow::builder()
@@ -410,14 +311,205 @@ pub fn build_new_tab_view(config: &NewTabConfig, callbacks: NewTabCallbacks) -> 
         .min_content_width(0)
         .hexpand(true)
         .vexpand(true)
-        .child(&content)
+        .child(&crate::ui::clamp::centered(
+            &content,
+            if config.compact { 408 } else { 680 },
+        ))
         .build();
-
-    if has_wallpaper {
-        overlay.add_overlay(&content_scroll);
-    } else {
-        overlay.set_child(Some(&content_scroll));
+    let foreground = GtkBox::new(Orientation::Vertical, 0);
+    foreground.append(&content_scroll);
+    let footer = GtkBox::new(Orientation::Horizontal, 8);
+    footer.add_css_class("pane-newtab-footer");
+    if !config.compact && config.settings.show_hints {
+        let hints = Label::new(Some(
+            "Ctrl+L  Address     Ctrl+T  New tab     Ctrl+Shift+D  Split view",
+        ));
+        hints.add_css_class("pane-newtab-hints");
+        hints.set_halign(Align::Center);
+        hints.set_wrap(true);
+        hints.set_justify(gtk4::Justification::Center);
+        hints.set_hexpand(true);
+        hints.set_margin_start(36);
+        footer.append(&hints);
     }
+    let customize = icon_button("pane-sliders-symbolic", "Customize Start Page");
+    customize.add_css_class("pane-start-customize");
+    customize.set_hexpand(config.compact || !config.settings.show_hints);
+    customize.set_halign(Align::End);
+    customize.set_valign(Align::Center);
+    customize.connect_clicked(move |_| (callbacks.on_customize)());
+    footer.append(&customize);
+    foreground.append(&footer);
+    overlay.add_overlay(&foreground);
     root.append(&overlay);
     root
+}
+
+fn section_header(title: &str) -> GtkBox {
+    let heading = GtkBox::new(Orientation::Horizontal, 8);
+    heading.add_css_class("pane-start-header");
+    let label = Label::new(Some(title));
+    label.set_hexpand(true);
+    label.set_halign(Align::Start);
+    label.set_wrap(true);
+    heading.append(&label);
+    heading
+}
+
+fn site_grid(compact: bool) -> FlowBox {
+    let grid = FlowBox::new();
+    grid.add_css_class("pane-site-grid");
+    grid.set_max_children_per_line(if compact { 3 } else { 6 });
+    grid.set_min_children_per_line(1);
+    grid.set_selection_mode(SelectionMode::None);
+    grid.set_homogeneous(true);
+    grid.set_row_spacing(8);
+    grid.set_column_spacing(8);
+    grid.set_halign(Align::Start);
+    grid
+}
+
+fn site_button(config: &NewTabConfig, title: &str, url: &str) -> Button {
+    let button = Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("pane-site-tile");
+    let title = if title.trim().is_empty() { url } else { title };
+    button.set_tooltip_text(Some(&format!("{title}\n{url}")));
+    button.update_property(&[Property::Label(title)]);
+    let body = GtkBox::new(Orientation::Vertical, 8);
+    let badge = GtkBox::new(Orientation::Vertical, 0);
+    badge.set_halign(Align::Center);
+    badge.add_css_class("pane-site-icon");
+    if let Some(texture) = config.favicons.get(url) {
+        let icon = gtk4::Image::from_paintable(Some(texture));
+        icon.set_pixel_size(if config.compact { 20 } else { 32 });
+        icon.set_vexpand(true);
+        badge.append(&icon);
+    } else {
+        let initial = title
+            .chars()
+            .find(|ch| ch.is_alphanumeric())
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string();
+        let letter = Label::new(Some(&initial));
+        letter.set_vexpand(true);
+        badge.add_css_class(badge_tint_class(url));
+        badge.append(&letter);
+    }
+    body.append(&badge);
+    let label = Label::new(Some(title));
+    label.set_single_line_mode(true);
+    label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    label.set_max_width_chars(if config.compact { 7 } else { 11 });
+    body.append(&label);
+    button.set_child(Some(&body));
+    button
+}
+
+fn shortcut_editor(on_add_tile: Rc<dyn Fn(String, String)>) -> MenuButton {
+    let add = MenuButton::new();
+    add.add_css_class("flat");
+    add.add_css_class("pane-custom-tile-add");
+    let row = GtkBox::new(Orientation::Horizontal, 4);
+    row.append(&icon_image("pane-plus-symbolic", 14));
+    row.append(&Label::new(Some("Add shortcut")));
+    add.set_child(Some(&row));
+    let editor = GtkBox::new(Orientation::Vertical, 8);
+    editor.set_margin_top(12);
+    editor.set_margin_bottom(12);
+    editor.set_margin_start(12);
+    editor.set_margin_end(12);
+    let title = Entry::new();
+    title.set_placeholder_text(Some("Title"));
+    title.update_property(&[Property::Label("Shortcut title")]);
+    let url = Entry::new();
+    url.set_placeholder_text(Some("https://example.com"));
+    url.update_property(&[Property::Label("Shortcut address")]);
+    let save = Button::with_label("Add");
+    save.add_css_class("flat");
+    save.add_css_class("pane-welcome-primary");
+    save.set_sensitive(false);
+    for entry in [&title, &url] {
+        let title = title.downgrade();
+        let url = url.downgrade();
+        let save = save.downgrade();
+        entry.connect_changed(move |_| {
+            if let (Some(title), Some(url), Some(save)) =
+                (title.upgrade(), url.upgrade(), save.upgrade())
+            {
+                save.set_sensitive(
+                    !title.text().trim().is_empty() && !url.text().trim().is_empty(),
+                );
+            }
+        });
+    }
+    {
+        let title = title.clone();
+        let url = url.clone();
+        let menu = add.downgrade();
+        save.connect_clicked(move |_| {
+            if title.text().trim().is_empty() || url.text().trim().is_empty() {
+                return;
+            }
+            on_add_tile(title.text().to_string(), url.text().to_string());
+            title.set_text("");
+            url.set_text("");
+            if let Some(menu) = menu.upgrade() {
+                menu.popdown();
+            }
+        });
+    }
+    editor.append(&title);
+    editor.append(&url);
+    editor.append(&save);
+    let popover = Popover::new();
+    popover.set_child(Some(&editor));
+    add.set_popover(Some(&popover));
+    add
+}
+
+/// Translucent folds use the live profile tint. A transparent tint leaves the
+/// canvas untouched for neutral and OLED themes.
+fn horizon() -> gtk4::DrawingArea {
+    let art = gtk4::DrawingArea::builder()
+        .accessible_role(gtk4::AccessibleRole::Presentation)
+        .can_target(false)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    art.add_css_class("pane-horizon");
+    art.set_draw_func(|area, cr, width, height| {
+        let tint = area.color();
+        let strength = (f64::from(tint.alpha()) * 4.0).min(0.32);
+        if strength == 0.0 || width <= 0 || height <= 0 {
+            return;
+        }
+        let (r, g, b) = (
+            f64::from(tint.red()),
+            f64::from(tint.green()),
+            f64::from(tint.blue()),
+        );
+        cr.scale(f64::from(width), f64::from(height));
+        for (start, c1, c2, end, reverse) in [
+            (0.50, 0.94, 0.56, 0.87, false),
+            (0.92, 0.65, 1.02, 0.47, true),
+            (0.65, 0.56, 1.12, 0.76, false),
+            (0.97, 0.64, 1.04, 0.64, true),
+        ] {
+            cr.move_to(0., start);
+            cr.curve_to(0.36, c1, 0.64, c2, 1., end);
+            cr.line_to(1., 1.);
+            cr.line_to(0., 1.);
+            cr.close_path();
+            let x = if reverse { 1. } else { 0. };
+            let wash = gtk4::cairo::LinearGradient::new(x, 0.6, 1. - x, 0.95);
+            wash.add_color_stop_rgba(0., r, g, b, strength);
+            wash.add_color_stop_rgba(0.55, r, g, b, 0.);
+            wash.add_color_stop_rgba(1., r, g, b, strength * 0.55);
+            let _ = cr.set_source(&wash);
+            let _ = cr.fill();
+        }
+    });
+    art
 }

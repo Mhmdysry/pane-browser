@@ -186,6 +186,7 @@ impl SplitStage {
                 None
             }
         };
+        stage_box.remove_css_class("split");
         stage_box.append(&card);
         let mut inner = self.inner.borrow_mut();
         inner.cards_by_tab.insert(tab_id, card.clone());
@@ -297,6 +298,7 @@ impl SplitStage {
             SplitAxis::Vertical => Orientation::Vertical,
         };
         let tree = build_paned_tree(&cards, orientation, &mut paneds);
+        stage_box.add_css_class("split");
         stage_box.append(&tree);
         self.inner.borrow_mut().mounted = mounted;
         self.inner.borrow_mut().cards_by_tab = cards_by_tab;

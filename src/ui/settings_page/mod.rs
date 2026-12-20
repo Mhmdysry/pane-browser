@@ -335,7 +335,7 @@ pub fn build_settings_page(
         blocked_site,
     } = callbacks;
     let draft = Rc::new(RefCell::new(settings));
-    let root = GtkBox::new(Orientation::Horizontal, 0);
+    let root = GtkBox::new(Orientation::Vertical, 0);
     root.add_css_class("pane-internal-page");
     root.set_hexpand(true);
     root.set_vexpand(true);
@@ -402,8 +402,14 @@ pub fn build_settings_page(
         };
     }
 
-    let rail = GtkBox::new(Orientation::Vertical, 4);
-    rail.add_css_class("pane-settings-rail");
+    let toolbar = GtkBox::new(Orientation::Vertical, 8);
+    toolbar.add_css_class("pane-preferences-header");
+    let tools = GtkBox::new(Orientation::Horizontal, 12);
+    let page_title = Label::new(Some("Settings"));
+    page_title.add_css_class("pane-pref-title");
+    page_title.set_hexpand(true);
+    page_title.set_halign(Align::Start);
+    tools.append(&page_title);
 
     let search_entry = Entry::new();
     search_entry.add_css_class("pane-settings-search");
@@ -414,14 +420,12 @@ pub fn build_settings_page(
     search_entry.set_icon_activatable(EntryIconPosition::Primary, false);
     search_entry.set_icon_activatable(EntryIconPosition::Secondary, true);
     search_entry.set_icon_tooltip_text(EntryIconPosition::Secondary, Some("Clear search"));
-    rail.append(&search_entry);
+    search_entry.set_width_chars(12);
+    search_entry.set_max_width_chars(26);
+    tools.append(&search_entry);
 
-    let rail_heading = Label::new(Some("Preferences"));
-    rail_heading.add_css_class("pane-section-label");
-    rail_heading.set_halign(Align::Start);
-    rail_heading.set_margin_top(8);
-    rail.append(&rail_heading);
-
+    let rail = GtkBox::new(Orientation::Horizontal, 4);
+    rail.set_halign(Align::Center);
     let mut rail_buttons = Vec::new();
     for (title, icon, target_route) in [
         (
@@ -440,7 +444,7 @@ pub fn build_settings_page(
             InternalRoute::SettingsProfiles,
         ),
         (
-            "Layout & Tabs",
+            "Layout",
             "pane-layout-symbolic",
             InternalRoute::SettingsLayout,
         ),
@@ -465,12 +469,13 @@ pub fn build_settings_page(
             InternalRoute::SettingsSync,
         ),
         (
-            "Backup & Advanced",
+            "Advanced",
             "pane-restore-symbolic",
             InternalRoute::SettingsBackup,
         ),
     ] {
-        let button = rail_nav_button(title, icon, route == target_route);
+        let button = category_button(title, icon, route == target_route);
+        button.set_tooltip_text(Some(target_route.title()));
         button.update_state(&[gtk4::accessible::State::Selected(Some(
             route == target_route,
         ))]);
@@ -487,19 +492,13 @@ pub fn build_settings_page(
         rail.append(&button);
     }
 
-    let spacer = GtkBox::new(Orientation::Vertical, 0);
-    spacer.set_vexpand(true);
-    rail.append(&spacer);
-
-    let div = GtkBox::new(Orientation::Horizontal, 0);
-    div.add_css_class("pane-section-divider");
-    rail.append(&div);
-
-    let mgr_heading = Label::new(Some("Managers"));
-    mgr_heading.add_css_class("pane-section-label");
-    mgr_heading.set_halign(Align::Start);
-    rail.append(&mgr_heading);
-
+    let managers = gtk4::MenuButton::new();
+    managers.add_css_class("flat");
+    managers.add_css_class("pane-managers");
+    managers.set_label("Library");
+    let popover = gtk4::Popover::new();
+    let menu = GtkBox::new(Orientation::Vertical, 4);
+    menu.add_css_class("pane-context-menu");
     for (title, icon, target_route) in [
         (
             "Shield Rules",
@@ -527,21 +526,35 @@ pub fn build_settings_page(
             InternalRoute::Vault,
         ),
     ] {
-        let button = rail_nav_button(title, icon, false);
-        button.connect_clicked({
-            let on_route = on_route.clone();
-            let url = target_route.url().to_string();
-            move |_| on_route(url.clone())
+        let button = Button::new();
+        button.add_css_class("flat");
+        button.add_css_class("pane-context-item");
+        let line = GtkBox::new(Orientation::Horizontal, 8);
+        line.append(&icon_image(icon, 16));
+        line.append(&Label::new(Some(title)));
+        button.set_child(Some(&line));
+        let open = on_route.clone();
+        let pop = popover.downgrade();
+        button.connect_clicked(move |_| {
+            if let Some(pop) = pop.upgrade() {
+                pop.popdown();
+            }
+            open(target_route.url().to_owned());
         });
-        rail.append(&button);
+        menu.append(&button);
     }
+    popover.set_child(Some(&menu));
+    managers.set_popover(Some(&popover));
+    tools.append(&managers);
+    toolbar.append(&crate::ui::clamp::centered(&tools, 744));
     let rail_scroll = ScrolledWindow::builder()
-        .hscrollbar_policy(gtk4::PolicyType::Never)
-        .vscrollbar_policy(gtk4::PolicyType::Automatic)
-        .propagate_natural_width(true)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_height(true)
         .child(&rail)
         .build();
-    root.append(&rail_scroll);
+    toolbar.append(&rail_scroll);
+    root.append(&toolbar);
 
     let stack = Stack::new();
     stack.set_hexpand(true);
@@ -551,7 +564,7 @@ pub fn build_settings_page(
 
     let general_content = build_page_container(
         "General",
-        Some("Startup, compact navigation spacing, download defaults, and quick workspace links."),
+        Some("Choose how Pane opens and where downloads go."),
     );
     append_general(
         &general_content,
@@ -565,14 +578,14 @@ pub fn build_settings_page(
 
     let appearance_content = build_page_container(
         InternalRoute::SettingsAppearance.title(),
-        Some("Theme mode, neutral #171717 charcoal or OLED surfaces, accent colors, and Dusk web dark mode."),
+        Some("Choose a theme, accent color and how websites appear at night."),
     );
     appearance_content.append(&appearance::build(&draft, on_change.clone()));
     stack.add_named(&wrap_scroller(&appearance_content), Some("appearance"));
 
     let profiles_content = build_page_container(
         InternalRoute::SettingsProfiles.title(),
-        Some("Create profiles with calibrated Safari hues, tint strength, Start Page wallpapers, and isolated logins."),
+        Some("Give each profile its own colors, wallpaper and sign-ins."),
     );
     profiles_content.append(&profiles_tab::build(profiles_tab::ProfilesTabCallbacks {
         spaces,
@@ -587,7 +600,7 @@ pub fn build_settings_page(
 
     let layout_content = build_page_container(
         InternalRoute::SettingsLayout.title(),
-        Some("Sidebar placement, Start Page layout density, custom shortcuts, and HeaderBar toolbar items."),
+        Some("Arrange the sidebar, customize your Start Page and choose toolbar buttons."),
     );
     layout_content.append(&layout_tab::build(&draft, on_change.clone()));
     stack.add_named(&wrap_scroller(&layout_content), Some("layout"));
@@ -601,7 +614,7 @@ pub fn build_settings_page(
 
     let privacy_content = build_page_container(
         InternalRoute::SettingsPrivacy.title(),
-        Some("Tracking protection, Shield defaults, HTTPS-Only enforcement, and browsing data erasure."),
+        Some("Manage tracking protection, secure connections and browsing data."),
     );
     privacy_content.append(&privacy_tab::build(
         &draft,
@@ -614,7 +627,7 @@ pub fn build_settings_page(
 
     let websites_content = build_page_container(
         InternalRoute::SettingsWebsites.title(),
-        Some("Inspect Curtain hidden elements, Dusk site pauses, and per-site zoom overrides."),
+        Some("Review hidden items, dark mode exceptions and zoom levels for each website."),
     );
     websites_content.append(&websites_tab::build(
         &draft,
@@ -627,7 +640,7 @@ pub fn build_settings_page(
 
     let sync_content = build_page_container(
         InternalRoute::SettingsSync.title(),
-        Some("Local Password Vault, peer-to-peer CRDT folder sync, and opt-in Coding Agent MCP."),
+        Some("Manage saved passwords, folder sync and local AI tools."),
     );
     sync_content.append(&sync_tab::build(
         &draft,
@@ -647,7 +660,7 @@ pub fn build_settings_page(
 
     let advanced_content = build_page_container(
         "Backup & Advanced",
-        Some("Encrypted portable .panebackup archives, plain JSON config transfer, and translation endpoints."),
+        Some("Back up your data, transfer settings and choose a translation service."),
     );
     append_backup(
         &advanced_content,
@@ -890,7 +903,6 @@ pub(super) fn pref_row(
 fn build_page_container(title: &str, subtitle: Option<&str>) -> GtkBox {
     let content = GtkBox::new(Orientation::Vertical, 16);
     content.add_css_class("pane-settings-content");
-    content.set_halign(Align::Center);
     content.set_hexpand(true);
 
     let header = GtkBox::new(Orientation::Vertical, 4);
@@ -904,6 +916,7 @@ fn build_page_container(title: &str, subtitle: Option<&str>) -> GtkBox {
         lead.add_css_class("pane-settings-subtitle");
         lead.set_halign(Align::Start);
         lead.set_wrap(true);
+        lead.set_xalign(0.0);
         header.append(&lead);
     }
     content.append(&header);
@@ -915,21 +928,20 @@ fn wrap_scroller(child: &GtkBox) -> ScrolledWindow {
     scroller.set_hexpand(true);
     scroller.set_vexpand(true);
     scroller.set_policy(gtk4::PolicyType::Automatic, gtk4::PolicyType::Automatic);
-    scroller.set_child(Some(child));
+    scroller.set_child(Some(&crate::ui::clamp::centered(child, 792)));
     scroller
 }
 
-fn rail_nav_button(title: &str, icon: &str, active: bool) -> Button {
+fn category_button(title: &str, icon: &str, active: bool) -> Button {
     let button = Button::new();
     button.add_css_class("flat");
-    button.add_css_class("pane-rail-btn");
+    button.add_css_class("pane-category");
     if active {
         button.add_css_class("active");
     }
-    let row = GtkBox::new(Orientation::Horizontal, 8);
-    row.append(&icon_image(icon, 16));
+    let row = GtkBox::new(Orientation::Vertical, 4);
+    row.append(&icon_image(icon, 20));
     let label = Label::new(Some(title));
-    label.set_halign(Align::Start);
     label.set_hexpand(true);
     row.append(&label);
     button.set_child(Some(&row));

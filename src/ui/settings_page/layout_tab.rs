@@ -64,13 +64,13 @@ pub(super) fn build(draft: &SettingsDraft, on_change: Rc<dyn Fn(Settings)>) -> G
             }
         });
     }
-    root.append(&section("New Tab layout", layouts));
+    root.append(&section("Start Page layout", layouts));
 
     let options = GtkBox::new(Orientation::Vertical, 4);
     for (label, current, update) in [
         ("Show Top Sites", settings.new_tab.show_top_sites, 0_u8),
         ("Show keyboard hints", settings.new_tab.show_hints, 1_u8),
-        ("Compact HeaderBar", settings.toolbar.compact_header, 2_u8),
+        ("Compact toolbar", settings.toolbar.compact_header, 2_u8),
     ] {
         let toggle = gtk4::CheckButton::with_label(label);
         toggle.set_active(current);
