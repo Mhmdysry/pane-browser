@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use url::Url;
 use uuid::Uuid;
+use zeroize::Zeroize;
 
 const VAULT_MAGIC: &str = "pane-vault-v1";
 const KDF_ITERATIONS: u32 = 210_000;
@@ -387,6 +388,9 @@ pub fn origin_for_url(raw_url: &str) -> Option<String> {
     if scheme != "http" && scheme != "https" {
         return None;
     }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
     let host = parsed.host_str()?.to_ascii_lowercase();
     if host.is_empty() {
         return None;
@@ -569,13 +573,7 @@ fn pick_byte(pool: &[u8]) -> u8 {
 }
 
 fn zero_string(value: &mut String) {
-    // Overwrite backing buffer bytes before clearing length.
-    unsafe {
-        for b in value.as_bytes_mut() {
-            *b = 0;
-        }
-    }
-    value.clear();
+    value.zeroize();
 }
 
 fn unix_now() -> u64 {
@@ -673,6 +671,21 @@ mod tests {
             .expect("reopen with passphrase");
         let matches = reopened.matching_origins("https://github.com/settings/profile");
         assert_eq!(matches.len(), 1);
+        for other in [
+            "https://github.com:8080",
+            "https://github.com.evil.example",
+            "http://github.com",
+            "https://login.github.com",
+            "https://user@github.com",
+        ] {
+            assert!(reopened.matching_origins(other).is_empty());
+        }
+        assert_eq!(
+            reopened
+                .matching_origins("https://github.com:443/path")
+                .len(),
+            1
+        );
         assert_eq!(matches[0].origin, "https://github.com");
         assert_eq!(matches[0].username, "alice@example.com");
         assert_eq!(

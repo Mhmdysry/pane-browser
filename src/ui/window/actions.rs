@@ -29,6 +29,7 @@ commands! {
     Reading, "Reading list", "Ctrl+Shift+O";
     Devices, "Tabs on other devices", "";
     Import, "Import from a browser", "";
+    Passkeys, "Passkeys", "";
     Tools, "Browsing tools", "";
     Shortcuts, "Keyboard shortcuts", "";
     Tasks, "Task manager", "Shift+Escape";
@@ -61,6 +62,7 @@ commands! {
     Translate, "Translate page", "Ctrl+Shift+L";
     Hide, "Hide distracting items", "Ctrl+Shift+H";
     Shield, "Shield rules", "";
+    Fill, "Fill saved login", "Ctrl+Shift+F";
     Vault, "Password vault", "";
     Scripts, "Userscripts", "";
     Ai, "Local AI panel", "Ctrl+Shift+A";
@@ -209,6 +211,7 @@ impl BrowserController {
             Tools => self.open_settings_tab("pane://tools"),
             Devices => self.open_settings_tab("pane://devices"),
             Import => self.open_settings_tab("pane://import"),
+            Passkeys => self.open_settings_tab("pane://passkeys"),
             History => self.open_settings_tab("pane://history"),
             Video => self.picture_in_picture(),
             Panel => self.toggle_panel(),
@@ -262,6 +265,7 @@ impl BrowserController {
             Translate => self.toggle_translation_bar(),
             Hide => self.start_curtain_picker(),
             Shield => self.open_settings_tab("pane://shield"),
+            Fill => self.handle_site_info_vault_action(),
             Vault => self.open_settings_tab("pane://vault"),
             Scripts => self.open_settings_tab("pane://scripts"),
             Ai => self.toggle_ai_panel(),

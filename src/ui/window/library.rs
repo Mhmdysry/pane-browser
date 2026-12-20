@@ -190,6 +190,10 @@ impl BrowserController {
                 Command::Import,
                 "Preview bookmarks and history from another browser.",
             ),
+            (
+                Command::Passkeys,
+                "View or remove passkeys on a FIDO2 security key.",
+            ),
             (Command::Reading, "Read saved articles offline."),
             (
                 Command::Shortcuts,

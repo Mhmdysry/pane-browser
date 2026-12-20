@@ -52,6 +52,7 @@ pub struct WebViewCallbacks {
     pub on_gm_message: GmMessageFn,
     pub on_curtain_message: GmMessageFn,
     pub on_vault_capture: GmMessageFn,
+    pub enable_vault: bool,
     pub userscripts: Vec<Userscript>,
 }
 
@@ -130,6 +131,7 @@ pub fn apply_user_content_scripts(
     manager: &UserContentManager,
     privacy: &PrivacySettings,
     userscripts: &[Userscript],
+    enable_vault: bool,
 ) {
     manager.remove_all_scripts();
 
@@ -144,14 +146,17 @@ pub fn apply_user_content_scripts(
     );
     manager.add_script(&media_script);
 
-    let vault_script = UserScript::new(
-        VAULT_FORM_CAPTURE_SCRIPT,
-        UserContentInjectedFrames::AllFrames,
-        UserScriptInjectionTime::End,
-        &[],
-        &[],
-    );
-    manager.add_script(&vault_script);
+    if enable_vault {
+        let vault_script = UserScript::for_world(
+            include_str!("login.js"),
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            VAULT_WORLD,
+            &[],
+            &[],
+        );
+        manager.add_script(&vault_script);
+    }
 
     for script in userscripts.iter().filter(|s| s.enabled) {
         let injection_time = match script.run_at {
@@ -197,7 +202,12 @@ pub fn build_webview(
     settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Always);
 
     let ucm = UserContentManager::new();
-    apply_user_content_scripts(&ucm, privacy, &callbacks.userscripts);
+    apply_user_content_scripts(
+        &ucm,
+        privacy,
+        &callbacks.userscripts,
+        callbacks.enable_vault,
+    );
     let _ = ucm.register_script_message_handler("paneMedia", None);
     {
         let cb_media = callbacks.on_media_captured.clone();
@@ -222,7 +232,7 @@ pub fn build_webview(
             cb_curtain(tab_id, val.to_str().to_string());
         });
     }
-    let _ = ucm.register_script_message_handler("paneVault", None);
+    if callbacks.enable_vault && ucm.register_script_message_handler("paneVault", Some(VAULT_WORLD))
     {
         let cb_vault = callbacks.on_vault_capture.clone();
         ucm.connect_script_message_received(Some("paneVault"), move |_ucm, val| {
@@ -444,62 +454,4 @@ pub fn build_webview(
     (webview, ucm)
 }
 
-const VAULT_FORM_CAPTURE_SCRIPT: &str = r#"(function(){
-if (window.__paneVaultHooked) return;
-window.__paneVaultHooked = true;
-document.addEventListener('submit', function(ev) {
-  try {
-    if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
-    const form = ev.target;
-    if (!form || !form.querySelectorAll) return;
-    const pw = form.querySelector('input[type="password"]');
-    if (!pw || !pw.value) return;
-    let user = '';
-    const candidates = form.querySelectorAll('input[type="email"], input[type="text"], input[type="tel"], input[name*="user" i], input[name*="mail" i]');
-    for (const el of candidates) {
-      if (el.type === 'password' || el.type === 'hidden') continue;
-      if (el.value && el.value.trim()) { user = el.value.trim(); break; }
-    }
-    if (!user) return;
-    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.paneVault) {
-      window.webkit.messageHandlers.paneVault.postMessage(JSON.stringify({
-        origin: location.origin,
-        username: user,
-        password: pw.value
-      }));
-    }
-  } catch(_) {}
-}, true);
-})();"#;
-
-pub fn build_vault_fill_js(username: &str, password: &str) -> String {
-    let user_json = serde_json::to_string(username).unwrap_or_else(|_| "\"\"".to_string());
-    let pass_json = serde_json::to_string(password).unwrap_or_else(|_| "\"\"".to_string());
-    format!(
-        r#"(function(){{
-  const u = {user_json};
-  const p = {pass_json};
-  const pwInputs = Array.from(document.querySelectorAll('input[type="password"]'));
-  let filled = 0;
-  for (const pw of pwInputs) {{
-    if (pw.offsetParent === null && !pw.form) continue;
-    pw.focus();
-    pw.value = p;
-    pw.dispatchEvent(new Event('input', {{ bubbles: true }}));
-    pw.dispatchEvent(new Event('change', {{ bubbles: true }}));
-    filled++;
-    const scope = pw.form || document;
-    const users = scope.querySelectorAll('input[type="email"], input[type="text"], input[name*="user" i], input[name*="mail" i]');
-    for (const el of users) {{
-      if (el.type === 'hidden' || el.type === 'password') continue;
-      el.focus();
-      el.value = u;
-      el.dispatchEvent(new Event('input', {{ bubbles: true }}));
-      el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-      break;
-    }}
-  }}
-  return filled > 0;
-}})()"#
-    )
-}
+pub const VAULT_WORLD: &str = "org.pane.browser.login";

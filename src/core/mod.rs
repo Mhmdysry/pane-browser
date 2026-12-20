@@ -14,6 +14,7 @@ pub mod mcp_bridge;
 pub mod media_capture;
 pub mod migration;
 pub mod page_tools;
+pub mod passkeys;
 pub mod pins;
 pub mod privacy;
 pub mod processes;

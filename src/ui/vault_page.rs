@@ -15,6 +15,7 @@ use crate::ui::settings_page::{pref_group, pref_row};
 type RebuildSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
 pub struct VaultPageCallbacks {
+    pub on_open_passkeys: Rc<dyn Fn()>,
     pub on_open_sync_settings: Rc<dyn Fn()>,
 }
 
@@ -39,6 +40,13 @@ pub fn build(vault: Rc<RefCell<VaultState>>, callbacks: VaultPageCallbacks) -> G
     column.set_width_request(620);
 
     let body_host = GtkBox::new(Orientation::Vertical, 16);
+    let passkeys = Button::with_label("Manage passkeys on a security key…");
+    passkeys.add_css_class("flat");
+    passkeys.add_css_class("pane-outlined-action");
+    passkeys.set_halign(Align::Start);
+    let open = callbacks.on_open_passkeys;
+    passkeys.connect_clicked(move |_| open());
+    column.append(&passkeys);
     column.append(&body_host);
     scroller.set_child(Some(&column));
     outer.append(&scroller);

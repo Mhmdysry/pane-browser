@@ -76,17 +76,19 @@ use crate::ui::split_stage::{PaneContent, SplitPaneSlot, SplitStage};
 use crate::ui::theme::SpaceThemeProvider;
 use crate::ui::translation_bar::{TranslationBar, TranslationBarCallbacks};
 use crate::ui::webview::{
-    apply_user_content_scripts, build_persistent_session, build_session_for_space,
-    build_vault_fill_js, build_webview, WebViewCallbacks,
+    apply_user_content_scripts, build_persistent_session, build_session_for_space, build_webview,
+    WebViewCallbacks,
 };
 use crate::ui::welcome::build_welcome_page;
 
 mod actions;
 mod devices;
 mod library;
+mod logins;
 mod migration;
 mod pages;
 mod panels;
+mod passkeys;
 mod tabs;
 mod video;
 use actions::Command as BrowserCommand;
@@ -130,7 +132,7 @@ struct WindowInner {
     blocked_sites: HashMap<Uuid, (String, BlockReason, String)>,
     pending_popup: Option<String>,
     vault: Rc<RefCell<VaultState>>,
-    pending_vault_save: Option<(String, String, String)>,
+    login_prompt: Option<logins::Prompt>,
     mcp_handle: Option<McpBridgeHandle>,
     mcp_consented_clients: HashMap<String, bool>,
     mcp_consent_busy: bool,
@@ -183,6 +185,7 @@ struct BrowserController {
     popup_label: Label,
     vault_revealer: gtk4::Revealer,
     vault_label: Label,
+    vault_save_btn: Button,
     agent_pill: GtkBox,
     translation_bar: TranslationBar,
     ai_panel: AiPanel,
@@ -690,6 +693,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     vault_row.add_css_class("pane-popup-notice");
     let vault_label = Label::new(Some(""));
     vault_label.set_hexpand(true);
+    vault_label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     vault_label.set_halign(Align::Start);
     let vault_save_btn = Button::with_label("Save Login");
     vault_save_btn.add_css_class("flat");
@@ -872,7 +876,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                 blocked_sites: HashMap::new(),
                 pending_popup: None,
                 vault,
-                pending_vault_save: None,
+                login_prompt: None,
                 mcp_handle,
                 mcp_consented_clients: HashMap::new(),
                 mcp_consent_busy: false,
@@ -1012,6 +1016,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             popup_label,
             vault_revealer,
             vault_label,
+            vault_save_btn: vault_save_btn.clone(),
             agent_pill,
             translation_bar,
             ai_panel,
@@ -1272,14 +1277,13 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
     {
         let ctrl = controller.clone();
         vault_save_btn.connect_clicked(move |_| {
-            ctrl.save_pending_vault_credential();
+            ctrl.accept_login_prompt();
         });
     }
     {
         let ctrl = controller.clone();
         vault_dismiss_btn.connect_clicked(move |_| {
-            ctrl.inner.borrow_mut().pending_vault_save = None;
-            ctrl.vault_revealer.set_reveal_child(false);
+            ctrl.dismiss_login();
         });
     }
     {
@@ -2190,7 +2194,7 @@ impl BrowserController {
             crate::ui::webview::apply_session_privacy(&session, &privacy);
         }
         for manager in content_managers {
-            apply_user_content_scripts(&manager, &privacy, &userscripts);
+            apply_user_content_scripts(&manager, &privacy, &userscripts, self.vault_allowed());
         }
         let webviews = self
             .inner
@@ -3791,6 +3795,7 @@ impl BrowserController {
         let custom = match route {
             InternalRoute::Devices => Some(self.devices_page()),
             InternalRoute::Import => Some(self.import_page()),
+            InternalRoute::Passkeys => Some(self.passkeys_page()),
             InternalRoute::History => Some(self.history_page()),
             InternalRoute::Tools => Some(self.browsing_tools_page()),
             InternalRoute::Reading => Some(self.reading_page()),
@@ -3862,6 +3867,14 @@ impl BrowserController {
             let root = crate::ui::vault_page::build(
                 vault_rc,
                 crate::ui::vault_page::VaultPageCallbacks {
+                    on_open_passkeys: {
+                        let weak = weak.clone();
+                        Rc::new(move || {
+                            if let Some(ctrl) = weak.upgrade() {
+                                ctrl.open_settings_tab(InternalRoute::Passkeys.url());
+                            }
+                        })
+                    },
                     on_open_sync_settings: Rc::new(move || {
                         if let Some(ctrl) = weak.upgrade() {
                             ctrl.navigate_active(InternalRoute::SettingsSync.url());
@@ -4480,6 +4493,7 @@ impl BrowserController {
                 on_curtain_message: Rc::new(move |id, raw| {
                     ctrl_curtain.handle_curtain_message(id, raw);
                 }),
+                enable_vault: self.vault_allowed(),
                 on_vault_capture: Rc::new(move |id, raw| {
                     ctrl_vault.handle_vault_capture(id, raw);
                 }),
@@ -4662,6 +4676,7 @@ impl BrowserController {
     }
 
     fn refresh_chrome(&self) {
+        self.check_login_prompt();
         self.check_panel_owner();
         let (active_tab, active_wv, active_split) = {
             let inner = self.inner.borrow();
@@ -5382,7 +5397,7 @@ impl BrowserController {
             )
         };
         for manager in managers {
-            apply_user_content_scripts(&manager, &privacy, &scripts);
+            apply_user_content_scripts(&manager, &privacy, &scripts, self.vault_allowed());
         }
     }
 
@@ -5599,174 +5614,6 @@ impl BrowserController {
         }
     }
 
-    fn handle_vault_capture(&self, _tab_id: Uuid, raw_json: String) {
-        #[derive(serde::Deserialize)]
-        struct VaultCapturePayload {
-            origin: String,
-            username: String,
-            password: String,
-        }
-
-        if self.inner.borrow().is_incognito {
-            return;
-        }
-        let Ok(payload) = serde_json::from_str::<VaultCapturePayload>(&raw_json) else {
-            return;
-        };
-        let Some(origin) = origin_for_url(&payload.origin) else {
-            return;
-        };
-        let user = payload.username.trim().to_string();
-        if user.is_empty() || payload.password.is_empty() {
-            return;
-        }
-
-        // Skip prompt if exact login is already stored in unlocked vault.
-        {
-            let inner = self.inner.borrow();
-            let vault = inner.vault.borrow();
-            if vault.is_unlocked() {
-                let unchanged = vault
-                    .matching_origins(&origin)
-                    .into_iter()
-                    .find(|m| m.username == user)
-                    .and_then(|m| vault.get_secret(m.id))
-                    .is_some_and(|entry| entry.password == payload.password);
-                if unchanged {
-                    return;
-                }
-            }
-        }
-
-        let host = normalized_host(&origin).unwrap_or_else(|| origin.clone());
-        self.vault_label.set_text(&format!(
-            "Save login for {host} ({user}) to Password Vault?"
-        ));
-        self.inner.borrow_mut().pending_vault_save = Some((origin, user, payload.password));
-        self.vault_revealer.set_visible(true);
-        self.vault_revealer.set_reveal_child(true);
-    }
-
-    fn save_pending_vault_credential(&self) {
-        let Some((origin, username, password)) = self.inner.borrow_mut().pending_vault_save.take()
-        else {
-            self.vault_revealer.set_reveal_child(false);
-            return;
-        };
-        self.vault_revealer.set_reveal_child(false);
-        let vault_rc = self.inner.borrow().vault.clone();
-        let save_res = {
-            let mut vault = vault_rc.borrow_mut();
-            if !vault.is_unlocked() && probe_os_keyring_available() {
-                let _ = vault.unlock_with_os_keyring();
-            }
-            if !vault.is_unlocked() {
-                Err("locked".to_string())
-            } else {
-                vault.upsert(&origin, &username, &password, "").map(|_| ())
-            }
-        };
-        if let Err(err) = save_res {
-            if err == "locked" {
-                self.open_url_in_new_tab(InternalRoute::Vault.url().to_string());
-            } else {
-                eprintln!("pane: failed saving credential: {err}");
-            }
-        } else {
-            self.refresh_chrome();
-        }
-    }
-
-    fn handle_site_info_vault_action(&self) {
-        let active_url = self
-            .inner
-            .borrow()
-            .tabs
-            .active()
-            .map(|t| t.url.clone())
-            .unwrap_or_default();
-        let vault_rc = self.inner.borrow().vault.clone();
-        {
-            let mut vault = vault_rc.borrow_mut();
-            if !vault.is_unlocked()
-                && vault.file_uses_keyring_seal()
-                && probe_os_keyring_available()
-            {
-                let _ = vault.unlock_with_os_keyring();
-            }
-            if !vault.is_unlocked() {
-                drop(vault);
-                self.navigate_active(InternalRoute::Vault.url());
-                return;
-            }
-        }
-        let matches = vault_rc.borrow().matching_origins(&active_url);
-        if matches.is_empty() {
-            self.open_url_in_new_tab(InternalRoute::Vault.url().to_string());
-            return;
-        }
-        if matches.len() == 1 {
-            self.fill_vault_entry_in_active_tab(matches[0].id);
-            return;
-        }
-        let body = GtkBox::new(Orientation::Vertical, 6);
-        let selected = Rc::new(Cell::new(matches[0].id));
-        for meta in &matches {
-            let btn = Button::with_label(&format!("{} ({})", meta.username, meta.origin));
-            btn.add_css_class("flat");
-            btn.add_css_class("pane-outlined-action");
-            let id = meta.id;
-            let sel = Rc::clone(&selected);
-            let ctrl = self.clone();
-            btn.connect_clicked(move |b| {
-                sel.set(id);
-                ctrl.fill_vault_entry_in_active_tab(id);
-                if let Some(win) = b.root().and_then(|r| r.downcast::<gtk4::Window>().ok()) {
-                    win.close();
-                }
-            });
-            body.append(&btn);
-        }
-        let ctrl = self.clone();
-        present_action_modal(
-            Some(self.window.upcast_ref::<gtk4::Window>()),
-            "Choose Saved Login",
-            Some("Select an account to fill into the active page."),
-            &body,
-            "Fill First Login",
-            false,
-            move || {
-                ctrl.fill_vault_entry_in_active_tab(selected.get());
-            },
-        );
-    }
-
-    fn fill_vault_entry_in_active_tab(&self, id: Uuid) {
-        let Some(entry) = self.inner.borrow().vault.borrow().get_secret(id) else {
-            return;
-        };
-        let Some(webview) = self.active_webview() else {
-            return;
-        };
-        let js = build_vault_fill_js(&entry.username, &entry.password);
-        let site_info = self.site_info.clone();
-        let username = entry.username.clone();
-        webview.evaluate_javascript(
-            &js,
-            None,
-            None,
-            None::<&gtk4::gio::Cancellable>,
-            move |res| {
-                let filled = res.ok().is_some_and(|v| v.to_boolean());
-                site_info.set_status_message(&if filled {
-                    format!("Filled login for {username}.")
-                } else {
-                    "No visible login form detected on this page.".to_string()
-                });
-            },
-        );
-    }
-
     fn unlock_vault_keyring(&self) -> Result<(), String> {
         let vault_rc = self.inner.borrow().vault.clone();
         let res = vault_rc.borrow_mut().unlock_with_os_keyring();
@@ -5777,6 +5624,7 @@ impl BrowserController {
     }
 
     fn lock_vault(&self) {
+        self.dismiss_login();
         let vault_rc = self.inner.borrow().vault.clone();
         vault_rc.borrow_mut().lock();
         self.refresh_chrome();
