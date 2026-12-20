@@ -1,33 +1,48 @@
 # Pane Browser
 
-A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and **WebKitGTK 6.0**, porting core ideas and Shield ad-blocking rules from [driceroland/Search](https://github.com/driceroland/Search) to **CachyOS / Arch Linux**.
+Pane is a GTK4 and WebKitGTK browser for x86-64 Arch Linux and CachyOS. Organize a session into profiles, pin frequent destinations, work in two to four split panes, and keep tabs in a sidebar or above the page. Pane uses ideas and Shield rules from [Search](https://github.com/driceroland/Search). Features include a customizable new tab, local AI and translation integrations, media capture, downloads, user scripts, encrypted backup and per-site privacy controls.
 
-> **Status: Milestone 2B implemented** — Spaces, Pins, and 2–4 pane Split View are ready for manual CachyOS GUI verification; Windows (`WebView2`) and multi-platform features remain planned.
+## Start here
 
-## Prototype Features
+Open **Quick Settings → Tools** or enter `pane://tools`. Use `Ctrl+K` to find an open tab across profiles. `Ctrl+Shift+P` searches browser commands. Type a few words, use the arrow keys, and press Enter. Escape dismisses the list.
 
-- **Single quiet window** with a collapsible vertical sidebar (`Ctrl+S`) and unified address bar (`Ctrl+L`).
-- **Lazy WebViews**: restored tabs stay as lightweight metadata until clicked — zero `WebKitWebProcess` overhead for unvisited tabs.
-- **Built-in Shield ad blocker**: WebKit-native `WebKitUserContentFilterStore` compiled rule list (third-party trackers, cosmetic ad slots, Reddit promoted posts, and YouTube ad-reporting paths) with per-site pause/resume.
-- **Persistent sessions & cookies**: open tabs and active tab restore atomically from `$XDG_DATA_HOME/pane/session.json`, with a persistent `WebKitNetworkSession`.
-- **Built-in Web Inspector**: press `F12` or `Ctrl+Shift+I` to inspect any active page.
-- **Unified GTK header bar** with Settings, Downloads, and per-site Shield controls.
-- **Configurable search engines** (Google, DuckDuckGo, Kagi, Brave, or a custom template) and `!g`, `!ddg`, `!yt`, `!kagi`, and `!brave` bangs.
-- **History autocomplete** backed by capped atomic JSON history, conflict-safe downloads, and find-in-page.
-- **Per-host page zoom** and tab favicons.
-- **Spaces** with independent tabs and optional isolated cookies, plus per-Space Favorites, pinned tabs, and folders.
-- **Native New Tab** page with search and frequently visited Top Sites.
-- **Resizable 2–4 pane Split View** with persisted layout and keyboard focus controls.
+| Page | What you can do |
+| --- | --- |
+| `pane://tools` | Move tabs to the top, set the sleep interval, and keep selected domains awake. |
+| `pane://shortcuts` | Find a command, record a combination, clear it or restore its default. |
+| `pane://history` | Search titles and addresses, filter by age or frequency, and remove one address. The list retains the latest visit and count per address. |
+| `pane://tasks` | See resident memory and CPU by Linux process, plus live, sleeping and unloaded tabs. Switch, sleep, wake or close tabs. |
+| `pane://reading` | Read saved text offline, return to a live page, or remove an article. |
+| `pane://import` | Preview and merge bookmarks, folders and recent visits from another browser. |
+| `pane://devices` | Set up independent, opt-in sharing of open tabs through a folder synced between computers. |
+| `pane://vault` | Unlock the local password vault and manage logins. |
+| `pane://passkeys` | List or delete discoverable credentials on a connected, PIN-protected FIDO2 security key with credential management support. |
+| `pane://updates` | Check for newer stable releases and configure automatic updates. |
 
-## Keyboard Shortcuts
+Drag a regular tab onto another to reorder it. Ctrl-click toggles individual tabs. Shift-click selects a range. Use the context menu on a selection to duplicate, sleep or close the group. Escape clears the selection. Tabs that have been inactive for 30 minutes are eligible for sleep by default. Pane checks for playback, capture and form edits before releasing the view. Some sites hold unsaved state outside forms. Add those domains to **Keep awake**.
+
+Alt-click a link or choose **Preview link** from its menu. Choose **Pin for this site** to associate the panel with the current site and profile. Use **Open in tab** to take the preview into a normal tab. Picture in Picture uses the main page’s video in a resizable floating window. Return it to the original tab with **Return to tab**.
+
+## Keyboard shortcuts
 
 | Shortcut | Action |
-|---|---|
+| --- | --- |
+| `Ctrl+K` / `Ctrl+Shift+P` | Switch tabs / open the command palette |
+| `Ctrl+H` / `Shift+Escape` | History / task manager |
+| `Ctrl+Shift+S` | Toggle top and sidebar tabs |
+| `Ctrl+Alt+D` | Duplicate a tab or selection |
+| `Ctrl+P` / `Ctrl+Alt+P` | Print / save as PDF |
+| `Ctrl+Shift+Y` / `Ctrl+Alt+Y` | Visible PNG / full-page PNG, up to 40 megapixels for full pages |
+| `Ctrl+Alt+S` / `Ctrl+Alt+V` | Site panel / Picture in Picture |
+| `Ctrl+Alt+B` / `Ctrl+Shift+O` | Save the current article / reading list |
+| `Ctrl+Shift+F` | Fill a saved login in a visible form |
+| `Ctrl+,` / `Ctrl+F` | Settings / find on the web page or search settings |
+| `Ctrl+Shift+T` / `Ctrl+Shift+N` | Reopen a closed tab / new private window |
+| `Ctrl+B` / `Ctrl+Shift+B` | Toggle a bookmark / open bookmarks |
 | `Ctrl+L` | Focus & select address bar |
 | `Ctrl+T` | New tab |
 | `Ctrl+W` | Close current tab |
 | `Ctrl+S` | Toggle sidebar |
-| `Ctrl+F` | Find in page |
 | `Enter` / `Shift+Enter` | Next / previous find match |
 | `Ctrl+J` | Toggle downloads |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
@@ -44,29 +59,26 @@ A small, fast, quiet Linux web browser prototype built with Rust, **GTK4**, and 
 | `Alt+[` / `Alt+]` | Focus previous / next pane |
 | `F12` / `Ctrl+Shift+I` | Open WebKit Web Inspector |
 
-## Running on CachyOS / Arch Linux
+## Data and privacy
 
-Install runtime libraries (if not already present):
+- Close the source browser before importing. Pane detects Chrome, Brave, Chromium, Firefox, Edge, Vivaldi and several compatible profiles. You can choose a profile folder manually. Bookmarks are selected initially. History is optional. The importer reads supported web addresses only, preserves folder structure and merges duplicate visits. Cookies, encrypted passwords and active sessions stay in the original browser. HTML bookmark files are handled by `pane://bookmarks`.
+- Open-tab sharing uses a folder synchronized by a service you choose, such as Syncthing or Nextcloud. Enable it on both computers and use **Sync now** to refresh the list. Once a minute Pane writes a device name and up to 200 distinct web addresses from regular profiles. Paths are readable by anyone with access to the folder. Page titles, query strings, fragments, embedded credentials, file URLs and private windows are excluded. A link that depends on its query may open a less specific page. **Stop sharing** removes this device’s snapshot when the folder is available. Other devices ignore snapshots older than a week.
+- Saved articles contain plain text. They are independent of history. Open the reading list to remove them.
+- On a secure sign-in page, unlock the vault, focus the login field and select the saved account. Pane only fills after your action. The page must match the saved scheme, host and port. Passwords are never submitted by the fill command. Passkeys in cloud accounts or in another password manager remain under that provider’s control.
 
-```bash
-sudo pacman -S --needed gtk4 webkitgtk-6.0
-```
+## Install on Arch Linux or CachyOS
 
-Download the latest CI-built binary from GitHub Actions:
+The `pane-linux-x86_64` Actions artifact includes an Arch package, a user installer and the application binary. Choose one installation method. A regular launch accepts HTTP and HTTPS addresses and local HTML files. `pane --incognito` opens a private window and `pane --app=https://example.org` opens a site-specific window.
 
-```bash
-gh run download --name pane-linux-x86_64
-chmod +x pane
-./pane
-```
+**Arch package**  From the unpacked artifact, install with `sudo pacman -U ./pane-browser-*.pkg.tar.zst`. Use the package manager for upgrades.
 
-## Building from Source (Arch / CachyOS)
+**Per-user install**  Install the `gtk4`, `webkitgtk-6.0`, `libfido2` and `sqlite` runtime packages. From the unpacked artifact, run `sh install.sh`. This installs `$HOME/.local/bin/pane`, a desktop launcher, the icon, licenses and a manual page. The installer leaves your default browser unchanged. If you replace an existing binary, the installer keeps a rollback copy named `pane.previous` next to it.
 
-```bash
-sudo pacman -S --needed base-devel rust pkgconf gtk4 webkitgtk-6.0
-cargo build --release
-./target/release/pane
-```
+**Updates**  Per-user installs can opt into daily checks in `pane://updates`. Install `github-cli` and sign in with `gh auth login` for release verification. Updates require a newer stable tag and [GitHub build provenance](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) from this repository’s release workflow. A branch build does not publish a release. Restart Pane after an update.
+
+## Build and release
+
+The [Arch Linux workflow](.github/workflows/build.yml) uses the checked-in Cargo lockfile. It runs unit tests and strict Clippy, builds the release binary, validates the desktop launcher, creates an Arch package and checks a per-user installation. See [the feature guide](docs/plans/11-daily-browsing.md) for implementation details and test coverage.
 
 ## License
 
