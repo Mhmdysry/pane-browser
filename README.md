@@ -4,6 +4,12 @@ Pane is a GTK4 and WebKitGTK browser for x86-64 Arch Linux and CachyOS. Organize
 
 ## Start here
 
+New installations start with tabs above the page. Existing profiles keep their saved layout. Change **Settings → Layout → Tab position** or press `Ctrl+Shift+S` to switch between top and sidebar tabs. Press `Ctrl+S` to hide or show the sidebar.
+
+On the Start Page, use **Add shortcut** to save a link, the profile button to switch profiles, and **Customize Start Page** in the lower corner to change the layout or wallpaper. Frequently visited sites exclude addresses already shown in Favorites.
+
+Press `Ctrl+L` to see and select the full address. Outside the address field, Pane shows the host and any nonstandard port, keeping `http://` visible for plain HTTP. In narrow windows, look in **Quick Settings** for Shield, the inspector and split view.
+
 Open **Quick Settings → Tools** or enter `pane://tools`. Use `Ctrl+K` to find an open tab across profiles. `Ctrl+Shift+P` searches browser commands. Type a few words, use the arrow keys, and press Enter. Escape dismisses the list.
 
 | Page | What you can do |
