@@ -182,6 +182,14 @@ impl BrowserController {
         }));
         body.append(&keep);
         for (cmd, subtitle) in [
+            (
+                Command::Devices,
+                "Share open web addresses in a synced folder.",
+            ),
+            (
+                Command::Import,
+                "Preview bookmarks and history from another browser.",
+            ),
             (Command::Reading, "Read saved articles offline."),
             (
                 Command::Shortcuts,

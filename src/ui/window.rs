@@ -82,7 +82,9 @@ use crate::ui::webview::{
 use crate::ui::welcome::build_welcome_page;
 
 mod actions;
+mod devices;
 mod library;
+mod migration;
 mod pages;
 mod panels;
 mod tabs;
@@ -133,6 +135,10 @@ struct WindowInner {
     mcp_consented_clients: HashMap<String, bool>,
     mcp_consent_busy: bool,
     mcp_pending_queue: VecDeque<PendingMcpCall>,
+    sharing: crate::core::devices::Sharing,
+    last_shared: u64,
+    sharing_busy: bool,
+    sharing_error: bool,
     sync_in_flight: bool,
 }
 
@@ -871,6 +877,14 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                 mcp_consented_clients: HashMap::new(),
                 mcp_consent_busy: false,
                 mcp_pending_queue: VecDeque::new(),
+                sharing: if incognito || is_webapp {
+                    Default::default()
+                } else {
+                    crate::core::devices::Sharing::load()
+                },
+                last_shared: 0,
+                sharing_busy: false,
+                sharing_error: false,
                 sync_in_flight: false,
             })),
             shield,
@@ -1290,6 +1304,10 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             let Some(ctrl) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
+            if ctrl.window.application().is_none() {
+                return glib::ControlFlow::Break;
+            }
+            ctrl.publish_tabs_if_due();
             ctrl.maybe_trigger_periodic_sync();
             glib::ControlFlow::Continue
         });
@@ -3771,6 +3789,8 @@ impl BrowserController {
             )
         };
         let custom = match route {
+            InternalRoute::Devices => Some(self.devices_page()),
+            InternalRoute::Import => Some(self.import_page()),
             InternalRoute::History => Some(self.history_page()),
             InternalRoute::Tools => Some(self.browsing_tools_page()),
             InternalRoute::Reading => Some(self.reading_page()),
@@ -6204,6 +6224,12 @@ impl BrowserController {
     }
 
     fn sync_now_blocking(&self) -> Result<String, String> {
+        if self.inner.borrow().is_incognito || self.inner.borrow().is_webapp {
+            return Err("Use a regular window to sync.".into());
+        }
+        if self.inner.borrow().sync_in_flight {
+            return Err("Already syncing.".into());
+        }
         let (sync_cfg, mut spaces, mut pins, mut bookmarks, mut settings, mut curtain) = {
             let mut inner = self.inner.borrow_mut();
             inner.settings.sync.ensure_device_id();

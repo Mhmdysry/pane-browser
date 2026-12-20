@@ -1057,6 +1057,18 @@ fn append_general(
     ));
 
     let shortcuts_row = GtkBox::new(Orientation::Horizontal, 6);
+    let browse_row = GtkBox::new(Orientation::Horizontal, 8);
+    for (name, target) in [
+        ("Browsing tools", InternalRoute::Tools),
+        ("Import", InternalRoute::Import),
+    ] {
+        let button = Button::with_label(name);
+        button.add_css_class("flat");
+        button.add_css_class("pane-outlined-action");
+        let on_route = on_route.clone();
+        button.connect_clicked(move |_| on_route(target.url().into()));
+        browse_row.append(&button);
+    }
     for (title, target) in [
         ("Shield Rules", InternalRoute::Shield),
         ("Bookmarks", InternalRoute::Bookmarks),
@@ -1072,11 +1084,18 @@ fn append_general(
     }
     content.append(&pref_group(
         Some("Tools & Managers"),
-        vec![pref_row(
-            "Built-In Workspace Pages",
-            Some("Open dedicated full-page managers."),
-            &shortcuts_row,
-        )],
+        vec![
+            pref_row(
+                "Browser features",
+                Some("Tabs, shortcuts, history and migration."),
+                &browse_row,
+            ),
+            pref_row(
+                "Built-In Workspace Pages",
+                Some("Open dedicated full-page managers."),
+                &shortcuts_row,
+            ),
+        ],
     ));
 }
 

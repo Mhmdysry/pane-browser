@@ -243,6 +243,40 @@ impl HistoryStore {
         matches
     }
 
+    /// Re-importing the same browser snapshot must not multiply visit counts.
+    pub fn merge_import(&mut self, visits: Vec<HistoryEntry>) -> usize {
+        let mut indices: HashMap<String, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.url.clone(), i))
+            .collect();
+        let mut changed = std::collections::HashSet::new();
+        for visit in visits {
+            let Some(&idx) = indices.get(&visit.url) else {
+                indices.insert(visit.url.clone(), self.entries.len());
+                changed.insert(visit.url.clone());
+                self.entries.push(visit);
+                continue;
+            };
+            let entry = &mut self.entries[idx];
+            if entry.last_visited < visit.last_visited {
+                entry.last_visited = visit.last_visited;
+                entry.title = visit.title;
+                changed.insert(visit.url.clone());
+            }
+            if visit.visit_count > entry.visit_count {
+                entry.visit_count = visit.visit_count;
+                changed.insert(visit.url);
+            }
+        }
+        self.trim_to_limit();
+        self.entries
+            .iter()
+            .filter(|e| changed.contains(&e.url))
+            .count()
+    }
+
     pub fn forget(&mut self, url: &str) {
         self.entries.retain(|e| e.url != url);
     }

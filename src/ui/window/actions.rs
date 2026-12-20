@@ -27,6 +27,8 @@ commands! {
     FullCapture, "Full-page screenshot", "Ctrl+Alt+Y";
     ReadLater, "Save for offline reading", "Ctrl+Alt+B";
     Reading, "Reading list", "Ctrl+Shift+O";
+    Devices, "Tabs on other devices", "";
+    Import, "Import from a browser", "";
     Tools, "Browsing tools", "";
     Shortcuts, "Keyboard shortcuts", "";
     Tasks, "Task manager", "Shift+Escape";
@@ -205,6 +207,8 @@ impl BrowserController {
         match cmd {
             Tabs | Palette => self.show_palette(cmd == Tabs),
             Tools => self.open_settings_tab("pane://tools"),
+            Devices => self.open_settings_tab("pane://devices"),
+            Import => self.open_settings_tab("pane://import"),
             History => self.open_settings_tab("pane://history"),
             Video => self.picture_in_picture(),
             Panel => self.toggle_panel(),

@@ -18,6 +18,8 @@ pub enum InternalRoute {
     Shortcuts,
     Tasks,
     Reading,
+    Import,
+    Devices,
     Scripts,
 }
 
@@ -43,6 +45,8 @@ impl InternalRoute {
             "pane://shortcuts" => Some(Self::Shortcuts),
             "pane://tasks" => Some(Self::Tasks),
             "pane://reading" => Some(Self::Reading),
+            "pane://import" => Some(Self::Import),
+            "pane://devices" => Some(Self::Devices),
             "pane://scripts" => Some(Self::Scripts),
             _ => None,
         }
@@ -68,6 +72,8 @@ impl InternalRoute {
             Self::Shortcuts => "pane://shortcuts",
             Self::Tasks => "pane://tasks",
             Self::Reading => "pane://reading",
+            Self::Import => "pane://import",
+            Self::Devices => "pane://devices",
             Self::Scripts => "pane://scripts",
         }
     }
@@ -92,6 +98,8 @@ impl InternalRoute {
             Self::Shortcuts => "Keyboard shortcuts",
             Self::Tasks => "Task manager",
             Self::Reading => "Reading list",
+            Self::Import => "Import from a browser",
+            Self::Devices => "Tabs on other devices",
             Self::Scripts => "Scripts",
         }
     }
@@ -115,6 +123,8 @@ impl InternalRoute {
             Self::Shortcuts => "pane-settings-symbolic",
             Self::Tasks => "pane-inspector-symbolic",
             Self::Reading => "pane-bookmark-symbolic",
+            Self::Import => "pane-download-symbolic",
+            Self::Devices => "pane-globe-symbolic",
             Self::Scripts => "pane-code-symbolic",
         }
     }
@@ -180,6 +190,8 @@ mod tests {
             InternalRoute::Shortcuts,
             InternalRoute::Tasks,
             InternalRoute::Reading,
+            InternalRoute::Import,
+            InternalRoute::Devices,
             InternalRoute::Scripts,
         ] {
             assert_eq!(InternalRoute::parse(route.url()), Some(route));

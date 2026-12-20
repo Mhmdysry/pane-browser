@@ -96,6 +96,11 @@ pub(super) fn build(draft: &SettingsDraft, callbacks: SyncTabCallbacks) -> GtkBo
     ));
 
     // 2. Folder Sync (LWW-CRDT) Group
+    let tabs = Button::with_label("Manage tab sharing");
+    tabs.add_css_class("flat");
+    tabs.add_css_class("pane-outlined-action");
+    let open_tabs = callbacks.on_route.clone();
+    tabs.connect_clicked(move |_| open_tabs(InternalRoute::Devices.url().into()));
     let sync_switch = Switch::new();
     sync_switch.set_active(current.sync.enabled);
     sync_switch.set_valign(gtk4::Align::Center);
@@ -211,11 +216,12 @@ pub(super) fn build(draft: &SettingsDraft, callbacks: SyncTabCallbacks) -> GtkBo
     sync_now_controls.append(&sync_now_btn);
 
     root.append(&pref_group(
-        Some("Folder Sync (Peer-to-Peer CRDT)"),
+        Some("Folder Sync"),
         vec![
+            pref_row("Tabs on other devices",Some("Share web addresses separately from other browser data."),&tabs),
             pref_row(
                 "Enable Background Folder Sync",
-                Some("Deterministic LWW-CRDT sync across Spaces, Pins, Bookmarks, Curtain rules, and Preferences."),
+                Some("Merge profiles, pins, bookmarks, hidden items and preferences."),
                 &sync_switch,
             ),
             pref_row(
@@ -230,7 +236,7 @@ pub(super) fn build(draft: &SettingsDraft, callbacks: SyncTabCallbacks) -> GtkBo
             ),
             pref_row(
                 "Manual Merge",
-                Some("Run an immediate LWW-CRDT merge with your shared folder."),
+                Some("Merge changes with your shared folder now."),
                 &sync_now_controls,
             ),
         ],
