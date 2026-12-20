@@ -30,6 +30,7 @@ commands! {
     Devices, "Tabs on other devices", "";
     Import, "Import from a browser", "";
     Passkeys, "Passkeys", "";
+    Updates, "About Pane and updates", "";
     Tools, "Browsing tools", "";
     Shortcuts, "Keyboard shortcuts", "";
     Tasks, "Task manager", "Shift+Escape";
@@ -212,6 +213,7 @@ impl BrowserController {
             Devices => self.open_settings_tab("pane://devices"),
             Import => self.open_settings_tab("pane://import"),
             Passkeys => self.open_settings_tab("pane://passkeys"),
+            Updates => self.open_settings_tab("pane://updates"),
             History => self.open_settings_tab("pane://history"),
             Video => self.picture_in_picture(),
             Panel => self.toggle_panel(),
@@ -586,6 +588,27 @@ fn number_binding(s: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gtk_key_values_match_the_launchers_and_page_tools() {
+        use gdk::{Key as K, ModifierType as M};
+        let ctrl = M::CONTROL_MASK;
+        for (key, modifiers, command) in [
+            (K::k, ctrl, Command::Tabs),
+            (K::P, ctrl | M::SHIFT_MASK, Command::Palette),
+            (K::h, ctrl, Command::History),
+            (K::b, ctrl | M::ALT_MASK, Command::ReadLater),
+            (K::s, ctrl | M::ALT_MASK, Command::Panel),
+            (K::v, ctrl | M::ALT_MASK, Command::Video),
+            (K::Escape, M::SHIFT_MASK, Command::Tasks),
+            (K::ISO_Left_Tab, ctrl, Command::PreviousTab),
+        ] {
+            assert_eq!(
+                chord(key, modifiers).as_deref(),
+                Some(command.default_key())
+            );
+        }
+        assert!(chord(K::k, M::empty()).is_none());
+    }
     #[test]
     fn command_defaults_are_unique_and_reachable() {
         let mut seen = HashSet::new();

@@ -194,6 +194,10 @@ impl BrowserController {
                 Command::Passkeys,
                 "View or remove passkeys on a FIDO2 security key.",
             ),
+            (
+                Command::Updates,
+                "Check for releases and manage automatic updates.",
+            ),
             (Command::Reading, "Read saved articles offline."),
             (
                 Command::Shortcuts,

@@ -1,0 +1,26 @@
+# Generated with the release version and SHA-256 of the tested Linux bundle.
+pkgname=pane-browser
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='GTK4 and WebKitGTK browser with profiles, split tabs and offline reading'
+arch=('x86_64')
+url='https://github.com/Mhmdysry/pane-browser'
+license=('MIT')
+depends=('gtk4' 'webkitgtk-6.0' 'libfido2' 'sqlite' 'glibc' 'gcc-libs' 'glib2' 'cairo' 'pango' 'gdk-pixbuf2')
+optdepends=('libsecret: save vault credentials with a desktop keyring'
+            'gst-plugins-good: additional media formats'
+            'gst-libav: additional audio and video codecs')
+options=('!strip' '!debug')
+source=("pane-linux-x86_64.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+    cd "$srcdir/pane-linux-x86_64"
+    install -Dm755 pane "$pkgdir/usr/bin/pane"
+    install -Dm644 pane.desktop "$pkgdir/usr/share/applications/pane.desktop"
+    install -Dm644 app.pane.Browser.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/app.pane.Browser.svg"
+    install -Dm644 pane.1 "$pkgdir/usr/share/man/man1/pane.1"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 THIRD-PARTY-NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.md"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

@@ -1,9 +1,9 @@
 [package]
 name = "pane"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "A small, quiet Linux web browser prototype built with GTK4 and WebKitGTK 6.0"
+description = "A Linux web browser with profiles, split tabs and offline reading, built with GTK4 and WebKitGTK"
 repository = "https://github.com/Mhmdysry/pane-browser"
 
 [dependencies]

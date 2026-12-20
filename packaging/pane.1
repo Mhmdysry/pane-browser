@@ -1,0 +1,35 @@
+.TH PANE 1 "December 2026" "Pane Browser"
+.SH NAME
+pane \- GTK4 and WebKitGTK web browser
+.SH SYNOPSIS
+.B pane
+.RI [ URL ...]
+.br
+.B pane --incognito
+.RI [ URL ...]
+.br
+.B pane --app=
+.I URL
+.SH DESCRIPTION
+Open HTTP, HTTPS or local HTML documents in Pane.
+External links open in the regular browser window.
+Use Ctrl+K to find tabs, Ctrl+Shift+P to find commands, and Ctrl+H for history.
+Enter pane://tools to manage browser features and keyboard shortcuts.
+.SH OPTIONS
+.TP
+.B --incognito
+Open a private window.
+.TP
+.BI --app= URL
+Open a site in its own window.
+.TP
+.B --version
+Print the version and exit.
+.TP
+.B --mcp-stdio
+Start the optional local coding agent bridge on standard input and output.
+.SH FILES
+Pane keeps its local data under $XDG_DATA_HOME/pane or ~/.local/share/pane.
+Use pane://devices to enable folder sharing and pane://updates to manage updates.
+.SH SEE ALSO
+.BR xdg-open (1)

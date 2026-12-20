@@ -90,6 +90,7 @@ mod pages;
 mod panels;
 mod passkeys;
 mod tabs;
+mod updates;
 mod video;
 use actions::Command as BrowserCommand;
 
@@ -137,6 +138,8 @@ struct WindowInner {
     mcp_consented_clients: HashMap<String, bool>,
     mcp_consent_busy: bool,
     mcp_pending_queue: VecDeque<PendingMcpCall>,
+    update_preferences: crate::core::updates::Preferences,
+    update_busy: bool,
     sharing: crate::core::devices::Sharing,
     last_shared: u64,
     sharing_busy: bool,
@@ -218,12 +221,50 @@ enum WindowLaunchMode {
     WebApp(String),
 }
 
+thread_local! {
+    // Remember only a regular browser. Desktop links never target a private
+    // window or a site-specific web app.
+    static REGULAR_WINDOW: RefCell<Weak<BrowserController>> = const { RefCell::new(Weak::new()) };
+}
+
 pub fn build_and_present(app: &Application) {
-    let _ = build_window(app, WindowLaunchMode::Normal);
+    present_urls(app, vec![], false);
 }
 
 pub fn build_incognito_and_present(app: &Application) {
-    let _ = build_window(app, WindowLaunchMode::Incognito);
+    present_urls(app, vec![], true);
+}
+
+pub fn present_urls(app: &Application, urls: Vec<String>, private: bool) {
+    let controller = if private {
+        build_window(app, WindowLaunchMode::Incognito)
+    } else {
+        REGULAR_WINDOW.with(|slot| {
+            let existing = slot
+                .borrow()
+                .upgrade()
+                .filter(|c| c.window.application().is_some() && c.window.is_visible());
+            existing.unwrap_or_else(|| {
+                let window = build_window(app, WindowLaunchMode::Normal);
+                *slot.borrow_mut() = Rc::downgrade(&window);
+                window
+            })
+        })
+    };
+    for url in urls {
+        let blank = controller
+            .inner
+            .borrow()
+            .tabs
+            .active()
+            .is_some_and(|tab| tab.url.is_empty());
+        if blank {
+            controller.navigate_active(&url);
+        } else {
+            controller.open_url_in_new_tab(url);
+        }
+    }
+    controller.window.present();
 }
 
 pub fn build_webapp_and_present(app: &Application, initial_url: String) {
@@ -233,7 +274,7 @@ pub fn build_webapp_and_present(app: &Application, initial_url: String) {
         }
         Err(err) => {
             eprintln!("pane: ignoring invalid --app URL: {err}");
-            let _ = build_window(app, WindowLaunchMode::Normal);
+            build_and_present(app);
         }
     }
 }
@@ -881,6 +922,12 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                 mcp_consented_clients: HashMap::new(),
                 mcp_consent_busy: false,
                 mcp_pending_queue: VecDeque::new(),
+                update_preferences: if incognito || is_webapp {
+                    Default::default()
+                } else {
+                    crate::core::updates::Preferences::load()
+                },
+                update_busy: false,
                 sharing: if incognito || is_webapp {
                     Default::default()
                 } else {
@@ -1243,10 +1290,13 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
                 .active()
                 .map(|t| t.url.clone())
                 .unwrap_or_default();
-            let full = build_window(&ctrl.app, WindowLaunchMode::Normal);
-            if !url.is_empty() {
-                full.open_url_in_new_tab(url);
-            }
+            present_urls(
+                &ctrl.app,
+                crate::core::reading::web_address(&url)
+                    .into_iter()
+                    .collect(),
+                false,
+            );
         });
     }
     {
@@ -1311,6 +1361,7 @@ fn build_window(app: &Application, mode: WindowLaunchMode) -> Rc<BrowserControll
             if ctrl.window.application().is_none() {
                 return glib::ControlFlow::Break;
             }
+            ctrl.automatic_update_if_due();
             ctrl.publish_tabs_if_due();
             ctrl.maybe_trigger_periodic_sync();
             glib::ControlFlow::Continue
@@ -3796,6 +3847,7 @@ impl BrowserController {
             InternalRoute::Devices => Some(self.devices_page()),
             InternalRoute::Import => Some(self.import_page()),
             InternalRoute::Passkeys => Some(self.passkeys_page()),
+            InternalRoute::Updates => Some(self.updates_page()),
             InternalRoute::History => Some(self.history_page()),
             InternalRoute::Tools => Some(self.browsing_tools_page()),
             InternalRoute::Reading => Some(self.reading_page()),

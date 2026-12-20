@@ -3,8 +3,12 @@ name: Build Pane (Arch Linux)
 on:
   push:
     branches: [main]
+    tags: ["v*.*.*"]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-arch:
@@ -19,6 +23,9 @@ jobs:
             base-devel \
             rust \
             pkgconf \
+            desktop-file-utils \
+            util-linux \
+            zstd \
             sqlite \
             libfido2 \
             gtk4 \
@@ -26,39 +33,37 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Cache Cargo registry and target
+        if: github.ref_type != 'tag'
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: arch-cargo-${{ hashFiles('Cargo.toml') }}
+          key: arch-cargo-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
           restore-keys: |
             arch-cargo-
 
       - name: Run unit tests
-        run: cargo test --verbose
+        run: cargo test --locked
 
       - name: Run clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --locked --release
 
       - name: Verify dynamic links and binary size
         run: |
           ls -lh target/release/pane
           ldd target/release/pane
 
-      - name: Stage release artifact
-        run: |
-          mkdir -p dist
-          cp target/release/pane dist/pane
-          cp Cargo.lock dist/
-          cp assets/app.pane.Browser.svg dist/app.pane.Browser.svg
-          cp LICENSE THIRD-PARTY-NOTICES.md README.md dist/
+      - name: Build and validate the Arch package and user installer
+        run: bash packaging/build-arch.sh
 
       - name: Upload Arch/CachyOS release artifact
         uses: actions/upload-artifact@v4
@@ -66,3 +71,38 @@ jobs:
           name: pane-linux-x86_64
           path: dist/
           retention-days: 30
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'Mhmdysry/pane-browser'
+    needs: build-arch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pane-linux-x86_64
+          path: dist
+      - name: Check the staged release files
+        working-directory: dist
+        run: |
+          sha256sum -c SHA256SUMS
+          cp pane pane-linux-x86_64
+          sha256sum pane-linux-x86_64 pane-linux-x86_64.tar.gz *.pkg.tar.zst > SHA256SUMS
+      - name: Attest the tagged binary and packages
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/pane-linux-x86_64
+            dist/pane-linux-x86_64.tar.gz
+            dist/*.pkg.tar.zst
+      - name: Publish the verified tag
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Pane $GITHUB_REF_NAME" --generate-notes \
+            pane-linux-x86_64 pane-linux-x86_64.tar.gz *.pkg.tar.zst PKGBUILD SHA256SUMS

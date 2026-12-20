@@ -29,6 +29,7 @@ pub mod sync;
 pub mod tab_model;
 pub mod theme_model;
 pub mod translate;
+pub mod updates;
 pub mod userscripts;
 pub mod vault;
 pub mod webapp;

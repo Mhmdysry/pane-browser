@@ -34,3 +34,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Linux runtime and imports
+
+Pane links to GTK4, WebKitGTK, SQLite and [libfido2](https://github.com/Yubico/libfido2) provided by the operating system. Their license files ship with the respective system packages. Browser profile import uses [rusqlite](https://github.com/rusqlite/rusqlite) under the MIT license. [zeroize](https://github.com/RustCrypto/utils/tree/master/zeroize) is available under MIT or Apache-2.0. Cargo.lock identifies the resolved Rust dependencies for each build.

@@ -1061,6 +1061,7 @@ fn append_general(
     for (name, target) in [
         ("Browsing tools", InternalRoute::Tools),
         ("Import", InternalRoute::Import),
+        ("Updates", InternalRoute::Updates),
     ] {
         let button = Button::with_label(name);
         button.add_css_class("flat");

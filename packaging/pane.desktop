@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Pane
+GenericName=Web Browser
+Comment=Browse with profiles, split tabs and offline reading
+Exec=pane %U
+Icon=app.pane.Browser
+Terminal=false
+StartupNotify=true
+StartupWMClass=app.pane.Browser
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+Keywords=Web;Internet;Browser;Tabs;
+Actions=Private;
+
+[Desktop Action Private]
+Name=New Incognito Window
+Exec=pane --incognito

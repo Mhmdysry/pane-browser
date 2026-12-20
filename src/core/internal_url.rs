@@ -21,6 +21,7 @@ pub enum InternalRoute {
     Import,
     Devices,
     Passkeys,
+    Updates,
     Scripts,
 }
 
@@ -49,6 +50,7 @@ impl InternalRoute {
             "pane://import" => Some(Self::Import),
             "pane://devices" => Some(Self::Devices),
             "pane://passkeys" => Some(Self::Passkeys),
+            "pane://updates" => Some(Self::Updates),
             "pane://scripts" => Some(Self::Scripts),
             _ => None,
         }
@@ -77,6 +79,7 @@ impl InternalRoute {
             Self::Import => "pane://import",
             Self::Devices => "pane://devices",
             Self::Passkeys => "pane://passkeys",
+            Self::Updates => "pane://updates",
             Self::Scripts => "pane://scripts",
         }
     }
@@ -104,6 +107,7 @@ impl InternalRoute {
             Self::Import => "Import from a browser",
             Self::Devices => "Tabs on other devices",
             Self::Passkeys => "Passkeys",
+            Self::Updates => "About Pane",
             Self::Scripts => "Scripts",
         }
     }
@@ -130,6 +134,7 @@ impl InternalRoute {
             Self::Import => "pane-download-symbolic",
             Self::Devices => "pane-globe-symbolic",
             Self::Passkeys => "pane-lock-symbolic",
+            Self::Updates => "pane-restore-symbolic",
             Self::Scripts => "pane-code-symbolic",
         }
     }
@@ -198,6 +203,7 @@ mod tests {
             InternalRoute::Import,
             InternalRoute::Devices,
             InternalRoute::Passkeys,
+            InternalRoute::Updates,
             InternalRoute::Scripts,
         ] {
             assert_eq!(InternalRoute::parse(route.url()), Some(route));
